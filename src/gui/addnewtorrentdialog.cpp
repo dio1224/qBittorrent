@@ -34,12 +34,14 @@
 
 #include <QtVersionChecks>
 #include <QAction>
+#include <QBoxLayout>
 #include <QByteArray>
 #include <QDateTime>
 #include <QDebug>
 #include <QDir>
 #include <QFileDialog>
 #include <QFuture>
+#include <QLabel>
 #include <QList>
 #include <QMenu>
 #include <QMessageBox>
@@ -798,6 +800,37 @@ void AddNewTorrentDialog::setupTreeview()
 
     // Set dialog title
     setWindowTitle(torrentDescr.name());
+
+    // Dio: warn when the shared file itself has blank stretches
+    if (torrentDescr.info())
+    {
+        const BitTorrent::TorrentInfo &info = *torrentDescr.info();
+        const int blank = info.countBlankPieces();
+        auto *warning = findChild<QLabel *>(u"dioBlankWarning"_s);
+        if (!warning)
+        {
+            warning = new QLabel(this);
+            warning->setObjectName(u"dioBlankWarning"_s);
+            warning->setWordWrap(true);
+            warning->setTextFormat(Qt::RichText);
+            warning->setStyleSheet(u"QLabel { background: rgba(255, 59, 48, 0.12); border: 1px solid rgba(255, 59, 48, 0.55); border-radius: 6px; padding: 8px 10px; }"_s);
+            if (auto *box = qobject_cast<QBoxLayout *>(layout()))
+                box->insertWidget(0, warning);
+        }
+        if (blank > 0)
+        {
+            const qint64 blankBytes = static_cast<qint64>(blank) * info.pieceLength();
+            const double percent = 100.0 * blankBytes / std::max<qint64>(info.totalSize(), 1);
+            warning->setText(u"<b>"_s + tr("This torrent's file is damaged.") + u"</b> "_s
+                    + tr("%1 of it (%2%) is blank in the uploader's copy, so it will play with freezes or skips even after it finishes downloading. Look for a different release.")
+                        .arg(Utils::Misc::friendlyUnit(blankBytes), QString::number(percent, 'f', (percent < 1) ? 2 : 1)));
+            warning->setVisible(true);
+        }
+        else
+        {
+            warning->setVisible(false);
+        }
+    }
 
     // Set torrent information
     m_ui->labelCommentData->setText(Utils::Misc::parseHtmlLinks(torrentDescr.comment().toHtmlEscaped()));

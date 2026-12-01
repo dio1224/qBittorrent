@@ -73,6 +73,7 @@
 #include "base/bittorrent/infohash.h"
 #include "base/bittorrent/session.h"
 #include "base/bittorrent/torrent.h"
+#include "base/bittorrent/torrentinfo.h"
 #include "base/exceptions.h"
 #include "base/global.h"
 #include "base/logger.h"
@@ -1089,6 +1090,26 @@ int Application::exec()
         });
         availabilityTimer->start(30 * 1000);
         QTimer::singleShot(5000, this, &Application::offerSafetySettings);
+        const auto warnIfBlank = [this](const BitTorrent::Torrent *torrent)
+        {
+            if (!torrent->hasMetadata())
+                return;
+            const BitTorrent::TorrentInfo info = torrent->info();
+            const int blank = info.countBlankPieces();
+            if (blank <= 0)
+                return;
+            const qint64 blankBytes = static_cast<qint64>(blank) * info.pieceLength();
+            const QString msg = tr("'%1' is damaged at the source: %2 of it is blank in the uploader's copy, so it will freeze or skip even after it finishes. Look for a different release.")
+                    .arg(torrent->name(), Utils::Misc::friendlyUnit(blankBytes));
+            LogMsg(msg, Log::WARNING);
+            m_desktopIntegration->showNotification(tr("Damaged torrent"), msg);
+        };
+        connect(btSession, &BitTorrent::Session::torrentMetadataReceived, this, warnIfBlank);
+        connect(m_addTorrentManager, &AddTorrentManager::torrentAdded, this
+                , [warnIfBlank]([[maybe_unused]] const QString &source, const BitTorrent::Torrent *torrent)
+        {
+            warnIfBlank(torrent);
+        });
         connect(btSession, &BitTorrent::Session::torrentAboutToBeRemoved, this
                 , [this](const BitTorrent::Torrent *torrent)
         {

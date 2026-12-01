@@ -28,9 +28,13 @@
 
 #include "torrentinfo.h"
 
+#include <algorithm>
+
 #include <libtorrent/version.hpp>
 
 #include <QByteArray>
+#include <QByteArrayView>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QString>
 #include <QUrl>
@@ -248,6 +252,36 @@ QList<QByteArray> TorrentInfo::pieceHashes() const
         hashes += {m_nativeInfo->hash_for_piece_ptr(lt::piece_index_t {i}), SHA1Hash::length()};
 
     return hashes;
+}
+
+int TorrentInfo::countBlankPieces() const
+{
+    if (!isValid() || !m_nativeInfo->info_hashes().has_v1())
+        return 0;
+
+    const int count = piecesCount();
+    if (count <= 0)
+        return 0;
+
+    const auto zeroHash = [](const qint64 size) -> QByteArray
+    {
+        const QByteArray zeros(1024 * 1024, '\0');
+        QCryptographicHash hash {QCryptographicHash::Sha1};
+        for (qint64 left = size; left > 0; left -= zeros.size())
+            hash.addData(QByteArrayView(zeros.constData(), std::min<qint64>(left, zeros.size())));
+        return hash.result();
+    };
+
+    const QByteArray fullPiece = zeroHash(pieceLength());
+    const QByteArray lastPiece = zeroHash(pieceLength(count - 1));
+    int blank = 0;
+    for (int i = 0; i < count; ++i)
+    {
+        const QByteArrayView hash {m_nativeInfo->hash_for_piece_ptr(lt::piece_index_t {i}), SHA1Hash::length()};
+        if (hash == QByteArrayView((i == (count - 1)) ? lastPiece : fullPiece))
+            ++blank;
+    }
+    return blank;
 }
 
 TorrentInfo::PieceRange TorrentInfo::filePieces(const Path &filePath) const

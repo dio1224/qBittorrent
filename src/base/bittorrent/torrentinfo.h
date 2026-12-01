@@ -73,6 +73,8 @@ namespace BitTorrent
         PathList filesForPiece(int pieceIndex) const;
         QList<int> fileIndicesForPiece(int pieceIndex) const;
         QList<QByteArray> pieceHashes() const;
+        // Dio: pieces whose v1 hash is the hash of all-zero data, i.e. blank stretches baked into the shared file
+        int countBlankPieces() const;
 
         using PieceRange = IndexRange<int>;
         // returns pair of the first and the last pieces into which
