@@ -31,6 +31,7 @@
 
 #include <algorithm>
 
+#include <QAbstractButton>
 #include <QClipboard>
 #include <QDebug>
 #include <QFileDialog>
@@ -343,6 +344,27 @@ void TransferListWidget::setSelectedTorrentsLocation()
     const QList<BitTorrent::Torrent *> torrents = getSelectedTorrents();
     if (torrents.isEmpty())
         return;
+
+    // Dio: moving an unfinished download is how half-downloaded movies end up on the NAS
+    QStringList unfinished;
+    for (const BitTorrent::Torrent *torrent : torrents)
+    {
+        if (!torrent->isFinished())
+            unfinished.append(u"%1 (%2%)"_s.arg(torrent->name(), QString::number(torrent->progress() * 100, 'f', 1)));
+    }
+    if (!unfinished.isEmpty())
+    {
+        QMessageBox box {QMessageBox::Warning
+                , tr("Not finished downloading", "", unfinished.size())
+                , tr("%n of the selected downloads isn't finished yet.", "", unfinished.size())
+                , (QMessageBox::Cancel | QMessageBox::Yes), this};
+        box.setInformativeText(tr("It will keep downloading in the new place, but parts of it are still missing. "
+                "Don't copy or watch it until qBittorrent says it's finished.") + u"\n\n"_s + unfinished.join(u'\n'));
+        box.button(QMessageBox::Yes)->setText(tr("Move Anyway"));
+        box.setDefaultButton(QMessageBox::Cancel);
+        if (box.exec() != QMessageBox::Yes)
+            return;
+    }
 
     const Path oldLocation = torrents[0]->savePath();
 

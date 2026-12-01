@@ -40,8 +40,11 @@
 
 #ifndef DISABLE_GUI
 #include <QApplication>
+#include <QHash>
+#include <QSet>
 #endif
 
+#include "base/bittorrent/infohash.h"
 #include "base/interfaces/iapplication.h"
 #include "base/path.h"
 #include "base/settingvalue.h"
@@ -228,6 +231,12 @@ private:
     DesktopIntegration *m_desktopIntegration = nullptr;
     MainWindow *m_window = nullptr;
     QProgressDialog *m_startupProgressDialog = nullptr;
+
+    // Dio: warns when a download can't finish because nobody has all of it
+    void checkAvailability(const QList<BitTorrent::Torrent *> &torrents);
+    void offerSafetySettings();
+    QHash<BitTorrent::TorrentID, qint64> m_lowAvailabilitySince;
+    QSet<BitTorrent::TorrentID> m_lowAvailabilityWarned;
 #endif
 
 #ifndef DISABLE_WEBUI

@@ -46,9 +46,11 @@
 #include <QByteArray>
 #include <QDateTime>
 #include <QDebug>
+#include <QFileInfo>
 #include <QLibraryInfo>
 #include <QMetaObject>
 #include <QProcess>
+#include <QTimer>
 
 #ifndef DISABLE_GUI
 #include <QAbstractButton>
@@ -814,6 +816,104 @@ void Application::torrentFinished(const BitTorrent::Torrent *torrent)
 #endif
 }
 
+#ifndef DISABLE_GUI
+// Dio: a torrent whose availability stays below 1.0 can't finish, because no connected peer
+// has some of its pieces. Warn once after it has been that way for a while, and say so again
+// if the missing pieces show up.
+void Application::checkAvailability(const QList<BitTorrent::Torrent *> &torrents)
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const qint64 graceMs = 10 * 60 * 1000;
+
+    for (const BitTorrent::Torrent *torrent : torrents)
+    {
+        const BitTorrent::TorrentID id = torrent->id();
+        const bool watching = torrent->hasMetadata() && !torrent->isFinished() && !torrent->isStopped()
+                && !torrent->isChecking() && !torrent->isMoving() && !torrent->isQueued();
+        const qreal availability = torrent->distributedCopies();
+
+        if (!watching || (availability < 0))
+        {
+            m_lowAvailabilitySince.remove(id);
+            continue;
+        }
+
+        if (availability >= 1)
+        {
+            m_lowAvailabilitySince.remove(id);
+            if (m_lowAvailabilityWarned.remove(id))
+            {
+                m_desktopIntegration->showNotification(tr("Download can finish now")
+                        , tr("Someone now has the missing parts of '%1', so it can finish downloading.").arg(torrent->name()));
+            }
+            continue;
+        }
+
+        const qint64 since = m_lowAvailabilitySince.value(id, now);
+        m_lowAvailabilitySince.insert(id, since);
+        if (((now - since) < graceMs) || m_lowAvailabilityWarned.contains(id))
+            continue;
+
+        m_lowAvailabilityWarned.insert(id);
+        const QString msg = (torrent->peersCount() + torrent->seedsCount() == 0)
+                ? tr("Nobody is sharing '%1' right now, so it can't finish. It will keep waiting, but it may never complete.").arg(torrent->name())
+                : tr("'%1' can't finish right now: none of the people sharing it have all of it (availability %2). It will keep waiting, but don't copy or watch it until it says it's finished.")
+                    .arg(torrent->name(), QString::number(availability, 'f', 2));
+        LogMsg(msg, Log::WARNING);
+        m_desktopIntegration->showNotification(tr("Download stuck"), msg);
+    }
+}
+#endif
+
+#ifndef DISABLE_GUI
+// Dio: offers, once, the settings that stop half-downloaded movies from being mistaken for finished ones.
+void Application::offerSafetySettings()
+{
+    SettingValue<bool> offered {u"Dio/SafetySettingsOffered"_s};
+    if (offered.get(false) || !m_window)
+        return;
+
+    auto *session = BitTorrent::Session::instance();
+    auto *pref = Preferences::instance();
+    const QString movieCheckApp = u"/Applications/Movie Check.app"_s;
+    const bool canUseMovieCheck = QFileInfo::exists(movieCheckApp)
+            && (!pref->isAutoRunOnTorrentFinishedEnabled() || pref->getAutoRunOnTorrentFinishedProgram().trimmed().isEmpty());
+
+    if (session->isAppendExtensionEnabled() && pref->recheckTorrentsOnCompletion() && !canUseMovieCheck)
+    {
+        offered = true;
+        return;
+    }
+
+    QString details = u"<ul><li>"_s + tr("Add .!qB to the names of files that are still downloading, so an unfinished movie can't be mistaken for a finished one.")
+            + u"</li><li>"_s + tr("Double-check every download when it finishes.") + u"</li>"_s;
+    if (canUseMovieCheck)
+        details += u"<li>"_s + tr("Open each finished download in Movie Check so it's checked for damage.") + u"</li>"_s;
+    details += u"</ul>"_s;
+
+    QMessageBox box {QMessageBox::Question, tr("Protect your downloads?")
+            , tr("qBittorrent can make sure you never copy or watch a movie that hasn't finished downloading.")
+            , (QMessageBox::Yes | QMessageBox::No), m_window};
+    box.setInformativeText(details);
+    box.setTextFormat(Qt::RichText);
+    box.button(QMessageBox::Yes)->setText(tr("Turn On"));
+    box.button(QMessageBox::No)->setText(tr("Not Now"));
+    box.setDefaultButton(QMessageBox::Yes);
+    offered = true;
+    if (box.exec() != QMessageBox::Yes)
+        return;
+
+    session->setAppendExtensionEnabled(true);
+    pref->recheckTorrentsOnCompletion(true);
+    if (canUseMovieCheck)
+    {
+        pref->setAutoRunOnTorrentFinishedEnabled(true);
+        pref->setAutoRunOnTorrentFinishedProgram(u"/usr/bin/open -a \"Movie Check\" \"%F\""_s);
+    }
+    pref->apply();
+}
+#endif
+
 void Application::allTorrentsFinished()
 {
     Preferences *const pref = Preferences::instance();
@@ -981,6 +1081,19 @@ int Application::exec()
                 , [this](const BitTorrent::Torrent *torrent)
         {
             m_desktopIntegration->showNotification(tr("Download completed"), tr("'%1' has finished downloading.", "e.g: xxx.avi has finished downloading.").arg(torrent->name()));
+        });
+        auto *availabilityTimer = new QTimer(this);
+        connect(availabilityTimer, &QTimer::timeout, this, [this]
+        {
+            checkAvailability(BitTorrent::Session::instance()->torrents());
+        });
+        availabilityTimer->start(30 * 1000);
+        QTimer::singleShot(5000, this, &Application::offerSafetySettings);
+        connect(btSession, &BitTorrent::Session::torrentAboutToBeRemoved, this
+                , [this](const BitTorrent::Torrent *torrent)
+        {
+            m_lowAvailabilitySince.remove(torrent->id());
+            m_lowAvailabilityWarned.remove(torrent->id());
         });
         connect(m_addTorrentManager, &AddTorrentManager::torrentAdded, this
                 , [this]([[maybe_unused]] const QString &source, const BitTorrent::Torrent *torrent)
