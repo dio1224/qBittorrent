@@ -794,6 +794,18 @@ void Application::torrentFinished(const BitTorrent::Torrent *torrent)
     if (pref->isAutoRunOnTorrentFinishedEnabled())
         runExternalProgram(pref->getAutoRunOnTorrentFinishedProgram().trimmed(), torrent);
 
+    // Dio: go straight to Completed instead of Seeding. This runs after any recheck on
+    // completion and after the files reach their final folder.
+    const SettingValue<bool> stopWhenFinished {u"Dio/StopWhenFinished"_s};
+    if (stopWhenFinished.get(true))
+    {
+        if (BitTorrent::Torrent *finished = BitTorrent::Session::instance()->getTorrent(torrent->id()); finished && !finished->isStopped())
+        {
+            finished->stop();
+            LogMsg(tr("Torrent finished and was stopped instead of seeding: %1").arg(torrent->name()));
+        }
+    }
+
     // Mail notification
     if (pref->isMailNotificationEnabled())
     {
