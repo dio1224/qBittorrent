@@ -8,6 +8,11 @@ This is qBittorrent (based on the official release 5.3.1) with a few additions:
 - **Bundled search plugins:** 1337x, EXT Torrents, YTS, Nyaa, FitGirl Repacks, XXXClub, Internet
   Archive and RuTracker (`dio-extras/engines`). The app installs them, and updates them when this
   build carries a newer version, every time it starts.
+- **Sorting by several columns** in Search, like a spreadsheet; close sizes and seeder counts count as equal.
+- **Downloads that can't finish** are flagged, and moving an unfinished torrent asks first.
+- **Blank stretches warning:** before downloading, the add-torrent window warns when the shared file has
+  long runs of empty data (a sign the release was already damaged when it was shared).
+- **Finished torrents stop instead of seeding** (on by default; setting `Dio/StopWhenFinished`).
 - **Cloudflare helper** (`dio-extras/cfhelper/cfpass.py`) for the sites behind Cloudflare. Search tab,
   Extras: set up the helper (creates `~/.qbt-cf` with SeleniumBase and curl_cffi), get a fresh
   Cloudflare pass, and set the RuTracker login (saved only in the local RuTracker plugin file).
