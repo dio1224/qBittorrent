@@ -32,3 +32,10 @@ Checked once a month by a scheduled task: merge the newest stable `release-x.y.z
 `dio`, keep every addition above, keep the update check out, match the Qt and libtorrent versions in
 `dio_build.yaml` to upstream's `ci_macos.yaml`, change the version at the top of this file, and push to
 `dio-staging` and `dio`. The workflow builds, checks, starts the app once and publishes the release.
+
+## If GitHub has no free Mac
+
+Open `Build qBittorrent (Dio).command` in the `qBittorrent Plugins` folder on Dio's Mac (about 3 to 15
+minutes; the Mac has to be unlocked). Pack the result into `Release/` there as `qbittorrent-macos.tar.gz`
+with a `SHA256SUMS.txt`, and install it with `install-latest-qbt.sh --local <Release folder>`. Don't publish
+that copy: it carries the Mac's user name in its file paths. The published download comes from GitHub's build.
