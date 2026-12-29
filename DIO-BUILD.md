@@ -30,5 +30,5 @@ it: right-click the app and choose Open, or run `xattr -cr /Applications/qbittor
 
 Checked once a month by a scheduled task: merge the newest stable `release-x.y.z` tag from upstream into
 `dio`, keep every addition above, keep the update check out, match the Qt and libtorrent versions in
-`dio_macos.yaml` to upstream's `ci_macos.yaml`, change the version at the top of this file, and push to
+`dio_build.yaml` to upstream's `ci_macos.yaml`, change the version at the top of this file, and push to
 `dio-staging` and `dio`. The workflow builds, checks, starts the app once and publishes the release.
