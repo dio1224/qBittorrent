@@ -24,14 +24,13 @@ jobs:
       fail-fast: false
       matrix:
         libtorrent:
-          - version: "2.0.15"
+          - version: "2.1.3"
             boost_major_version: "1"
             boost_minor_version: "91"
             boost_patch_version: "0"
-            boost_sha256: "5734305f40a76c30f951c9abd409a45a2a19fb546efe4162119250bbe4d3a463"
             libt_build_flags: ""
         qbt_gui: ["GUI=ON"]
-        qt_version: ["6.10.3"]
+        qt_version: ["6.12.1"]
 
     env:
       boost_path: "${{ github.workspace }}/../boost"
@@ -116,7 +115,7 @@ jobs:
 
       - name: Build qBittorrent
         run: |
-          CXXFLAGS="$CXXFLAGS -DQT_FORCE_ASSERTS -Wno-error=deprecated-declarations -Wno-error=deprecated-literal-operator" \
+          CXXFLAGS="$CXXFLAGS -Wno-error=deprecated-declarations -Wno-error=deprecated-literal-operator" \
           LDFLAGS="$LDFLAGS -gz" \
           cmake \
             -B build \
@@ -135,6 +134,15 @@ jobs:
             build/qbittorrent-nox.app/Contents/MacOS/qbittorrent-nox -v
           fi
 
+      - name: Check Dio's additions are in and the update check is out
+        run: |
+          bin=build/qbittorrent.app/Contents/MacOS/qbittorrent
+          strings -a "$bin" > "$RUNNER_TEMP/strings.txt"
+          grep -q "DioExtras" "$RUNNER_TEMP/strings.txt" || { echo "::error::Dio's additions are missing"; exit 1; }
+          if grep -qE "ProgramUpdater|actionCheckForUpdates|checkProgramUpdates" "$RUNNER_TEMP/strings.txt"; then
+            echo "::error::The program update check is back in the app"; exit 1
+          fi
+
       - name: Prepare build artifacts
         run: |
           appName="qbittorrent"
@@ -151,6 +159,18 @@ jobs:
             "$appName.app/Contents/Frameworks"/* \
             "$appName.app/Contents/MacOS/$appName"
           codesign --verify --deep --strict -v "$appName.app"
+          # start the packaged app once and make sure it stays open
+          mkdir -p "$RUNNER_TEMP/profile"
+          "$appName.app/Contents/MacOS/$appName" --confirm-legal-notice --profile="$RUNNER_TEMP/profile" > "$RUNNER_TEMP/run.log" 2>&1 &
+          pid=$!
+          sleep 25
+          if ! kill -0 "$pid" 2>/dev/null; then
+            cat "$RUNNER_TEMP/run.log"; echo "::error::The app closed by itself after starting"; exit 1
+          fi
+          kill "$pid"; sleep 5; kill -9 "$pid" 2>/dev/null || true
+          codesign --verify --deep --strict -v "$appName.app"
+          # the app as an archive, used to update the Mac without opening a disk image
+          COPYFILE_DISABLE=1 tar --no-xattrs -czf "$appName-macos.tar.gz" "$appName.app"
           # create .dmg
           PACKAGE_RETRY=0
           while [ "$PACKAGE_RETRY" -lt "3" ]; do
@@ -164,7 +184,7 @@ jobs:
           popd
           # prepare upload folder
           mkdir upload
-          cp "build/$appName.dmg" upload
+          cp "build/$appName.dmg" "build/$appName-macos.tar.gz" upload
           mkdir upload/cmake
           cp build/compile_commands.json upload/cmake
           mkdir upload/cmake/libtorrent
@@ -181,8 +201,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="dio-build-${{ github.run_number }}"
-          gh release create "$tag" upload/qbittorrent.dmg \
+          version="$(build/qbittorrent.app/Contents/MacOS/qbittorrent -v | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)"
+          (cd upload && shasum -a 256 qbittorrent.dmg qbittorrent-macos.tar.gz > SHA256SUMS.txt)
+          gh release create "$tag" upload/qbittorrent.dmg upload/qbittorrent-macos.tar.gz upload/SHA256SUMS.txt \
             --repo "${{ github.repository }}" \
-            --title "qBittorrent (Dio build ${{ github.run_number }})" \
-            --notes "Built from commit ${{ github.sha }}. Download qbittorrent.dmg below." \
+            --title "qBittorrent $version (Dio build ${{ github.run_number }})" \
+            --notes "Based on the official qBittorrent $version, with the additions listed in DIO-BUILD.md. Built from commit ${{ github.sha }}. Download qbittorrent.dmg below." \
+            --latest \
             --target "${{ github.sha }}"

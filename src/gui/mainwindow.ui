@@ -59,7 +59,6 @@
      <string>&amp;Help</string>
     </property>
     <addaction name="actionDocumentation"/>
-    <addaction name="actionCheckForUpdates"/>
     <addaction name="separator"/>
     <addaction name="actionDonateMoney"/>
     <addaction name="actionAbout"/>
@@ -436,14 +435,6 @@
   <action name="actionStatistics">
    <property name="text">
     <string>&amp;Statistics</string>
-   </property>
-  </action>
-  <action name="actionCheckForUpdates">
-   <property name="text">
-    <string>Check for Updates</string>
-   </property>
-   <property name="toolTip">
-    <string>Check for Program Updates</string>
    </property>
   </action>
   <action name="actionManageCookies">

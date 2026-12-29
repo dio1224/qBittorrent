@@ -1,6 +1,6 @@
 # Dio's qBittorrent build
 
-This is qBittorrent (based on the official release 5.3.1) with a few additions:
+This is qBittorrent (based on the official release 5.3.2) with a few additions:
 
 - **Filter builder in Search.** Under the results filter box: "Add filter" rows (contains / doesn't
   contain / contains the word / doesn't contain the word) and "match all (AND) / any (OR)". The filters
@@ -17,6 +17,9 @@ This is qBittorrent (based on the official release 5.3.1) with a few additions:
   Extras: set up the helper (creates `~/.qbt-cf` with SeleniumBase and curl_cffi), get a fresh
   Cloudflare pass, and set the RuTracker login (saved only in the local RuTracker plugin file).
 
+- **No program update check.** The official app's own update check (startup, daily, menu item and
+  setting) is removed, because it offers the official build, which would replace this one.
+
 ## Getting a new build
 
 Every push to the `dio` branch runs the "Dio build - macOS app" workflow, which publishes
@@ -25,4 +28,7 @@ it: right-click the app and choose Open, or run `xattr -cr /Applications/qbittor
 
 ## Updating to a new qBittorrent release
 
-Merge the new `release-x.y.z` tag from upstream into `dio`, push, and use the new release download.
+Checked once a month by a scheduled task: merge the newest stable `release-x.y.z` tag from upstream into
+`dio`, keep every addition above, keep the update check out, match the Qt and libtorrent versions in
+`dio_macos.yaml` to upstream's `ci_macos.yaml`, change the version at the top of this file, and push to
+`dio-staging` and `dio`. The workflow builds, checks, starts the app once and publishes the release.
