@@ -74,6 +74,7 @@ class QProgressDialog;
 
 class DesktopIntegration;
 class MainWindow;
+class ShutdownConfirmDialog;
 
 using AddTorrentManagerImpl = GUIAddTorrentManager;
 using BaseApplication = QApplication;
@@ -237,6 +238,8 @@ private:
     void offerSafetySettings();
     QHash<BitTorrent::TorrentID, qint64> m_lowAvailabilitySince;
     QSet<BitTorrent::TorrentID> m_lowAvailabilityWarned;
+
+    QPointer<ShutdownConfirmDialog> m_shutdownConfirmDialog;
 #endif
 
 #ifndef DISABLE_WEBUI
