@@ -72,6 +72,7 @@
 #include "base/addtorrentmanager.h"
 #include "base/bittorrent/addtorrentparams.h"
 #include "base/bittorrent/infohash.h"
+#include "base/bittorrent/archiveinfofiles.h"
 #include "base/bittorrent/seedersearch.h"
 #include "base/bittorrent/session.h"
 #include "base/bittorrent/torrent.h"
@@ -1077,6 +1078,7 @@ int Application::exec()
         connect(BitTorrent::Session::instance(), &BitTorrent::Session::torrentAdded, this, &Application::torrentAdded);
         connect(BitTorrent::Session::instance(), &BitTorrent::Session::torrentFinished, this, &Application::torrentFinished);
         new BitTorrent::SeederSearch(this);      // Dio: keeps looking for seeders for stalled and slow downloads
+        new BitTorrent::ArchiveInfoFiles(this);  // Dio: finishes Internet Archive downloads stuck at 99.9%
         connect(BitTorrent::Session::instance(), &BitTorrent::Session::allTorrentsFinished, this, &Application::allTorrentsFinished, Qt::QueuedConnection);
 
         m_addTorrentManager = new AddTorrentManagerImpl(this, BitTorrent::Session::instance(), this);

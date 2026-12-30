@@ -17,6 +17,9 @@ This is qBittorrent (based on the official release 5.3.2) with a few additions:
   15 once it has been stalled for 3 hours), and one under 1 MB/s every 15 minutes. A tracker that answers with an
   error is left alone for an hour, and private torrents keep to their tracker's minimum. Each search is in the
   Execution Log. `src/base/bittorrent/seedersearch*`; setting `Dio/SearchForSeeders` (on by default).
+- **Internet Archive downloads finish.** Those torrents often stop at 99.9% because the site rewrites its own small info
+  files. When only those are missing for 5 minutes they are set to "Do not download".
+  `src/base/bittorrent/archiveinfofiles*`; setting `Dio/SkipArchiveInfoFiles` (on by default).
 - **Cloudflare helper** (`dio-extras/cfhelper/cfpass.py`) for the sites behind Cloudflare. Search tab,
   Extras: set up the helper (creates `~/.qbt-cf` with SeleniumBase and curl_cffi), get a fresh
   Cloudflare pass, and set the RuTracker login (saved only in the local RuTracker plugin file).
