@@ -13,6 +13,10 @@ This is qBittorrent (based on the official release 5.3.2) with a few additions:
 - **Blank stretches warning:** before downloading, the add-torrent window warns when the shared file has
   long runs of empty data (a sign the release was already damaged when it was shared).
 - **Finished torrents stop instead of seeding** (on by default; setting `Dio/StopWhenFinished`).
+- **Keeps looking for seeders.** A stalled download asks its trackers and the DHT again every 5 minutes (every
+  15 once it has been stalled for 3 hours), and one under 1 MB/s every 15 minutes. A tracker that answers with an
+  error is left alone for an hour, and private torrents keep to their tracker's minimum. Each search is in the
+  Execution Log. `src/base/bittorrent/seedersearch*`; setting `Dio/SearchForSeeders` (on by default).
 - **Cloudflare helper** (`dio-extras/cfhelper/cfpass.py`) for the sites behind Cloudflare. Search tab,
   Extras: set up the helper (creates `~/.qbt-cf` with SeleniumBase and curl_cffi), get a fresh
   Cloudflare pass, and set the RuTracker login (saved only in the local RuTracker plugin file).
