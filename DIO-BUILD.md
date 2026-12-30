@@ -22,11 +22,11 @@ This is qBittorrent (based on the official release 5.3.2) with a few additions:
 
 ## Getting a new build
 
-Dio's Mac makes it. Once an hour macOS runs `auto-build-qbt.sh` (in the `qBittorrent Plugins` folder, set up
+Dio's Mac makes it. On the 5th of each month at 5:43 PM macOS runs `auto-build-qbt.sh` (in the `qBittorrent Plugins` folder, set up
 by `Set up monthly qBittorrent build.command`). When the `dio` branch has a commit it hasn't built, it builds
 it, checks it, starts it once with a throwaway profile and packs it into `Release/`. `Release/status.txt`
-then says `OK <commit> <time> <version>`, or `FAILED ...` with the reason. Every commit pushed to `dio`
-causes a build, so push once, when the work is finished. `install-latest-qbt.sh --local <Release folder>`
+then says `OK <commit> <time> <version>`, or `FAILED ...` with the reason. If the Mac is asleep then, it runs on waking.
+`install-latest-qbt.sh --local <Release folder>`
 puts the result in Applications. Don't publish that archive: it carries the Mac's user name in its paths.
 
 The "Dio build - macOS app" workflow on GitHub only runs when started by hand, and GitHub often has no free Mac.
