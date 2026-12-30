@@ -22,20 +22,17 @@ This is qBittorrent (based on the official release 5.3.2) with a few additions:
 
 ## Getting a new build
 
-Every push to the `dio` branch runs the "Dio build - macOS app" workflow, which publishes
-`qbittorrent.dmg` under Releases. The app is ad-hoc signed, so the first time macOS may refuse to open
-it: right-click the app and choose Open, or run `xattr -cr /Applications/qbittorrent.app`.
+Dio's Mac makes it. Once an hour macOS runs `auto-build-qbt.sh` (in the `qBittorrent Plugins` folder, set up
+by `Set up monthly qBittorrent build.command`). When the `dio` branch has a commit it hasn't built, it builds
+it, checks it, starts it once with a throwaway profile and packs it into `Release/`. `Release/status.txt`
+then says `OK <commit> <time> <version>`, or `FAILED ...` with the reason. Every commit pushed to `dio`
+causes a build, so push once, when the work is finished. `install-latest-qbt.sh --local <Release folder>`
+puts the result in Applications. Don't publish that archive: it carries the Mac's user name in its paths.
+
+The "Dio build - macOS app" workflow on GitHub only runs when started by hand, and GitHub often has no free Mac.
 
 ## Updating to a new qBittorrent release
 
 Checked once a month by a scheduled task: merge the newest stable `release-x.y.z` tag from upstream into
-`dio`, keep every addition above, keep the update check out, match the Qt and libtorrent versions in
-`dio_build.yaml` to upstream's `ci_macos.yaml`, change the version at the top of this file, and push to
-`dio-staging` and `dio`. The workflow builds, checks, starts the app once and publishes the release.
-
-## If GitHub has no free Mac
-
-Open `Build qBittorrent (Dio).command` in the `qBittorrent Plugins` folder on Dio's Mac (about 3 to 15
-minutes; the Mac has to be unlocked). Pack the result into `Release/` there as `qbittorrent-macos.tar.gz`
-with a `SHA256SUMS.txt`, and install it with `install-latest-qbt.sh --local <Release folder>`. Don't publish
-that copy: it carries the Mac's user name in its file paths. The published download comes from GitHub's build.
+`dio`, keep every addition above, keep the update check out, change the version at the top of this file, and
+push to `dio-staging` and `dio`.

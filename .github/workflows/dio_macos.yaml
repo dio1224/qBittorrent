@@ -2,9 +2,8 @@ name: Dio build - macOS app
 
 # GitHub sometimes has no free Mac of one kind and cancels the job after 15 minutes.
 # So: try one kind, then the next. Only the first build that works is published.
+# Only runs when started by hand: Dio's Mac makes the real builds.
 on:
-  push:
-    branches: [dio]
   workflow_dispatch:
 
 permissions:
