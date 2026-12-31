@@ -62,19 +62,6 @@ namespace
     const qint64 ASK_AGAIN = 5 * 24 * 60 * 60;      // seconds: what nobody knew may be known by then
     const QList<Titles::Art> ALL_ART {Titles::Art::Poster, Titles::Art::Backdrop, Titles::Art::Logo};
 
-    QString nameOf(const Titles::Art art)
-    {
-        switch (art)
-        {
-        case Titles::Art::Poster:
-            return u"poster"_s;
-        case Titles::Art::Backdrop:
-            return u"backdrop"_s;
-        default:
-            return u"logo"_s;
-        }
-    }
-
     QString kindOf(const QString &name)
     {
         using Kind = ReleaseInfo::Kind;
@@ -206,7 +193,7 @@ void Titles::know(const QString &key, const QJsonObject &about, const bool isGoo
         {
             if (!iter->about.isEmpty() && (iter->about[nameOf(art)] != about[nameOf(art)]))
             {
-                const QString file = fileOf(id, art).data();
+                const QString file = artFile(id, art).data();
                 m_images.remove(file);
                 m_imageOrder.removeOne(file);
                 m_missing.remove(file);
@@ -228,7 +215,7 @@ void Titles::fetchArt(const BitTorrent::TorrentID &id)
     for (const Art art : ALL_ART)
     {
         const QString address = iter->about[nameOf(art)].toString();
-        const Path file = fileOf(id, art);
+        const Path file = artFile(id, art);
         if (!address.startsWith(u"http") || m_fetching.contains(file.data()) || m_missing.contains(file.data()) || file.exists())
             continue;
         m_fetching.insert(file.data());
@@ -251,14 +238,14 @@ void Titles::fetchArt(const BitTorrent::TorrentID &id)
 bool Titles::hasArt(const BitTorrent::TorrentID &id, const Art art) const
 {
     const auto iter = m_titles.constFind(id);
-    return (iter != m_titles.cend()) && !iter->about[nameOf(art)].toString().isEmpty() && !m_missing.contains(fileOf(id, art).data());
+    return (iter != m_titles.cend()) && !iter->about[nameOf(art)].toString().isEmpty() && !m_missing.contains(artFile(id, art).data());
 }
 
 QImage Titles::art(const BitTorrent::TorrentID &id, const Art art)
 {
     if (!hasArt(id, art))
         return {};
-    const Path file = fileOf(id, art);
+    const Path file = artFile(id, art);
     const QString key = file.data();
     if (const auto iter = m_images.constFind(key); iter != m_images.cend())
     {
@@ -301,7 +288,20 @@ QImage Titles::art(const BitTorrent::TorrentID &id, const Art art)
     return {};
 }
 
-Path Titles::fileOf(const BitTorrent::TorrentID &id, const Art art) const
+QString Titles::nameOf(const Art art)
+{
+    switch (art)
+    {
+    case Art::Poster:
+        return u"poster"_s;
+    case Art::Backdrop:
+        return u"backdrop"_s;
+    default:
+        return u"logo"_s;
+    }
+}
+
+Path Titles::artFile(const BitTorrent::TorrentID &id, const Art art) const
 {
     return m_folder / Path(id.toString() + u'-' + nameOf(art) + u".img"_s);
 }
@@ -313,7 +313,7 @@ void Titles::forget(const BitTorrent::TorrentID &id)
         return;
     for (const Art art : ALL_ART)
     {
-        const QString file = fileOf(id, art).data();
+        const QString file = artFile(id, art).data();
         m_images.remove(file);
         m_imageOrder.removeOne(file);
         m_missing.remove(file);

@@ -592,7 +592,6 @@ void PhoneControl::processRequest(const Http::Request &request, const Http::Envi
         {u"/"_s, {u"index.html"_s, u"text/html; charset=utf-8"_s}},
         {u"/app.js"_s, {u"app.js"_s, u"text/javascript; charset=utf-8"_s}},
         {u"/app.css"_s, {u"app.css"_s, u"text/css; charset=utf-8"_s}},
-        {u"/title.ttf"_s, {u"title.ttf"_s, u"font/ttf"_s}},
         {u"/icon.png"_s, {u"icon.png"_s, Http::CONTENT_TYPE_PNG}},
         {u"/manifest.json"_s, {u"manifest.json"_s, Http::CONTENT_TYPE_JSON}}
     };
@@ -661,7 +660,7 @@ void PhoneControl::processRequest(const Http::Request &request, const Http::Envi
         return answer(200, (problem.isEmpty() ? toJson({{u"ok"_s, true}}) : refusal(problem)));
     }
 
-    if (m_mediaHandler && (isPost ? (request.path == u"/api/sample") : request.path.startsWith(u"/api/pic/")))
+    if (m_mediaHandler && (isPost ? (request.path == u"/api/sample") : (request.path.startsWith(u"/api/pic/") || request.path.startsWith(u"/api/art/"))))
         return m_mediaHandler(request, body, responseWriter);
 
     if (isPost && (request.path == u"/api/search"))

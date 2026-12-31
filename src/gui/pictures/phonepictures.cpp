@@ -51,6 +51,7 @@
 #include "base/phonecontrol.h"
 #include "base/utils/misc.h"
 #include "gui/tomediawright.h"
+#include "titles.h"
 
 using namespace std::chrono_literals;
 
@@ -237,6 +238,19 @@ void PhonePictures::answer(const Http::Request &request, const QJsonObject &body
         return send(writer, 200, Http::CONTENT_TYPE_JSON, QJsonDocument(answerSample(body)).toJson(QJsonDocument::Compact));
     if (request.path.startsWith(u"/api/clip/"))
         return answerClip(request, writer);
+
+    // a film's own picture, an album's cover
+    static const QRegularExpression art {u"^/api/art/([0-9a-f]{40,64})-(poster|backdrop|logo)$"_s};
+    if (const QRegularExpressionMatch match = art.match(request.path); match.hasMatch())
+    {
+        const auto *titles = Titles::instance();
+        const auto id = BitTorrent::TorrentID::fromString(match.captured(1));
+        const Titles::Art which = (match.captured(2) == u"poster") ? Titles::Art::Poster : (match.captured(2) == u"logo") ? Titles::Art::Logo : Titles::Art::Backdrop;
+        const QByteArray data = (titles && titles->hasArt(id, which)) ? readFile(titles->artFile(id, which)) : QByteArray();
+        if (data.isEmpty())
+            return send(writer, 404, Http::CONTENT_TYPE_TXT, {});
+        return send(writer, 200, (data.startsWith("\x89PNG") ? Http::CONTENT_TYPE_PNG : data.startsWith("RIFF") ? u"image/webp"_s : Http::CONTENT_TYPE_JPEG), data, true);
+    }
 
     static const QRegularExpression pattern {u"^/api/pic/([0-9a-f]{16})/([sb])$"_s};
     if (const QRegularExpressionMatch match = pattern.match(request.path); match.hasMatch())

@@ -3,7 +3,6 @@
         <file alias="index.html">phone/index.html</file>
         <file alias="app.js">phone/app.js</file>
         <file alias="app.css">phone/app.css</file>
-        <file alias="title.ttf">phone/title.ttf</file>
         <file alias="icon.png">phone/icon.png</file>
         <file alias="manifest.json">phone/manifest.json</file>
     </qresource>

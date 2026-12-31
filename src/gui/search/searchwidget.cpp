@@ -77,6 +77,7 @@
 #include "gui/desktopintegration.h"
 #include "gui/interfaces/iguiapplication.h"
 #include "gui/pictures/pictures.h"
+#include "gui/properties/phoneabout.h"
 #include "gui/uithememanager.h"
 #include "dioextrasmenu.h"
 #include "lookfor.h"
@@ -1224,6 +1225,22 @@ QJsonObject SearchWidget::answerPhone(const QJsonObject &request)
             {u"rows"_s, QJsonArray::fromStringList(m_filterBuilder->serializedRows())}, {u"all"_s, m_filterBuilder->matchAll()},
             {u"send"_s, m_filterBuilder->sendsWordsToSites()}
         };
+    }
+
+    // A name was tapped, and what a download is
+    if (what == u"find")
+    {
+        const LookFor look = LookFor::fromJson(request[u"look"_s].toObject());
+        if (look.isEmpty())
+            return no(tr("There's nothing to search for"));
+        if (!Utils::ForeignApps::pythonInfo().isValid())
+            return no(tr("Please install Python to use the Search Engine."));
+        return {{u"ok"_s, true}, {u"id"_s, openLook(look)->id()}};
+    }
+    if (what == u"about")
+    {
+        const BitTorrent::Torrent *torrent = BitTorrent::Session::instance()->getTorrent(BitTorrent::TorrentID::fromString(request[u"hash"_s].toString()));
+        return torrent ? PhoneAbout::of(torrent) : no(tr("That torrent isn't in the list any more"));
     }
 
     // More like a download

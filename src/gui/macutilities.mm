@@ -330,6 +330,19 @@ namespace MacUtils
         }
     }
 
+    void wearOwnAccentColor()
+    {
+        @autoreleasepool
+        {
+            // a number that stands for none of the system's colors makes macOS take the one the app brings, see NSAccentColorName.
+            // Only for this app, and only while it runs
+            NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+            NSMutableDictionary<NSString *, id> *arguments = [NSMutableDictionary dictionaryWithDictionary:[defaults volatileDomainForName:NSArgumentDomain]];
+            arguments[@"AppleAccentColor"] = @(-2);
+            [defaults setVolatileDomain:arguments forName:NSArgumentDomain];
+        }
+    }
+
     bool isMotionReduced()
     {
         return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;

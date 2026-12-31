@@ -29,6 +29,8 @@
 #include "lookfor.h"
 
 #include <QCoreApplication>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QRegularExpression>
 
 #include "base/global.h"
@@ -129,4 +131,26 @@ LookFor LookFor::show(const QString &title, const int season, const int episode,
 LookFor LookFor::person(const QString &name, const QStringList &quality)
 {
     return {.pattern = plain(name), .name = name, .isPerson = true, .quality = quality};
+}
+
+QJsonObject LookFor::toJson() const
+{
+    return {{u"pattern"_s, pattern}, {u"name"_s, name}, {u"person"_s, isPerson}, {u"quality"_s, QJsonArray::fromStringList(quality)}};
+}
+
+LookFor LookFor::fromJson(const QJsonObject &json)
+{
+    QStringList quality;
+    for (const QJsonValue &word : json[u"quality"_s].toArray())
+        quality.append(word.toString());
+    if (json.contains(u"pattern"))
+        return {.pattern = json[u"pattern"_s].toString().simplified(), .name = json[u"name"_s].toString(), .isPerson = json[u"person"_s].toBool(), .quality = quality};
+
+    const QString kind = json[u"kind"_s].toString();
+    const QString title = json[u"title"_s].toString();
+    if (kind == u"person")
+        return person(title, quality);
+    if (kind == u"show")
+        return show(title, json[u"season"_s].toInt(-1), json[u"episode"_s].toInt(-1), json[u"name"_s].toString(), quality);
+    return movie(title, json[u"year"_s].toInt(), quality);
 }

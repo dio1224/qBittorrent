@@ -74,6 +74,9 @@ public:
     // Null until it's here, see artReady()
     QImage art(const BitTorrent::TorrentID &id, Art art);
     bool hasArt(const BitTorrent::TorrentID &id, Art art) const;
+    // Where it's kept once it's here
+    Path artFile(const BitTorrent::TorrentID &id, Art art) const;
+    static QString nameOf(Art art);         // "poster"
 
 signals:
     void changed(const BitTorrent::TorrentID &id);
@@ -92,7 +95,6 @@ private:
     void know(const QString &key, const QJsonObject &about, bool isGood);
     void fetchArt(const BitTorrent::TorrentID &id);
     void forget(const BitTorrent::TorrentID &id);
-    Path fileOf(const BitTorrent::TorrentID &id, Art art) const;
     void load();
     void save();
     void saveSoon();

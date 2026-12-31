@@ -77,6 +77,9 @@ Q_IMPORT_PLUGIN(QICOPlugin)
 #include "signalhandler.h"
 
 #ifndef DISABLE_GUI
+#ifdef Q_OS_MACOS
+#include "gui/macutilities.h"
+#endif
 #include "gui/utils.h"
 #else
 #ifndef Q_OS_WIN
@@ -185,6 +188,10 @@ int main(int argc, char *argv[])
 #ifdef Q_OS_UNIX
     adjustLocale();
     adjustFileDescriptorLimit();
+#endif
+
+#if defined(Q_OS_MACOS) && !defined(DISABLE_GUI)
+    MacUtils::wearOwnAccentColor();
 #endif
 
     // `app` must be declared out of try block to allow display message box in case of exception

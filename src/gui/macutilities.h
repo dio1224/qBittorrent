@@ -64,6 +64,8 @@ namespace MacUtils
     // "systemGreenColor", "controlAccentColor"..., as it is right now: light or dark, with more contrast or without
     QColor systemColor(const QString &name);
     bool isMotionReduced();
+    // Sugarclick's blue for the system's own controls as well, whatever accent color the Mac is set to. Before the application is there
+    void wearOwnAccentColor();
 
     bool isInstalled(const QString &bundleID);
     bool isRunning(const QString &bundleID);

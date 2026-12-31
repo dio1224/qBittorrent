@@ -309,14 +309,7 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     // the same from Mediawright, where a name was clicked
     PhoneControl::setFindHandler([window = QPointer<MainWindow>(this)](const QJsonObject &body)
     {
-        QStringList quality;
-        for (const QJsonValue &word : body[u"quality"_s].toArray())
-            quality.append(word.toString());
-        const QString kind = body[u"kind"_s].toString();
-        const QString title = body[u"title"_s].toString();
-        const LookFor look = (kind == u"person") ? LookFor::person(title, quality)
-            : (kind == u"show") ? LookFor::show(title, body[u"season"_s].toInt(-1), body[u"episode"_s].toInt(-1), body[u"name"_s].toString(), quality)
-            : LookFor::movie(title, body[u"year"_s].toInt(), quality);
+        const LookFor look = LookFor::fromJson(body);
         if (look.isEmpty())
             return;
         QMetaObject::invokeMethod(window.data(), [window, look]

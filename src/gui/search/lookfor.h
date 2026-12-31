@@ -32,6 +32,8 @@
 #include <QString>
 #include <QStringList>
 
+class QJsonObject;
+
 struct ReleaseInfo;
 
 // Dio: what a click on a name looks for: the show, one of its episodes, whoever played in it. In a tab of its own, in the same
@@ -56,6 +58,10 @@ struct LookFor
     static LookFor movie(const QString &title, int year, const QStringList &quality);
     static LookFor show(const QString &title, int season, int episode, const QString &name, const QStringList &quality);
     static LookFor person(const QString &name, const QStringList &quality);
+
+    // As it goes to the phone and comes back. Mediawright says it its own way: "kind", "title", "year", "season"...
+    QJsonObject toJson() const;
+    static LookFor fromJson(const QJsonObject &json);
 };
 
 Q_DECLARE_METATYPE(LookFor)

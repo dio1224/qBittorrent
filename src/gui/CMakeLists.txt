@@ -102,6 +102,7 @@ add_library(qbt_gui STATIC
     properties/aboutchoice.h
     properties/aboutfacts.h
     properties/aboutpanel.h
+    properties/phoneabout.h
     properties/downloadedpiecesbar.h
     properties/peerlistsortmodel.h
     properties/peerlistwidget.h
@@ -253,6 +254,7 @@ add_library(qbt_gui STATIC
     properties/aboutchoice.cpp
     properties/aboutfacts.cpp
     properties/aboutpanel.cpp
+    properties/phoneabout.cpp
     properties/downloadedpiecesbar.cpp
     properties/peerlistsortmodel.cpp
     properties/peerlistwidget.cpp
