@@ -94,5 +94,12 @@ animetosho.prettyPrinter, seen = found.append, []
 animetosho.retrieve_url = lambda u: seen.append(u) or json.dumps([{"title": "Show - 01", "magnet_uri": MAGNET, "total_size": 5, "seeders": None, "leechers": 2, "timestamp": 9, "link": "https://animetosho.net/view/1"}, {"title": "no link"}])
 animetosho.animetosho().search("some%20show")
 check("animetosho: its new address, and a row", seen == ["https://feed.animetosho.net/json?q=some+show"] and len(found) == 1 and found[0]["seeds"] == -1 and found[0]["size"] == "5 B", [seen, found])
+import nekobt  # noqa: E402
+found, seen = [], []
+nekobt.prettyPrinter = found.append
+row = {"id": "7", "title": "Show S01", "magnet": MAGNET, "filesize": "1234", "seeders": "5", "leechers": None, "uploaded_at": 1787099818069}
+nekobt.retrieve_url = lambda u: seen.append(u) or json.dumps({"error": False, "data": {"results": [row] * (50 if u.endswith("offset=0") else 2), "more": True}})
+nekobt.nekobt().search("some%20show")
+check("nekobt: two pages, and a row", len(seen) == 2 and "query=some+show&" in seen[0] and len(found) == 52 and found[0]["size"] == "1234 B" and (found[0]["seeds"], found[0]["leech"], found[0]["pub_date"]) == (5, 0, 1787099818) and found[0]["desc_link"] == "https://nekobt.to/torrents/7", [seen, found[:1]])
 print("\n%d BAD" % bad)
 sys.exit(bad > 0)

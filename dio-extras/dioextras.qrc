@@ -6,6 +6,7 @@
         <file>engines/fitgirl_repacks.py</file>
         <file>engines/internetarchive.py</file>
         <file>engines/mypornclub.py</file>
+        <file>engines/nekobt.py</file>
         <file>engines/nyaasi.py</file>
         <file>engines/rutracker.py</file>
         <file>engines/xxxclubto.py</file>
