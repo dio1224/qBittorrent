@@ -38,7 +38,7 @@ function patch(a, b) {
   if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName || (a.dataset?.key || "") !== (b.dataset?.key || "")) { a.replaceWith(b.cloneNode(true)); return; }
   if (a.nodeType === 3) { if (a.data !== b.data) a.data = b.data; return; }
   if (a.nodeType !== 1) return;
-  for (const n of [...a.attributes]) if (!b.hasAttribute(n.name) && !(a.nodeName === "IMG" && n.name === "src") && !(a.nodeName === "DETAILS" && n.name === "open")) a.removeAttribute(n.name);
+  for (const n of [...a.attributes]) if (!b.hasAttribute(n.name) && !(a.nodeName === "IMG" && n.name === "src") && !(/^(DETAILS|DIALOG)$/.test(a.nodeName) && n.name === "open")) a.removeAttribute(n.name);
   for (const n of [...b.attributes]) if (a.getAttribute(n.name) !== n.value) a.setAttribute(n.name, n.value);
   if (a.nodeName === "INPUT") {
     if (a.type === "checkbox") a.checked = b.hasAttribute("checked"); else if (a !== document.activeElement && a.value !== b.value) a.value = b.value;
@@ -49,7 +49,7 @@ function patch(a, b) {
   for (let i = 0; i < Math.max(x.length, y.length); i++) { if (!x[i]) a.append(y[i].cloneNode(true)); else if (!y[i]) x[i].remove(); else patch(x[i], y[i]); }
   if (a.nodeName === "SELECT") a.value = b.querySelector("[selected]")?.value ?? a.value;
 }
-function put(html) { const n = document.createElement("div"); n.id = "app"; n.innerHTML = html; patch($("#app"), n); }
+function put(html) { const n = document.createElement("div"); n.id = "app"; n.innerHTML = html; patch($("#app"), n); const d = $("dialog"); if (d && !d.open) d.showModal(); }
 
 const picture = (u) => /^https?:/.test(u) && !pic[u] ? `<img class="pic" src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<div class="pic"></div>`;
 const bar = (p, still) => p >= 0 ? `<div class="bar ${still ? "still" : ""}"><i style="transform:scaleX(${Math.min(1, p)})"></i></div>` : "";
@@ -60,13 +60,13 @@ function draw() {
   if (ONLY) return put(`<header><div class="row"><h1>Sharewright</h1></div></header><main style="padding-bottom:40px">${lostNote()}${torrents()}</main>${menuBox()}`);
   const n = S.downloads.filter((d) => d.phase === "working" || d.phase === "saving").length + S.lookups.length;
   const tabs = [["downloads", "Downloads", "down", n], ["nas", "NAS", "nas", 0], ["torrents", "Torrents", "mag", 0], ["history", "History", "clock", 0], ["settings", "Settings", "gear", 0]];
-  put(`<header><div class="row"><h1>${tabs.find((t) => t[0] === tab)[1] === "Downloads" ? "Mediawright" : tabs.find((t) => t[0] === tab)[1]}</h1><div class="nas"><span class="dot ${S.nasOK ? "on" : ""}"></span>${S.nasOK ? "NAS connected" : "NAS away"}</div></div></header>
-  <main data-key="${tab}">${lostNote()}${{ downloads, nas, torrents, history: past, settings }[tab]()}</main>
-  <nav>${tabs.map(([k, t, i, c]) => `<button data-act="tab" data-id="${k}" ${k === tab ? 'aria-current="page"' : ""}>${svg(i)}${t}${c ? `<b>${c}</b>` : ""}</button>`).join("")}</nav>
+  put(`<header ${open ? "inert" : ""}><div class="row"><h1>${tabs.find((t) => t[0] === tab)[1] === "Downloads" ? "Mediawright" : tabs.find((t) => t[0] === tab)[1]}</h1><div class="nas"><span class="dot ${S.nasOK ? "on" : ""}"></span>${S.nasOK ? "NAS connected" : "NAS away"}</div></div></header>
+  <main data-key="${tab}" ${open ? "inert" : ""}>${lostNote()}${{ downloads, nas, torrents, history: past, settings }[tab]()}</main>
+  <nav ${open ? "inert" : ""}>${tabs.map(([k, t, i, c]) => `<button data-act="tab" data-id="${k}" ${k === tab ? 'aria-current="page"' : ""}>${svg(i)}${t}${c ? `<b>${c}</b>` : ""}</button>`).join("")}</nav>
   ${open ? sheet() : ""}${menuBox()}`);
 }
 const lostNote = () => lost > 2 ? '<div class="lost">Your Mac stopped answering. It may be asleep, or this phone may be away from home without Tailscale. This picks up again by itself.</div>' : "";
-const menuBox = () => menu ? `<div class="veil" data-act="shut"><div role="dialog">${menu()}</div></div>` : "";
+const menuBox = () => menu ? `<dialog class="veil" data-act="shut" aria-label="Choices"><div>${menu()}</div></dialog>` : "";
 
 const pairing = () => `<div class="pairing"><img src="/icon.png" alt=""><h1>${APP}</h1><p>On your Mac, ${ONLY ? "open the Tools menu in Sharewright, choose Control From Phone" : "open Mediawright, then Settings, then Phone"}, and click Show a Code.</p>
   <form data-act="pair"><input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" aria-label="Six-digit code" placeholder="······"><p style="height:16px"></p><button class="main wide">Pair This Phone</button></form></div>`;
@@ -232,6 +232,8 @@ document.addEventListener("click", async (e) => {
   await act(a, { id }, said);
   if (a.startsWith("history.")) { H = null; tick(true); }
 });
+// Esc, or the phone's own way back
+document.addEventListener("cancel", (e) => { e.preventDefault(); does.shut(); }, true);
 document.addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target, a = f.dataset.act, box = f.querySelector("input"), text = box.value.trim();
