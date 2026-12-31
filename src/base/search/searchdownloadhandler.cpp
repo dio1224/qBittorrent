@@ -32,6 +32,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcess>
+#include <QProcessEnvironment>
 
 #include "base/global.h"
 #include "base/logger.h"
@@ -47,7 +48,9 @@ SearchDownloadHandler::SearchDownloadHandler(const QString &pluginName, const QS
     , m_manager {manager}
     , m_downloadProcess {new QProcess(this)}
 {
-    m_downloadProcess->setProcessEnvironment(m_manager->proxyEnvironment());
+    QProcessEnvironment environment = m_manager->proxyEnvironment();
+    environment.insert(u"DIO_PICTURES"_s, u"1"_s);  // see picturesFound()
+    m_downloadProcess->setProcessEnvironment(environment);
 #ifdef Q_OS_UNIX
     m_downloadProcess->setUnixProcessParameters(QProcess::UnixProcessFlag::CloseFileDescriptors);
 #endif

@@ -1,4 +1,4 @@
-# VERSION: 2.01
+# VERSION: 2.02
 # AUTHORS: BurningMop (original), rewritten for Dio's Mac (built with Claude)
 #
 # XXXClub search for qBittorrent. Rewritten in Nov 2026 for the site's current layout:
@@ -15,6 +15,12 @@ from urllib.parse import quote, unquote
 
 from helpers import retrieve_url
 from novaprinter import prettyPrinter
+
+try:
+    from dio_details import show_pictures   # comes with this app
+except ImportError:
+    def show_pictures(url, page):
+        pass
 
 CF_PYTHON = os.path.expanduser("~/.qbt-cf/bin/python")
 CF_HELPER = os.path.expanduser("~/.qbt-cf/cfpass.py")
@@ -125,4 +131,5 @@ class xxxclubto(object):
         if not m:
             sys.stderr.write("XXXClub: no magnet on %s\n" % info)
             return
+        show_pictures(info, page)
         print(clean_magnet(html.unescape(m.group(1))) + " " + info)

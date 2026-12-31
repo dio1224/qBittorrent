@@ -1,4 +1,4 @@
-# VERSION: 1.00
+# VERSION: 1.01
 # AUTHORS: Dio (built with Claude)
 # LICENSING INFORMATION: personal use
 #
@@ -14,6 +14,12 @@ import time
 from datetime import datetime
 
 from novaprinter import prettyPrinter
+
+try:
+    from dio_details import show_pictures   # comes with this app
+except ImportError:
+    def show_pictures(url, page):
+        pass
 
 CF_PYTHON = os.path.expanduser("~/.qbt-cf/bin/python")
 CF_HELPER = os.path.expanduser("~/.qbt-cf/cfpass.py")
@@ -126,4 +132,5 @@ class leetx(object):
         if not m:
             sys.stderr.write("1337x: no magnet link found on %s\n" % info)
             return
+        show_pictures(info, page)
         print(html.unescape(m.group(1)) + " " + info)

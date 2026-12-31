@@ -1,4 +1,4 @@
-# VERSION: 1.03
+# VERSION: 1.04
 # AUTHORS: Dio (built with Claude)
 # LICENSING INFORMATION: personal use
 #
@@ -17,6 +17,12 @@ from datetime import datetime
 from urllib.parse import quote, unquote, urlencode
 
 from novaprinter import prettyPrinter
+
+try:
+    from dio_details import show_pictures   # comes with this app
+except ImportError:
+    def show_pictures(url, page):
+        pass
 
 CF_PYTHON = os.path.expanduser("~/.qbt-cf/bin/python")
 CF_HELPER = os.path.expanduser("~/.qbt-cf/cfpass.py")
@@ -142,6 +148,7 @@ class exttorrents(object):
         # with a SHA-256 signature to /ajax/getTorrentMagnet.php. We do the same.
         page = cf_get(info)
         dlog("torrent page: %d chars" % len(page))
+        show_pictures(info, page)
         direct = re.search(r'href="(magnet:\?xt=urn:btih:[^"]+)"', page)
         if direct:
             print(html.unescape(direct.group(1)) + " " + info)

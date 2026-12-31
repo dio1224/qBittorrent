@@ -34,6 +34,10 @@ for name, want in {
     "Severance Season 2 Complete 2160p WEB": ("Severance", 0, 2, 0),
     "[ www.site.org ] - Some.Show.S01E01.1080p": ("Some Show", 0, 1, 1),
     "[SubsPlease] Sousou no Frieren - 12 (1080p) [ABCD1234].mkv": ("Sousou no Frieren", 0, 1, 12),
+    "Dragon Ball Z Complete Series 1080p BluRay x265": ("Dragon Ball Z", 0, 1, 0),
+    "Seinfeld (1989) - The Complete Series - 1080p WEB-DL": ("Seinfeld", 1989, 1, 0),
+    "The Godfather Trilogy (1972-1990) 2160p UHD BluRay": ("The Godfather", 1972, -1, 0),
+    "Harry Potter Complete Collection 2001-2011 1080p": ("Harry Potter", 2001, -1, 0),
     "[Judas] Cowboy Bebop (Season 1) [BD 1080p][HEVC x265 10bit]": ("Cowboy Bebop", 0, 1, 0),
 }.items():
     v = a.video_name(name) or {}
@@ -67,6 +71,11 @@ answers["itunes"] = {"results": [{"artistName": "Tribute Band", "collectionName"
                                  {"artistName": "Miles Davis", "collectionName": "Kind of Blue (Legacy Edition)", "releaseDate": "1959-08-17", "artworkUrl100": "https://i.example/yes/100x100bb.jpg"}]}
 check("the album, not the tribute", a.match("Miles Davis - Kind of Blue (1959) [FLAC]", True)["picture"], "https://i.example/yes/600x600bb.jpg")
 check("another album by them", a.match("Miles Davis - Bitches Brew (1970) [FLAC]", True), None)
+answers["itunes"] = {"results": [{"artistName": "Hamilton Tribute", "collectionName": "Songs of Hamilton", "artworkUrl100": "https://i.example/no/100x100bb.jpg"},
+                                 {"artistName": "Lin-Manuel Miranda", "collectionName": "Hamilton: An American Musical (Original Broadway Cast Recording)", "releaseDate": "2015-09-25", "artworkUrl100": "https://i.example/ham/100x100bb.jpg"}]}
+check("a cast recording", (a.match("Hamilton (Original Broadway Cast Recording) [2015] FLAC", True) or {}).get("picture"), "https://i.example/ham/600x600bb.jpg")
+answers["itunes"] = {"results": [{"artistName": "Hans Zimmer", "collectionName": "Interstellar (Original Motion Picture Soundtrack)", "releaseDate": "2014-11-18", "artworkUrl100": "https://i.example/int/100x100bb.jpg"}]}
+check("a soundtrack", (a.match("Hans Zimmer - Interstellar (Original Motion Picture Soundtrack) (2014) [FLAC]", True) or {}).get("picture"), "https://i.example/int/600x600bb.jpg")
 check("software", a.match("ubuntu-24.04.1-desktop-amd64.iso"), None)
 print("%d BAD" % bad)
 sys.exit(1 if bad else 0)

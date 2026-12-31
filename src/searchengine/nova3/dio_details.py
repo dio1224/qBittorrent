@@ -1,4 +1,4 @@
-# VERSION: 1.10
+# VERSION: 1.11
 # Dio's build: reads a torrent's own page (description, MediaInfo, file list) and reports
 # quality details the name doesn't show, such as Dolby Vision or Atmos, and the page's pictures.
 #
@@ -367,6 +367,19 @@ def pictures(url, raw):
         seen.update((small, big or small))
         result.append([small, big, via])
     return result[:MOST]
+
+
+def show_pictures(url, page):
+    """For a search plugin that had to load the torrent's page for the download anyway: the app takes this line off
+    before it reads the one with the link. It only asks for it when it knows about it."""
+    if os.environ.get("DIO_PICTURES") != "1":
+        return
+    try:
+        found = pictures(url, page)
+    except Exception:  # noqa: BLE001  (the download matters more)
+        return
+    if found:
+        print("pictures " + json.dumps(found), flush=True)
 
 
 def small_site_picture(page, address):

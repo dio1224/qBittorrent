@@ -1,4 +1,4 @@
-# VERSION: 3.00
+# VERSION: 3.01
 # AUTHORS: nbusseneau (original parsing, https://github.com/nbusseneau/qBittorrent-RuTracker-plugin); network layer rewritten for Dio's Mac (built with Claude)
 #
 # RuTracker search for qBittorrent. RuTracker sits behind Cloudflare, which blocks plain requests
@@ -20,6 +20,12 @@ import sys
 from urllib.parse import quote, unquote, urlencode
 
 from novaprinter import prettyPrinter
+
+try:
+    from dio_details import show_pictures   # comes with this app
+except ImportError:
+    def show_pictures(url, page):
+        pass
 
 CF_PYTHON = os.path.expanduser("~/.qbt-cf/bin/python")
 CF_HELPER = os.path.expanduser("~/.qbt-cf/cfpass.py")
@@ -131,4 +137,5 @@ class rutracker(object):
         if not m:
             sys.stderr.write("RuTracker: no magnet link on %s\n" % info)
             return
+        show_pictures(info, page)
         print(clean_magnet(html.unescape(m.group(1))) + " " + info)

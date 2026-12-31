@@ -1,4 +1,4 @@
-# VERSION: 1.00
+# VERSION: 1.01
 # Dio's build: artwork for a download that has no pictures of its own: the album's cover, the show's or film's poster, or
 # the episode's own still. Only services that are open to everyone: iTunes and Deezer (albums), TVmaze (shows), AniList
 # (anime), Cinemeta and Wikipedia (films). Nothing comes back unless the title, and the year when there is one, fit.
@@ -59,6 +59,20 @@ def video_name(name):
             title = title[:year.start()]
         title = re.sub(r"\b(complete|the complete series|mini ?series)\b.*$", "", title, flags=re.I).strip(" -([")
         return {"title": title, "year": int(year.group(1)) if year and year.start() > 0 else 0, "season": season, "episode": episode, "anime": False} if title else None
+    # everything there is of a show: "Dragon Ball Z Complete Series", "Seinfeld - All Seasons"
+    whole = re.search(r"\b(?:the )?(?:complete|entire|full|whole) (?:tv |animated |original )?(?:series|show)\b|\b(?:the )?(?:complete|all) (?:\d+ )?(?:seasons|episodes)\b", n, re.I)
+    if whole and whole.start() > 0:
+        title = n[:whole.start()].strip(" -.([")
+        year = re.search(r"\(?\b(19\d\d|20\d\d)\b\)?\s*$", title)
+        if year and year.start() > 0:
+            title = title[:year.start()].strip(" -.([")
+        return {"title": title, "year": int(year.group(1)) if year and year.start() > 0 else 0, "season": 1, "episode": 0, "anime": False} if fold(title) else None
+    # several films: known by the first one, "The Godfather Trilogy (1972-1990)"
+    films = re.search(r"\b(?:the )?(?:complete )?(?:film |movie )?(?:trilogy|quadrilogy|tetralogy|duology|pentalogy|hexalogy|anthology|collection|saga)\b", n, re.I)
+    first = re.search(r"\b(19[1-9]\d|20[0-4]\d)\b", n[films.end():]) if films and films.start() > 0 else None
+    if first:
+        title = n[:films.start()].strip(" -.([")
+        return {"title": title, "year": int(first.group(1)), "season": -1, "episode": 0, "anime": False} if fold(title) else None
     # a film: the last year in front of the release words ("2001 A Space Odyssey 1968 2160p"), or the one in brackets
     words = re.search(r"\b(?:%s)\b" % VIDEO, n, re.I)
     years = [m for m in re.finditer(r"\b(19[1-9]\d|20[0-4]\d)\b", n) if 0 < m.start() and (not words or m.start() < words.start() or n[m.start() - 1] == "(")]
@@ -122,6 +136,25 @@ def tried(*args):
 
 def got(picture, title, where):
     return {"picture": picture, "title": title, "from": where} if picture and picture.startswith("http") else None
+
+
+SCREEN_OR_STAGE = r"\b(?:cast recording|soundtrack|motion picture|film score|original score|ost)\b"
+
+
+def score_of(title, year):
+    """The music of a film or a show: "Hamilton (Original Broadway Cast Recording)". The performer is anyone's guess."""
+    kind = "cast recording" if re.search(r"cast recording", title, re.I) else "soundtrack"
+    name = re.split(SCREEN_OR_STAGE + r"|[\[(]", title, flags=re.I)[0].strip(" -:")
+    name = re.sub(r"\s+(?:the )?original$|\s+(?:music from|songs from).*$", "", name, flags=re.I)
+    if not fold(name):
+        return None
+    found = tried("https://itunes.apple.com/search?entity=album&limit=15&term=" + urllib.parse.quote(fold(name) + " " + kind)) or {}
+    for r in found.get("results") or []:
+        candidate = r.get("collectionName") or ""
+        began = int((r.get("releaseDate") or "0")[:4] or 0)
+        if (fold(candidate) + " ").startswith(fold(name) + " ") and re.search(SCREEN_OR_STAGE, candidate, re.I) and not (year and began and abs(began - year) > 2):
+            return got(re.sub(r"/\d+x\d+bb", "/600x600bb", r.get("artworkUrl100") or ""), candidate, "iTunes")
+    return None
 
 
 def album(artist, title, year):
@@ -215,7 +248,10 @@ def match(name, audio=False, files=()):
     n = spaced(name)
     if audio or (re.search(r"\b(flac|mp3|alac|320 ?kbps|lossless)\b", n, re.I) and not re.search(r"\b(?:%s)\b" % VIDEO, n, re.I)):
         artist, title, year = album_name(name)
-        return album(artist, title, year) if artist else None
+        found = album(artist, title, year) if artist and title else None
+        if not found and re.search(SCREEN_OR_STAGE, n, re.I):
+            found = score_of(title or re.sub(r"[\[(](?!original|music|the original|deluxe)[^\])]*[\])]", " ", n, flags=re.I), year)
+        return found or (album(artist, "", year) if artist and not title else None)
     v = video_name(name)
     if not v or not re.search(r"\b(?:%s)\b" % VIDEO, n, re.I) and not any(re.search(r"\.(mkv|mp4|avi|m4v|ts|m2ts|mov|wmv|iso)$", f, re.I) for f in files) and not v["anime"]:
         return None
