@@ -171,6 +171,7 @@ PhoneControl::SearchHandler PhoneControl::m_searchHandler;
 PhoneControl::MediaHandler PhoneControl::m_mediaHandler;
 PhoneControl::TorrentHandler PhoneControl::m_torrentHandler;
 PhoneControl::RoomHandler PhoneControl::m_roomHandler;
+PhoneControl::FindHandler PhoneControl::m_findHandler;
 PhoneControl::ActionHandler PhoneControl::m_actionHandler;
 PhoneControl::MovesHandler PhoneControl::m_movesHandler;
 PhoneControl::PageHandler PhoneControl::m_pageHandler;
@@ -334,6 +335,11 @@ void PhoneControl::setTorrentHandler(TorrentHandler handler)
 void PhoneControl::setRoomHandler(RoomHandler handler)
 {
     m_roomHandler = std::move(handler);
+}
+
+void PhoneControl::setFindHandler(FindHandler handler)
+{
+    m_findHandler = std::move(handler);
 }
 
 void PhoneControl::setPageHandler(PageHandler handler)
@@ -640,6 +646,11 @@ void PhoneControl::processRequest(const Http::Request &request, const Http::Envi
             {
                 const QString problem = addFromPage(body);
                 return answer(200, (problem.isEmpty() ? toJson({{u"ok"_s, true}}) : refusal(problem)));
+            }
+            if (m_findHandler && (body[u"do"_s].toString() == u"find"))
+            {
+                m_findHandler(body);
+                return answer(200, toJson({{u"ok"_s, true}}));
             }
             if (m_movesHandler && (body[u"do"_s].toString() == u"moves"))
                 return answer(200, toJson(m_movesHandler(body)));

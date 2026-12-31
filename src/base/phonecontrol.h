@@ -97,6 +97,9 @@ public:
     // Mediawright says how far it is with what it got, and gets what else there is for it
     using MovesHandler = std::function<QJsonObject (const QJsonObject &body)>;
     static void setMovesHandler(MovesHandler handler);
+    // A name that was clicked in Mediawright: the film, the show, whoever is in it
+    using FindHandler = std::function<void (const QJsonObject &body)>;
+    static void setFindHandler(FindHandler handler);
     // The web page a torrent comes from, as the browser shows it. The torrent is there when it was in the list already
     using PageHandler = std::function<void (const QString &source, BitTorrent::Torrent *torrent, const QString &page, const QString &html)>;
     static void setPageHandler(PageHandler handler);
@@ -136,6 +139,7 @@ private:
     static MediaHandler m_mediaHandler;
     static TorrentHandler m_torrentHandler;
     static RoomHandler m_roomHandler;
+    static FindHandler m_findHandler;
     static ActionHandler m_actionHandler;
     static MovesHandler m_movesHandler;
     static PageHandler m_pageHandler;

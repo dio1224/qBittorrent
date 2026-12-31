@@ -44,6 +44,8 @@
 #include <QDesktopServices>
 #include <QFileDialog>
 #include <QFileSystemWatcher>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
@@ -304,6 +306,26 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     connect(about, &AboutPanel::playRequested, m_transferListWidget, &TransferListWidget::play);
     connect(about, &AboutPanel::moreRequested, m_transferListWidget, &TransferListWidget::moreRequested);
     connect(about, &AboutPanel::lookRequested, this, &MainWindow::lookFor);
+    // the same from Mediawright, where a name was clicked
+    PhoneControl::setFindHandler([window = QPointer<MainWindow>(this)](const QJsonObject &body)
+    {
+        QStringList quality;
+        for (const QJsonValue &word : body[u"quality"_s].toArray())
+            quality.append(word.toString());
+        const QString kind = body[u"kind"_s].toString();
+        const QString title = body[u"title"_s].toString();
+        const LookFor look = (kind == u"person") ? LookFor::person(title, quality)
+            : (kind == u"show") ? LookFor::show(title, body[u"season"_s].toInt(-1), body[u"episode"_s].toInt(-1), body[u"name"_s].toString(), quality)
+            : LookFor::movie(title, body[u"year"_s].toInt(), quality);
+        if (look.isEmpty())
+            return;
+        QMetaObject::invokeMethod(window.data(), [window, look]
+        {
+            window->activate();
+            if (!window->m_uiLocked)
+                window->lookFor(look);
+        }, Qt::QueuedConnection);
+    });
     connect(about, &AboutPanel::folderRequested, m_transferListWidget, [this](const BitTorrent::TorrentID &id)
     {
         if (const BitTorrent::Torrent *torrent = BitTorrent::Session::instance()->getTorrent(id))
