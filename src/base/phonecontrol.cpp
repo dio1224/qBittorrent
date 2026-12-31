@@ -45,6 +45,7 @@
 #include <QTimer>
 
 #include "base/addtorrentmanager.h"
+#include "base/bittorrent/downloadpriority.h"
 #include "base/bittorrent/infohash.h"
 #include "base/bittorrent/session.h"
 #include "base/bittorrent/sessionstatus.h"
@@ -57,6 +58,7 @@
 #include "base/http/responsewriter.h"
 #include "base/http/server.h"
 #include "base/logger.h"
+#include "base/path.h"
 
 using namespace std::chrono_literals;
 
@@ -374,7 +376,7 @@ QByteArray PhoneControl::torrentList() const
     }
 
     const BitTorrent::SessionStatus &status = session->status();
-    return toJson({{u"on"_s, true}, {u"down"_s, status.payloadDownloadRate}, {u"up"_s, status.payloadUploadRate}, {u"list"_s, list}});
+    return toJson({{u"on"_s, true}, {u"nas"_s, true}, {u"down"_s, status.payloadDownloadRate}, {u"up"_s, status.payloadUploadRate}, {u"list"_s, list}});
 }
 
 QString PhoneControl::act(const QString &what, const QString &hash, const QString &text)
@@ -428,6 +430,40 @@ QString PhoneControl::act(const QString &what, const QString &hash, const QStrin
             return tr("Unknown");
     }
     return {};
+}
+
+// What only Mediawright on this computer may ask, never a phone: where a finished torrent's files are, and clearing the
+// torrent away with its files once Mediawright has confirmed its videos on the NAS. Empty when it's neither of these.
+QByteArray PhoneControl::actForMediawright(const QString &what, const QString &hash)
+{
+    if ((what != u"files") && (what != u"cleanup"))
+        return {};
+
+    auto *session = BitTorrent::Session::instance();
+    auto *torrent = session->getTorrent(BitTorrent::TorrentID::fromString(hash));
+    if (!torrent)
+        return refusal(tr("That torrent isn't in the list any more"));
+
+    if (what == u"files")
+    {
+        if (!torrent->isFinished())
+            return refusal(tr("That torrent isn't finished yet"));
+
+        QJsonArray files;
+        const QList<BitTorrent::DownloadPriority> priorities = torrent->filePriorities();
+        for (int i = 0; i < torrent->filesCount(); ++i)
+        {
+            if (priorities.value(i) != BitTorrent::DownloadPriority::Ignored)
+                files.append((torrent->actualStorageLocation() / torrent->actualFilePath(i)).toString());
+        }
+        return toJson({{u"ok"_s, true}, {u"name"_s, torrent->name()}, {u"files"_s, files}});
+    }
+
+    if (!torrent->isStopped() && (torrent->state() != BitTorrent::TorrentState::MissingFiles))
+        return refusal(tr("That torrent is running again"));
+    LogMsg(tr("Its videos are on the NAS, so the torrent and its files are removed: \"%1\"").arg(torrent->name()));
+    session->removeTorrent(torrent->id(), BitTorrent::TorrentRemoveOption::RemoveContent);
+    return toJson({{u"ok"_s, true}});
 }
 
 void PhoneControl::processRequest(const Http::Request &request, const Http::Environment &env, Http::ResponseWriter &responseWriter)
@@ -505,6 +541,11 @@ void PhoneControl::processRequest(const Http::Request &request, const Http::Envi
     {
         if (!isPost)
             return answer(200, torrentList());
+        if (key == m_linkKey)
+        {
+            if (const QByteArray result = actForMediawright(body[u"do"_s].toString(), body[u"hash"_s].toString()); !result.isEmpty())
+                return answer(200, result);
+        }
         const QString problem = act(body[u"do"_s].toString(), body[u"hash"_s].toString(), body[u"text"_s].toString());
         return answer(200, (problem.isEmpty() ? toJson({{u"ok"_s, true}}) : refusal(problem)));
     }

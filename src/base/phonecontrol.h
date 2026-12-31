@@ -94,6 +94,7 @@ private:
     bool knows(const QString &key, const QHostAddress &client) const;
     void saveDevices();
     QByteArray torrentList() const;
+    QByteArray actForMediawright(const QString &what, const QString &hash);
     QString act(const QString &what, const QString &hash, const QString &text);
 
     static PhoneControl *m_instance;
