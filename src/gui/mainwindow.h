@@ -116,6 +116,7 @@ private slots:
     void saveSettings() const;
     void loadSettings();
     void saveSplitterSettings() const;
+    void createPictureViewer();
     void tabChanged(int newTab);
     bool defineUILockPassword();
     void clearUILockPassword();

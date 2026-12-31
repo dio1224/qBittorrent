@@ -31,6 +31,7 @@
 #include <QObject>
 #include <QString>
 
+class QJsonArray;
 class QProcess;
 
 class SearchPluginManager;
@@ -45,6 +46,8 @@ class SearchDownloadHandler : public QObject
     SearchDownloadHandler(const QString &pluginName, const QString &url, SearchPluginManager *manager);
 
 signals:
+    // Dio: of the page the plugin had to load for the download anyway. Comes before downloadFinished()
+    void picturesFound(const QJsonArray &pictures);
     void downloadFinished(const QString &path, const QString &errorMessage);
 
 private:

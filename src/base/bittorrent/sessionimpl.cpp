@@ -113,6 +113,7 @@
 #include "nativesessionextension.h"
 #include "portforwarderimpl.h"
 #include "resumedatastorage.h"
+#include "sampletorrent.h"
 #include "torrentcontentremover.h"
 #include "torrentdescriptor.h"
 #include "torrentimpl.h"
@@ -764,6 +765,7 @@ SessionImpl::SessionImpl(QObject *parent)
 
 SessionImpl::~SessionImpl()
 {
+    qDeleteAll(QList<SampleTorrent *>(m_samples));
     m_nativeSession->pause();
 
     const auto timeout = (m_shutdownTimeout >= 0) ? (static_cast<qint64>(m_shutdownTimeout) * 1000) : -1;
@@ -2658,6 +2660,11 @@ bool SessionImpl::removeTorrent(const TorrentID &id, const TorrentRemoveOption d
     const QString torrentName = torrent->name();
 
     qDebug("Deleting torrent with ID: %s", qUtf8Printable(torrentID.toString()));
+    for (SampleTorrent *sample : QList<SampleTorrent *>(m_samples))
+    {
+        if (!sample->isHidden() && (sample->infoHash() == torrent->infoHash()))
+            sample->close(tr("It was removed"));
+    }
     emit torrentAboutToBeRemoved(torrent);
 
     if (const InfoHash infoHash = torrent->infoHash(); infoHash.isHybrid())
@@ -2952,6 +2959,12 @@ bool SessionImpl::addTorrent_impl(const TorrentDescriptor &torrentDescr, const A
     cancelDownloadMetadata(id);
     if (infoHash.isHybrid())
         cancelDownloadMetadata(altID);
+    // Dio: neither is one that was only open for a sample
+    for (SampleTorrent *sample : QList<SampleTorrent *>(m_samples))
+    {
+        if (sample->isHidden() && (sample->infoHash() == infoHash))
+            sample->close(tr("It's being downloaded now"));
+    }
 
     LoadTorrentParams loadTorrentParams = initLoadTorrentParams(addTorrentParams);
     lt::add_torrent_params &p = loadTorrentParams.ltAddTorrentParams;
@@ -3375,6 +3388,112 @@ bool SessionImpl::downloadMetadata(const TorrentDescriptor &torrentDescr)
     });
 
     return true;
+}
+
+SampleTorrent *SessionImpl::openSample(const TorrentDescriptor &torrentDescr)
+{
+    const InfoHash infoHash = torrentDescr.infoHash();
+    if (const Torrent *torrent = findTorrent(infoHash))
+        return openSample(torrent);
+    if (!isRestored() || m_downloadedMetadata.contains(infoHash.toTorrentID()))
+        return nullptr;
+    for (const SampleTorrent *sample : asConst(m_samples))
+    {
+        if (sample->infoHash() == infoHash)
+            return nullptr;
+    }
+
+    lt::add_torrent_params p = torrentDescr.ltAddTorrentParams();
+    if (isAddTrackersEnabled() && !(torrentDescr.info() && torrentDescr.info()->isPrivate()))
+    {
+        p.tracker_tiers.resize(p.trackers.size(), 0);
+        for (const TrackerEntry &trackerEntry : asConst(m_additionalTrackerEntries))
+        {
+            p.trackers.emplace_back(trackerEntry.url.toStdString());
+            p.tracker_tiers.emplace_back(trackerEntry.tier);
+        }
+    }
+
+    const Path folder = SampleTorrent::folder() / Path(infoHash.toTorrentID().toString());
+    p.save_path = folder.toString().toStdString();
+    p.storage_mode = lt::storage_mode_sparse;
+    p.max_connections = maxConnectionsPerTorrent();
+    p.max_uploads = maxUploadsPerTorrent();
+    // it runs right away, and fetches nothing until it's told what
+    p.flags &= ~(lt::torrent_flags::paused | lt::torrent_flags::auto_managed | lt::torrent_flags::need_save_resume);
+    p.flags |= lt::torrent_flags::default_dont_download;
+    if (torrentDescr.info())
+        p.file_priorities.assign(static_cast<std::size_t>(p.ti->files().num_files()), lt::dont_download);
+#ifndef QBT_USES_LIBTORRENT2
+    p.storage = customStorageConstructor;
+#endif
+
+    auto *sample = new SampleTorrent(this, infoHash, folder);
+    m_samples.append(sample);
+    keepSources();
+    m_nativeSession->async_add_torrent(p);
+    m_addTorrentAlertHandlers.append([this, sample = QPointer<SampleTorrent>(sample)](const lt::add_torrent_alert *alert)
+    {
+        if (alert->error)
+        {
+            if (sample)
+                sample->close(QString::fromStdString(alert->error.message()));
+        }
+        else if (sample && m_samples.contains(sample))
+        {
+            sample->setHandle(alert->handle);
+        }
+        else
+        {
+            // closed before it was there
+            m_nativeSession->remove_torrent(alert->handle, lt::session::delete_files);
+        }
+    });
+    return sample;
+}
+
+SampleTorrent *SessionImpl::openSample(const Torrent *torrent)
+{
+    auto *sample = new SampleTorrent(this, torrent->infoHash(), {});
+    m_samples.append(sample);
+    keepSources();
+    sample->setHandle(static_cast<const TorrentImpl *>(torrent)->nativeHandle());
+    return sample;
+}
+
+void SessionImpl::closeSample(SampleTorrent *sample)
+{
+    if (!m_samples.removeOne(sample))
+        return;
+
+    sample->want({});
+    if (sample->isHidden())
+    {
+        if (sample->m_handle.is_valid())
+            m_nativeSession->remove_torrent(sample->m_handle, lt::session::delete_files);
+        // its files are let go of a moment later
+        QTimer::singleShot(4s, this, [this, folder = sample->m_folder]
+        {
+            const bool isOpenAgain = std::ranges::any_of(asConst(m_samples), [&folder](const SampleTorrent *other) { return other->m_folder == folder; });
+            if (!isOpenAgain)
+                Utils::Fs::removeDirRecursively(folder);
+        });
+    }
+    sample->m_handle = {};
+    keepSources();
+}
+
+// Between two parts of a sample nothing is wanted for a moment. Its torrent counts as finished then, and every source
+// would be let go of
+void SessionImpl::keepSources()
+{
+    const bool isKeeping = !m_samples.isEmpty();
+    if (isKeeping == m_isKeepingSources)
+        return;
+    m_isKeepingSources = isKeeping;
+    lt::settings_pack settings;
+    settings.set_bool(lt::settings_pack::close_redundant_connections, !isKeeping);
+    m_nativeSession->apply_settings(settings);
 }
 
 void SessionImpl::generateResumeData()
@@ -6182,6 +6301,9 @@ void SessionImpl::handleAlert(lt::alert *alert)
         case lt::metadata_received_alert::alert_type:
             handleMetadataReceivedAlert(static_cast<const lt::metadata_received_alert *>(alert));
             break;
+        case lt::read_piece_alert::alert_type:
+            handleReadPieceAlert(static_cast<const lt::read_piece_alert *>(alert));
+            break;
         case lt::fastresume_rejected_alert::alert_type:
             handleFastResumeRejectedAlert(static_cast<const lt::fastresume_rejected_alert *>(alert));
             break;
@@ -6357,6 +6479,15 @@ void SessionImpl::handleTorrentNeedCertAlert(const lt::torrent_need_cert_alert *
     }
 }
 
+void SessionImpl::handleReadPieceAlert(const lt::read_piece_alert *alert)
+{
+    for (SampleTorrent *sample : QList<SampleTorrent *>(m_samples))
+    {
+        if (m_samples.contains(sample) && (sample->m_handle == alert->handle))
+            sample->handlePiece(alert);
+    }
+}
+
 void SessionImpl::handleMetadataReceivedAlert(const lt::metadata_received_alert *alert)
 {
     TorrentImpl *torrent = getTorrent(alert->handle);
@@ -6371,6 +6502,17 @@ void SessionImpl::handleMetadataReceivedAlert(const lt::metadata_received_alert 
 
     if (torrent)
         return torrent->handleMetadataReceived();
+
+    for (SampleTorrent *sample : asConst(m_samples))
+    {
+        if (sample->isHidden() && (sample->m_handle == alert->handle))
+        {
+            sample->m_infoHash = getInfoHash(alert->handle);
+            sample->m_handle.resume();  // our own extension stops every torrent at this point
+            emit sample->metadataReceived();
+            return;
+        }
+    }
 
     const InfoHash infoHash = getInfoHash(alert->handle);
     const TorrentID torrentID = infoHash.toTorrentID();

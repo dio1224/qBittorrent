@@ -29,6 +29,8 @@
 #include "searchdownloadhandler.h"
 
 #include <QtLogging>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QProcess>
 
 #include "base/global.h"
@@ -76,7 +78,17 @@ void SearchDownloadHandler::downloadProcessFinished(const int exitcode)
     QString path;
     if ((exitcode == 0) && (m_downloadProcess->exitStatus() == QProcess::NormalExit))
     {
-        const QString line = QString::fromUtf8(m_downloadProcess->readAllStandardOutput()).trimmed();
+        QByteArray output = m_downloadProcess->readAllStandardOutput();
+        // Dio: "pictures [...]" may come on a line of its own first
+        if (const QByteArray sign = "pictures "; output.startsWith(sign))
+        {
+            const qsizetype end = output.indexOf('\n');
+            const QJsonArray pictures = QJsonDocument::fromJson(output.mid(sign.size(), ((end < 0) ? -1 : (end - sign.size())))).array();
+            if (!pictures.isEmpty())
+                emit picturesFound(pictures);
+            output = (end < 0) ? QByteArray() : output.mid(end + 1);
+        }
+        const QString line = QString::fromUtf8(output).trimmed();
         const QList<QStringView> parts = QStringView(line).split(u' ');
         if (parts.size() == 2)
             path = parts[0].toString();

@@ -62,6 +62,11 @@
 #include "interfaces/iguiapplication.h"
 #include "mainwindow.h"
 #include "optionsdialog.h"
+#include "pictures/picturelist.h"
+#include "pictures/picturepane.h"
+#include "pictures/picturerow.h"
+#include "pictures/pictures.h"
+#include "pictures/sample.h"
 #include "previewselectdialog.h"
 #include "speedlimitdialog.h"
 #include "torrentcategorydialog.h"
@@ -120,6 +125,7 @@ TransferListWidget::TransferListWidget(IGUIApplication *app, QWidget *parent)
     : GUIApplicationComponent(app, parent)
     , m_listModel {new TransferListModel(this)}
     , m_sortFilterModel {new TransferListSortModel(this)}
+    , m_storeViewerShown {u"Dio/DownloadsViewer"_s}
 {
     // Load settings
     const bool columnLoaded = loadSettings();
@@ -230,6 +236,8 @@ TransferListWidget::TransferListWidget(IGUIApplication *app, QWidget *parent)
     connect(recheckHotkey, &QShortcut::activated, this, &TransferListWidget::recheckSelectedTorrents);
     const auto *forceStartHotkey = new QShortcut((Qt::CTRL | Qt::Key_M), this, nullptr, nullptr, Qt::WidgetShortcut);
     connect(forceStartHotkey, &QShortcut::activated, this, &TransferListWidget::forceStartSelectedTorrents);
+
+    createPictures();
 }
 
 TransferListWidget::~TransferListWidget()
@@ -1376,6 +1384,8 @@ void TransferListWidget::currentChanged(const QModelIndex &current, const QModel
         QMetaObject::invokeMethod(this, [this, current] { scrollTo(current); }, Qt::QueuedConnection);
     }
     emit currentTorrentChanged(torrent);
+    // the list may still be busy changing
+    QMetaObject::invokeMethod(this, &TransferListWidget::updateViewer, Qt::QueuedConnection);
 }
 
 void TransferListWidget::applyCategoryFilter(const QString &category)
@@ -1546,4 +1556,119 @@ void TransferListWidget::openPreviewSelectDialog(const BitTorrent::Torrent *torr
     // It occurs when the window focus shifts immediately after TransferListWidget::previewFile has been called.
     connect(dialog, &PreviewSelectDialog::readyToPreviewFile, this, &TransferListWidget::previewFile, Qt::QueuedConnection);
     dialog->show();
+}
+
+// ---- Pictures and samples
+
+void TransferListWidget::createPictures()
+{
+    const auto torrentOf = [this](const QModelIndex &index) { return m_listModel->torrentHandle(m_sortFilterModel->mapToSource(index)); };
+    m_pictureList = new PictureList(this, TransferListModel::TR_NAME, [torrentOf](const QModelIndex &index) -> PictureList::Entry
+    {
+        const BitTorrent::Torrent *torrent = torrentOf(index);
+        if (!torrent)
+            return {};
+        return {.key = torrent->id().toString(), .pictures = Pictures::instance()->ofTorrent(torrent->id())};
+    });
+    static_cast<TransferListDelegate *>(itemDelegate())->setPictures(m_pictureList);
+    // the first time there's a picture in front of the name
+    if (SettingValue<bool> isPlaced {u"Dio/DownloadPicturesPlaced"_s}; !isPlaced.get(false))
+    {
+        setColumnWidth(TransferListModel::TR_NAME, std::max(420, (columnWidth(TransferListModel::TR_NAME) + PictureRow::BOX.width() + 16)));
+        isPlaced = true;
+    }
+
+    m_viewer = new PicturePane(this);
+    m_viewer->hide();
+    connect(m_pictureList, &PictureList::opened, this, [this, torrentOf](const QModelIndex &index, const int picture)
+    {
+        const BitTorrent::Torrent *torrent = torrentOf(index);
+        if (!torrent)
+            return;
+        selectionModel()->setCurrentIndex(index, QItemSelectionModel::NoUpdate);
+        m_pictureList->setCurrent(torrent->id().toString(), picture);
+        showViewer(true);
+        m_viewer->setCurrent(picture);
+    });
+    connect(m_viewer, &PicturePane::currentChanged, m_pictureList, &PictureList::setCurrent);
+    connect(m_viewer, &PicturePane::sampleRequested, this, &TransferListWidget::playSample);
+    connect(m_viewer, &PicturePane::closeRequested, this, [this]
+    {
+        showViewer(false);
+        setFocus();
+    });
+    connect(Pictures::instance(), &Pictures::torrentChanged, this, [this](const BitTorrent::TorrentID &id)
+    {
+        viewport()->update();
+        if (const BitTorrent::Torrent *torrent = currentTorrent(); torrent && (torrent->id() == id))
+            updateViewer();
+    });
+    connect(Pictures::instance(), &Pictures::switched, this, [this] { showViewer(m_storeViewerShown.get(false)); });
+}
+
+PicturePane *TransferListWidget::viewer() const
+{
+    return m_viewer;
+}
+
+void TransferListWidget::showViewer(const bool shown)
+{
+    const bool isPossible = Pictures::instance()->isEnabled();
+    if (isPossible)
+        m_storeViewerShown = shown;
+    if (shown && isPossible)
+        updateViewer();
+    else
+        m_viewer->hide();
+    emit viewerShown(shown && isPossible);
+}
+
+BitTorrent::Torrent *TransferListWidget::currentTorrent() const
+{
+    const QModelIndex index = currentIndex();
+    return index.isValid() ? m_listModel->torrentHandle(m_sortFilterModel->mapToSource(index)) : nullptr;
+}
+
+void TransferListWidget::updateViewer()
+{
+    const BitTorrent::Torrent *torrent = currentTorrent();
+    if (!torrent || !m_storeViewerShown.get(false) || !Pictures::instance()->isEnabled())
+        return m_viewer->hide();
+
+    const QModelIndex row = m_sortFilterModel->mapToSource(currentIndex());
+    PicturePane::Subject subject;
+    subject.key = torrent->id().toString();
+    subject.title = torrent->name();
+    subject.detail = QStringList {row.siblingAtColumn(TransferListModel::TR_SIZE).data().toString(), row.siblingAtColumn(TransferListModel::TR_STATUS).data().toString()}.join(u" \u00B7 "_s);
+    subject.pictures = Pictures::instance()->ofTorrent(torrent->id());
+    subject.current = m_pictureList->current(subject.key);
+    subject.note = torrent->hasMetadata() ? tr("No pictures yet. They're taken from the video as soon as enough of it is here") : tr("Asking who shares it what's inside...");
+    subject.isMusic = Pictures::instance()->isMusic(torrent->id());
+    subject.canSample = Sample::isPossible() && torrentContainsPreviewableFiles(torrent);
+    if (!subject.canSample && torrent->hasMetadata())
+        subject.note = tr("There are no pictures of this one");
+    m_viewer->show(subject);
+}
+
+void TransferListWidget::playSample()
+{
+    const BitTorrent::Torrent *torrent = currentTorrent();
+    if (!torrent)
+        return;
+    auto *sample = new Sample(this);
+    sample->openTorrent(torrent);
+    sample->play();
+    m_viewer->play(sample);
+}
+
+void TransferListWidget::keyPressEvent(QKeyEvent *event)
+{
+    if (Pictures::instance()->isEnabled())
+    {
+        if ((event->key() == Qt::Key_Space) && (event->modifiers() == Qt::NoModifier) && !m_viewer->isSampling() && currentTorrent())
+            return showViewer(m_viewer->isHidden());
+        if (m_viewer->handleKey(event))
+            return;
+    }
+    QTreeView::keyPressEvent(event);
 }

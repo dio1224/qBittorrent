@@ -106,6 +106,10 @@
 #ifndef DISABLE_GUI
 #include "gui/desktopintegration.h"
 #include "gui/mainwindow.h"
+#include "gui/pictures/pictures.h"
+#ifdef DIO_TEST_HOOK
+#include "../../dio-extras/tests/testhook.h"
+#endif
 #include "gui/shutdownconfirmdialog.h"
 #include "gui/uithememanager.h"
 #include "gui/windowstate.h"
@@ -1147,7 +1151,11 @@ int Application::exec()
         const WindowState windowState = (m_startupProgressDialog->windowState() & Qt::WindowMinimized)
                 ? WindowState::Minimized : WindowState::Normal;
 #endif
+        Pictures::initInstance(m_addTorrentManager);
         m_window = new MainWindow(this, windowState, instanceName());
+#ifdef DIO_TEST_HOOK
+        new TestHook(this);
+#endif
 
         delete m_startupProgressDialog;
 #endif // DISABLE_GUI
@@ -1628,6 +1636,9 @@ void Application::cleanup()
 #endif // DISABLE_GUI
 
     delete PhoneControl::instance();
+#ifndef DISABLE_GUI
+    Pictures::freeInstance();
+#endif
 
 #ifndef DISABLE_WEBUI
     delete m_webui;

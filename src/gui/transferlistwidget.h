@@ -35,10 +35,13 @@
 #include <QTreeView>
 
 #include "base/bittorrent/infohash.h"
+#include "base/settingvalue.h"
 #include "guiapplicationcomponent.h"
 #include "transferlistmodel.h"
 
 class Path;
+class PictureList;
+class PicturePane;
 class TransferListSortModel;
 
 namespace BitTorrent
@@ -61,6 +64,10 @@ public:
     TransferListWidget(IGUIApplication *app, QWidget *parent);
     ~TransferListWidget() override;
     TransferListModel *getSourceModel() const;
+
+    // Dio: the large view of the pictures, for the window to put next to this list
+    PicturePane *viewer() const;
+    void showViewer(bool shown);
 
 public slots:
     void setSelectionCategory(const QString &category);
@@ -108,6 +115,10 @@ public slots:
 
 signals:
     void currentTorrentChanged(BitTorrent::Torrent *torrent);
+    void viewerShown(bool shown);
+
+protected:
+    void keyPressEvent(QKeyEvent *event) override;
 
 private slots:
     void torrentDoubleClicked();
@@ -141,7 +152,14 @@ private:
     void applyToSelectedTorrents(const std::function<void (BitTorrent::Torrent *const)> &fn);
     QList<BitTorrent::Torrent *> getVisibleTorrents() const;
     int visibleColumnsCount() const;
+    void createPictures();
+    BitTorrent::Torrent *currentTorrent() const;
+    void updateViewer();
+    void playSample();
 
     TransferListModel *m_listModel = nullptr;
     TransferListSortModel *m_sortFilterModel = nullptr;
+    PictureList *m_pictureList = nullptr;
+    PicturePane *m_viewer = nullptr;
+    SettingValue<bool> m_storeViewerShown;
 };

@@ -29,18 +29,63 @@
 
 #include "transferlistdelegate.h"
 
+#include <cmath>
+
 #include <QModelIndex>
+#include <QPainter>
 
 #include "base/preferences.h"
+#include "base/types.h"
+#include "base/unicodestrings.h"
+#include "base/utils/misc.h"
+#include "gui/pictures/picturelist.h"
+#include "gui/pictures/picturerow.h"
+#include "gui/pictures/pictures.h"
 #include "transferlistmodel.h"
+
+namespace
+{
+    bool isResting(const BitTorrent::TorrentState state)
+    {
+        using BitTorrent::TorrentState;
+        switch (state)
+        {
+        case TorrentState::Downloading:
+        case TorrentState::ForcedDownloading:
+        case TorrentState::Uploading:
+        case TorrentState::ForcedUploading:
+        case TorrentState::StalledUploading:
+        case TorrentState::CheckingDownloading:
+        case TorrentState::CheckingUploading:
+        case TorrentState::Moving:
+            return false;
+        default:
+            return true;
+        }
+    }
+}
 
 TransferListDelegate::TransferListDelegate(QObject *parent)
     : QStyledItemDelegate(parent)
 {
 }
 
+void TransferListDelegate::setPictures(const PictureList *pictures)
+{
+    m_pictures = pictures;
+}
+
 QSize TransferListDelegate::sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const
 {
+    if (m_pictures && Pictures::instance()->isEnabled())
+    {
+        QSize size = QStyledItemDelegate::sizeHint(option, index);
+        if (index.column() == TransferListModel::TR_NAME)
+            size.rwidth() += PictureRow::BOX.width() + 16;
+        size.setHeight(PictureRow::height());
+        return size;
+    }
+
     // Reimplementing sizeHint() because the 'name' column contains text+icon.
     // When that WHOLE column goes out of view(eg user scrolls horizontally)
     // the rows shrink if the text's height is smaller than the icon's height.
@@ -86,13 +131,77 @@ void TransferListDelegate::paint(QPainter *painter, const QStyleOptionViewItem &
             QStyleOptionViewItem customOption {option};
             customOption.state.setFlag(QStyle::State_Enabled, isEnableState(torrentState));
 
+            if (m_pictures && Pictures::instance()->isEnabled())
+            {
+                initStyleOption(&customOption, index);
+                PictureRow::paintProgress(painter, customOption, (index.data(TransferListModel::UnderlyingDataRole).toReal() / 100), index.data().toString(), isResting(torrentState));
+                break;
+            }
+
             const QColor color = Preferences::instance()->getProgressBarFollowsTextColor() ? index.data(Qt::ForegroundRole).value<QColor>() : QColor();
 
             m_progressBarPainter.paint(painter, customOption, index.data().toString(), progress, color);
         }
         break;
+    case TransferListModel::TR_NAME:
+        if (m_pictures && Pictures::instance()->isEnabled())
+        {
+            paintName(painter, option, index);
+            break;
+        }
+        [[fallthrough]];
     default:
         QStyledItemDelegate::paint(painter, option, index);
         break;
     }
+}
+
+void TransferListDelegate::paintName(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const
+{
+    using BitTorrent::TorrentState;
+    const auto value = [&index](const int column) { return index.siblingAtColumn(column).data(TransferListModel::UnderlyingDataRole); };
+    const auto state = value(TransferListModel::TR_STATUS).value<TorrentState>();
+    const double progress = value(TransferListModel::TR_PROGRESS).toDouble() / 100;
+    const auto size = value(TransferListModel::TR_SIZE).toLongLong();
+    const auto speed = value(TransferListModel::TR_DLSPEED).toLongLong();
+    const auto eta = value(TransferListModel::TR_ETA).toLongLong();
+    const QString stateText = index.siblingAtColumn(TransferListModel::TR_STATUS).data().toString();
+    const QString sizeText = Utils::Misc::friendlyUnit(size);
+
+    QStyleOptionViewItem own {option};
+    initStyleOption(&own, index);
+    PictureRow::Content content;
+    content.title = index.data().toString();
+    content.kind = PictureRow::kindOf(content.title);
+    content.mark = own.icon;
+    content.isResting = isResting(state);
+    m_pictures->fill(content, index, painter->device()->devicePixelRatioF());
+
+    QStringList detail;
+    if (progress < 1)
+    {
+        if (size > 0)
+        {
+            content.progress = progress;
+            // no "100%" while something is still missing
+            const double percent = std::floor(progress * 1000) / 10;
+            detail.append(tr("%1% of %2", "43% of 8.2 GB").arg(QString::number(percent, 'f', ((percent > 99) ? 1 : 0)), sizeText));
+        }
+        if ((state == TorrentState::Downloading) || (state == TorrentState::ForcedDownloading))
+        {
+            detail.append(Utils::Misc::friendlyUnit(speed, true));
+            if ((eta > 0) && (eta < MAX_ETA))
+                detail.append(tr("%1 left").arg(Utils::Misc::userFriendlyDuration(eta)));
+        }
+        else
+        {
+            detail.append(stateText);
+        }
+    }
+    else
+    {
+        detail = {sizeText, stateText};
+    }
+    content.detail = detail.join(u" \u00B7 "_s);
+    PictureRow::paint(painter, own, content);
 }

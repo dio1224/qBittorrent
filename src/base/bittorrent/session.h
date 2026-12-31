@@ -48,6 +48,7 @@ class QString;
 namespace BitTorrent
 {
     class InfoHash;
+    class SampleTorrent;
     class Torrent;
     class TorrentDescriptor;
     class TorrentID;
@@ -491,6 +492,9 @@ namespace BitTorrent
         virtual bool removeTorrent(const TorrentID &id, TorrentRemoveOption deleteOption = TorrentRemoveOption::KeepContent) = 0;
         virtual bool downloadMetadata(const TorrentDescriptor &torrentDescr) = 0;
         virtual bool cancelDownloadMetadata(const TorrentID &id) = 0;
+        // Dio: parts of a torrent on demand (see SampleTorrent). Nothing comes back when that isn't possible
+        virtual SampleTorrent *openSample(const TorrentDescriptor &torrentDescr) = 0;
+        virtual SampleTorrent *openSample(const Torrent *torrent) = 0;
 
         virtual void increaseTorrentsQueuePos(const QList<TorrentID> &ids) = 0;
         virtual void decreaseTorrentsQueuePos(const QList<TorrentID> &ids) = 0;

@@ -74,6 +74,14 @@ else()
     set_target_properties(qbt_app PROPERTIES OUTPUT_NAME qbittorrent-nox)
 endif()
 
+# Dio: lets a script work the window of a test copy. Never in a build that is installed
+option(DIO_TEST_HOOK "Dio: a script can work the window (macOS)" OFF)
+if (DIO_TEST_HOOK)
+    target_sources(qbt_app PRIVATE "${qBittorrent_SOURCE_DIR}/dio-extras/tests/testhook.mm")
+    target_compile_definitions(qbt_app PRIVATE DIO_TEST_HOOK)
+    target_link_libraries(qbt_app PRIVATE objc "-framework Cocoa")
+endif()
+
 # Additional platform specific configuration
 # -----------------------------------------------------------------------------
 # -----------------------------------------------------------------------------

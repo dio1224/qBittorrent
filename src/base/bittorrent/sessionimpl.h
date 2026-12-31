@@ -468,6 +468,9 @@ namespace BitTorrent
         bool removeTorrent(const TorrentID &id, TorrentRemoveOption deleteOption = TorrentRemoveOption::KeepContent) override;
         bool downloadMetadata(const TorrentDescriptor &torrentDescr) override;
         bool cancelDownloadMetadata(const TorrentID &id) override;
+        SampleTorrent *openSample(const TorrentDescriptor &torrentDescr) override;
+        SampleTorrent *openSample(const Torrent *torrent) override;
+        void closeSample(SampleTorrent *sample);
 
         void increaseTorrentsQueuePos(const QList<TorrentID> &ids) override;
         void decreaseTorrentsQueuePos(const QList<TorrentID> &ids) override;
@@ -605,6 +608,8 @@ namespace BitTorrent
         void handleAddTorrentAlert(const lt::add_torrent_alert *alert);
         void handleStateUpdateAlert(const lt::state_update_alert *alert);
         void handleMetadataReceivedAlert(const lt::metadata_received_alert *alert);
+        void keepSources();
+        void handleReadPieceAlert(const lt::read_piece_alert *alert);
         void handleFileErrorAlert(const lt::file_error_alert *alert);
         void handleTorrentRemovedAlert(const lt::torrent_removed_alert *alert);
         void handleTorrentDeletedAlert(const lt::torrent_deleted_alert *alert);
@@ -869,6 +874,8 @@ namespace BitTorrent
         QList<AddTorrentAlertHandler> m_addTorrentAlertHandlers;
 
         QHash<TorrentID, lt::torrent_handle> m_downloadedMetadata;
+        QList<SampleTorrent *> m_samples;
+        bool m_isKeepingSources = false;
 
         QHash<TorrentID, TorrentImpl *> m_torrents;
         QHash<TorrentID, TorrentImpl *> m_hybridTorrentsByAltID;

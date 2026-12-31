@@ -30,6 +30,7 @@
 #pragma once
 
 #include <QHash>
+#include <QPointer>
 #include <QSet>
 #include <QStringList>
 #include <QWidget>
@@ -50,11 +51,17 @@ class QJsonObject;
 class QLabel;
 class QPushButton;
 class QModelIndex;
+class QSplitter;
 class QStandardItemModel;
+class QTimer;
 
 class LineEdit;
+class PictureList;
+class PicturePane;
+class Sample;
 class SearchHandler;
 class SearchSortModel;
+struct Picture;
 struct SearchResult;
 
 template <typename T> class SettingValue;
@@ -126,6 +133,9 @@ signals:
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
+    void showEvent(QShowEvent *event) override;
+    void hideEvent(QHideEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private slots:
     void displayColumnHeaderMenu(const QPoint &pos);
@@ -147,6 +157,7 @@ private:
         ReleaseInfo release;
         QStringList extraWarnings;
         QSet<int> fromPage;         // columns filled in from the torrent's page
+        QStringList pages;          // of every listing, the one used for downloading first; "link:..." when a site has none
     };
 
     void loadSettings();
@@ -182,7 +193,23 @@ private:
     void readDetailsOutput();
     void applyDetails(const class QJsonObject &details);
     void stopDetailsLookup();
+    bool addDetails(int row, const QJsonObject &details);
     void updateResultsCount();
+
+    // Pictures and samples. A row is one of the source model here
+    void createPictures();
+    void rememberPage(int row, const QString &page, bool isMain);
+    QString bestPage(int row) const;
+    QList<Picture> picturesOf(int row) const;
+    QString pageToRead(int row) const;
+    QString pictureHint(int row) const;
+    void readPagesSoon();
+    void readPages();
+    int currentRow() const;
+    void showViewer(bool shown);
+    void updateViewer();
+    void playSample();
+    void makeStills();
     void setStatus(Status value);
     void downloadTorrent(const QModelIndex &rowIndex, AddTorrentOption option = AddTorrentOption::Default);
     void addTorrentToSession(const QString &source, AddTorrentOption option = AddTorrentOption::Default);
@@ -241,6 +268,17 @@ private:
     int m_detailsImproved = 0;
     QStringList m_detailsFailures;
     QString m_detailsStatus;                    // shown on the results line
+
+    PictureList *m_pictureList = nullptr;
+    PicturePane *m_viewer = nullptr;
+    QSplitter *m_splitter = nullptr;
+    QTimer *m_pagesTimer = nullptr;
+    QHash<QString, QList<int>> m_rowsByPage;
+    QPointer<Sample> m_stillMaker;
+    int m_stillRow = -1;
+    SettingValue<bool> m_storeViewerShown;
+    SettingValue<int> m_storeViewerWidth;
+
     QStandardItemModel *m_searchListModel = nullptr;
     SearchSortModel *m_proxyModel = nullptr;
     LineEdit *m_lineEditSearchResultsFilter = nullptr;

@@ -87,6 +87,8 @@
 #include "interfaces/iguiapplication.h"
 #include "lineedit.h"
 #include "optionsdialog.h"
+#include "pictures/picturepane.h"
+#include "pictures/pictures.h"
 #include "phonedialog.h"
 #include "powermanagement/powermanagement.h"
 #include "properties/peerlistwidget.h"
@@ -293,6 +295,7 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     hSplitter->addWidget(m_propertiesWidget);
     m_splitter->addWidget(hSplitter);
     m_splitter->setCollapsible(0, false);
+    createPictureViewer();
     m_tabs->addTab(m_splitter,
 #ifndef Q_OS_MACOS
         UIThemeManager::instance()->getIcon(u"folder-remote"_s),
@@ -880,6 +883,56 @@ void MainWindow::saveSplitterSettings() const
     pref->setFiltersSidebarWidth(m_splitter->sizes()[0]);
 }
 
+// Dio: the large view of a download's pictures, at the right of the list, and its switches in the View menu
+void MainWindow::createPictureViewer()
+{
+    PicturePane *viewer = m_transferListWidget->viewer();
+    m_splitter->addWidget(viewer);
+    m_splitter->setCollapsible(1, false);
+    m_splitter->setStretchFactor(0, 1);
+    m_splitter->setStretchFactor(1, 0);
+    connect(m_splitter, &QSplitter::splitterMoved, this, [this, viewer]
+    {
+        if (viewer->isVisible())
+            SettingValue<int> {u"Dio/DownloadsViewerWidth"_s} = viewer->width();
+    });
+
+    auto *pictures = Pictures::instance();
+    auto *inLists = new QAction(tr("&Pictures in Lists"), this);
+    inLists->setCheckable(true);
+    inLists->setChecked(pictures->isEnabled());
+    auto *large = new QAction(tr("Large Pictures &Next to Downloads"), this);
+    large->setCheckable(true);
+    large->setEnabled(pictures->isEnabled());
+    auto *artwork = new QAction(tr("&Matching Covers for Downloads"), this);
+    artwork->setCheckable(true);
+    artwork->setChecked(pictures->isArtworkEnabled());
+    artwork->setEnabled(pictures->isEnabled());
+    artwork->setToolTip(tr("When a download brings no pictures of its own: the album's cover or the film's poster"));
+    connect(inLists, &QAction::toggled, pictures, &Pictures::setEnabled);
+    connect(inLists, &QAction::toggled, large, &QAction::setEnabled);
+    connect(inLists, &QAction::toggled, artwork, &QAction::setEnabled);
+    connect(large, &QAction::triggered, m_transferListWidget, &TransferListWidget::showViewer);
+    connect(artwork, &QAction::toggled, pictures, &Pictures::setArtworkEnabled);
+    m_ui->menuView->insertActions(m_ui->actionSearchWidget, {inLists, large, artwork});
+    m_ui->menuView->insertSeparator(m_ui->actionSearchWidget);
+
+    connect(m_transferListWidget, &TransferListWidget::viewerShown, this, [this, viewer, large](const bool shown)
+    {
+        large->setChecked(shown);
+        if (!shown || viewer->isHidden())
+            return;
+        // the list gives up the room for it
+        QList<int> sizes = m_splitter->sizes();
+        const qsizetype last = sizes.size() - 1;
+        const int width = std::clamp(SettingValue<int> {u"Dio/DownloadsViewerWidth"_s}.get(360), 260, std::max(260, (m_splitter->width() / 2)));
+        sizes[last - 1] = std::max(1, (sizes[last - 1] + sizes[last] - width));
+        sizes[last] = width;
+        m_splitter->setSizes(sizes);
+    });
+    m_transferListWidget->showViewer(SettingValue<bool> {u"Dio/DownloadsViewer"_s}.get(false));
+}
+
 void MainWindow::cleanup()
 {
     if (!m_neverShown)
@@ -1412,7 +1465,9 @@ void MainWindow::showFiltersSidebar(const bool show)
         // according to the relative weight of the sizes.
         m_splitter->setStretchFactor(0, 0);
         m_splitter->setStretchFactor(1, 1);
-        m_splitter->setSizes({Preferences::instance()->getFiltersSidebarWidth()});
+        m_splitter->setStretchFactor(2, 0);
+        const int viewerWidth = m_splitter->sizes().value(2);
+        m_splitter->setSizes({Preferences::instance()->getFiltersSidebarWidth(), 1, viewerWidth});
     }
     else if (!show && m_transferListFiltersWidget)
     {

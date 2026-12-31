@@ -33,6 +33,8 @@
 
 #include "progressbarpainter.h"
 
+class PictureList;
+
 class TransferListDelegate final : public QStyledItemDelegate
 {
     Q_OBJECT
@@ -44,7 +46,13 @@ public:
     QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override;
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
 
+    // Dio: a picture of what's in it, and what it's doing under its name
+    void setPictures(const PictureList *pictures);
+
 private:
+    void paintName(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const;
+
+    const PictureList *m_pictures = nullptr;
     ProgressBarPainter m_progressBarPainter;
     mutable int m_nameColHeight = -1;
 };

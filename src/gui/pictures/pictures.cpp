@@ -1,0 +1,1205 @@
+/*
+ * Bittorrent Client using Qt and libtorrent.
+ * Copyright (C) 2026  Diossley Rodriguez
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ *
+ * In addition, as a special exception, the copyright holders give permission to
+ * link this program with the OpenSSL project's "OpenSSL" library (or with
+ * modified versions of it that use the same license as the "OpenSSL" library),
+ * and distribute the linked executables. You must obey the GNU General Public
+ * License in all respects for all of the code used other than "OpenSSL".  If you
+ * modify file(s), you may extend this exception to your version of the file(s),
+ * but you are not obligated to do so. If you do not wish to do so, delete this
+ * exception statement from your version.
+ */
+#include "pictures.h"
+
+#include <algorithm>
+
+#include <QBuffer>
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QHostAddress>
+#include <QImage>
+#include <QImageReader>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QPainter>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QTimer>
+#include <QUrl>
+
+#include "base/addtorrentmanager.h"
+#include "base/bittorrent/downloadpriority.h"
+#include "base/bittorrent/session.h"
+#include "base/bittorrent/torrent.h"
+#include "base/bittorrent/torrentdescriptor.h"
+#include "base/global.h"
+#include "base/logger.h"
+#include "base/net/downloadmanager.h"
+#include "base/preferences.h"
+#include "base/profile.h"
+#include "base/search/searchpluginmanager.h"
+#include "base/utils/compare.h"
+#include "base/utils/foreignapps.h"
+#include "base/utils/fs.h"
+#include "sample.h"
+
+using namespace std::chrono_literals;
+using BitTorrent::TorrentID;
+
+namespace
+{
+    const int MOST_PAGES = 8;               // read at the same time
+    const int MOST_PER_SITE = 2;
+    const int MOST_FETCHED = 6;
+    const qint64 LARGEST_PICTURE = 15 * 1024 * 1024;
+    const qint64 MOST_KEPT = 400LL * 1024 * 1024;
+    const int SMALL_SIDE = 480;
+    const int STILLS = 6;
+
+    // Nobody outside gets to make this computer ask something of the router
+    bool isOutside(const QUrl &url)
+    {
+        if ((url.scheme() != u"https") && (url.scheme() != u"http"))
+            return false;
+        const QString host = url.host().toLower();
+        if (host.isEmpty() || !host.contains(u'.') || host.endsWith(u".local") || host.endsWith(u".lan") || host.endsWith(u".home") || host.endsWith(u".internal"))
+            return QHostAddress(host).isGlobal();
+        const QHostAddress address {host};
+        return address.isNull() || address.isGlobal();
+    }
+
+    QList<Picture> fromJson(const QJsonArray &array)
+    {
+        QList<Picture> pictures;
+        for (const QJsonValue &value : array)
+        {
+            const QJsonArray p = value.toArray();
+            if (const QString small = p.at(0).toString(); isOutside(QUrl(small)) || small.startsWith(u"file:"))
+                pictures.append({.small = small, .big = p.at(1).toString(), .via = p.at(2).toString()});
+        }
+        return pictures;
+    }
+
+    QJsonArray toJson(const QList<Picture> &pictures)
+    {
+        QJsonArray array;
+        for (const Picture &p : pictures)
+            array.append(QJsonArray {p.small, p.big, p.via});
+        return array;
+    }
+
+    QStringList strings(const QJsonValue &value)
+    {
+        QStringList list;
+        for (const QJsonValue &v : value.toArray())
+            list.append(v.toString());
+        return list;
+    }
+
+    bool isSound(const QString &name)
+    {
+        static const QRegularExpression pattern {u"\\.(mp3|flac|m4a|aac|ogg|oga|opus|wav|wma|ape|alac|aiff?|wv|dsf|dff|m4b)$"_s, QRegularExpression::CaseInsensitiveOption};
+        return pattern.match(name).hasMatch();
+    }
+
+    bool isVideo(const QString &name)
+    {
+        static const QRegularExpression pattern {u"\\.(mkv|mp4|avi|m4v|mov|wmv|ts|m2ts|mts|webm|flv|mpe?g|vob|ogv|divx)$"_s, QRegularExpression::CaseInsensitiveOption};
+        return pattern.match(name).hasMatch();
+    }
+
+    // The torrent's own picture files: covers first, then screenshots, then the rest; -1 for the uploader's own advertising
+    int pictureRank(const QString &path, const bool isMusic)
+    {
+        static const QRegularExpression picture {u"\\.(jpe?g|png|webp)$"_s, QRegularExpression::CaseInsensitiveOption};
+        static const QRegularExpression advertising {u"(www[ ._]|rarbg|\\byts\\b|yify|torrent|download|visit|join us|telegram|logo|banner|\\bread ?me\\b|\\bqr\\b)"_s
+            , QRegularExpression::CaseInsensitiveOption};
+        static const QRegularExpression cover {u"(^|[ ._\\-(])(cover|folder|front|poster|albumart(small|_large)?)([ ._\\-)]|$)"_s, QRegularExpression::CaseInsensitiveOption};
+        static const QRegularExpression shot {u"(screens?|screenshots?|snapshots?|shots?|scr)([ ._\\-/\\\\0-9]|$)"_s, QRegularExpression::CaseInsensitiveOption};
+        static const QRegularExpression back {u"(back|inlay|booklet|scan|disc|\\bcd ?\\d|matrix|tray|spine|obi)"_s, QRegularExpression::CaseInsensitiveOption};
+        if (!picture.match(path).hasMatch())
+            return -1;
+        const QString name = path.section(u'/', -1);
+        if (advertising.match(name).hasMatch())
+            return -1;
+        if (cover.match(name.section(u'.', 0, -2)).hasMatch())
+            return 0;
+        if (shot.match(path).hasMatch())
+            return 1;
+        return (isMusic && back.match(name).hasMatch()) ? 3 : 2;
+    }
+
+    bool looksLikeAPicture(const QSize &size)
+    {
+        if ((size.width() < 100) || (size.height() < 60) || ((static_cast<qint64>(size.width()) * size.height()) > 150'000'000))
+            return false;
+        const double shape = static_cast<double>(size.width()) / size.height();
+        return (shape < 5) && (shape > 0.2);
+    }
+
+    // One plain color all over, like the black first and last seconds of a film
+    bool isEmpty(const QImage &image)
+    {
+        const QImage tiny = image.scaled(24, 24, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
+        int least = 255;
+        int most = 0;
+        for (int y = 0; y < tiny.height(); ++y)
+        {
+            for (int x = 0; x < tiny.width(); ++x)
+            {
+                const int gray = qGray(tiny.pixel(x, y));
+                least = std::min(least, gray);
+                most = std::max(most, gray);
+            }
+        }
+        return (most - least) < 10;
+    }
+
+    // Checks what came, keeps the original (unless it already is where it belongs) and makes the small one
+    bool prepare(const QByteArray &data, const Path &original, const Path &small)
+    {
+        QByteArray bytes = data;
+        if (bytes.isEmpty())
+        {
+            QFile file {original.data()};
+            if (!file.open(QIODevice::ReadOnly) || (file.size() > (4 * LARGEST_PICTURE)))
+                return false;
+            bytes = file.readAll();
+        }
+
+        QBuffer buffer {&bytes};
+        buffer.open(QIODevice::ReadOnly);
+        QImageReader reader {&buffer};
+        reader.setDecideFormatFromContent(true);
+        reader.setAutoTransform(true);
+        const QSize size = reader.size();
+        if (size.isValid() && !looksLikeAPicture(size))
+            return false;
+        if (size.isValid() && ((size.width() > SMALL_SIDE) || (size.height() > SMALL_SIDE)))
+            reader.setScaledSize(size.scaled(SMALL_SIDE, SMALL_SIDE, Qt::KeepAspectRatio));
+        QImage image = reader.read();
+        if (image.isNull() || (!size.isValid() && !looksLikeAPicture(image.size())))
+            return false;
+        if ((image.width() > SMALL_SIDE) || (image.height() > SMALL_SIDE))
+            image = image.scaled(SMALL_SIDE, SMALL_SIDE, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        if (image.hasAlphaChannel())
+        {
+            QImage solid {image.size(), QImage::Format_RGB32};
+            solid.fill(Qt::white);
+            QPainter(&solid).drawImage(0, 0, image);
+            image = solid;
+        }
+        if (isEmpty(image))
+            return false;
+
+        if (!data.isEmpty())
+        {
+            QSaveFile file {original.data()};
+            if (!file.open(QIODevice::WriteOnly) || (file.write(data) != data.size()) || !file.commit())
+                return false;
+        }
+        QSaveFile file {small.data()};
+        return file.open(QIODevice::WriteOnly) && image.save(&file, "JPG", 82) && file.commit();
+    }
+}
+
+Pictures *Pictures::m_instance = nullptr;
+
+void Pictures::initInstance(AddTorrentManager *addTorrentManager)
+{
+    if (!m_instance)
+        m_instance = new Pictures(addTorrentManager);
+}
+
+void Pictures::freeInstance()
+{
+    delete m_instance;
+    m_instance = nullptr;
+}
+
+Pictures *Pictures::instance()
+{
+    return m_instance;
+}
+
+Pictures::Pictures(AddTorrentManager *addTorrentManager, QObject *parent)
+    : QObject(parent)
+    , m_addTorrentManager {addTorrentManager}
+    , m_storeEnabled {u"Dio/Pictures"_s}
+    , m_storeArtwork {u"Dio/MatchArtwork"_s}
+    , m_folder {specialFolderLocation(SpecialFolder::Cache) / Path(u"pictures"_s)}
+    , m_restTimer {new QTimer(this)}
+    , m_pixmaps {96 * 1024}     // KB
+    , m_lookTimer {new QTimer(this)}
+    , m_saveTimer {new QTimer(this)}
+{
+    m_pool.setMaxThreadCount(3);
+    Utils::Fs::mkpath(m_folder);
+    load();
+    tidyUp();
+
+    m_restTimer->setSingleShot(true);
+    connect(m_restTimer, &QTimer::timeout, this, &Pictures::readNext);
+    m_saveTimer->setSingleShot(true);
+    connect(m_saveTimer, &QTimer::timeout, this, &Pictures::save);
+    connect(m_lookTimer, &QTimer::timeout, this, &Pictures::lookAgain);
+    m_lookTimer->start(5s);
+
+    auto *session = BitTorrent::Session::instance();
+    connect(session, &BitTorrent::Session::torrentMetadataReceived, this, &Pictures::consider);
+    connect(session, &BitTorrent::Session::torrentFinished, this, &Pictures::consider);
+    connect(session, &BitTorrent::Session::torrentStarted, this, &Pictures::consider);
+    connect(session, &BitTorrent::Session::torrentAboutToBeRemoved, this, [this](const BitTorrent::Torrent *torrent) { forget(torrent->id()); });
+    connect(session, &BitTorrent::Session::torrentsLoaded, this, [this](const QList<BitTorrent::Torrent *> &torrents)
+    {
+        for (BitTorrent::Torrent *torrent : torrents)
+            consider(torrent);
+    });
+    connect(addTorrentManager, &AddTorrentManager::torrentAdded, this, [this](const QString &source, BitTorrent::Torrent *torrent)
+    {
+        QString page = m_sources.take(source);
+        if (page.isEmpty())
+            page = m_sources.take(torrent->id().toString());
+        if (!page.isEmpty())
+        {
+            TorrentPictures &entry = m_torrents[torrent->id()];
+            entry.page = page;
+            entry.fromPage = ofPage(page);
+            if (pageState(page) == Page::Unknown)
+                readPages(this, (m_wanted.value(this) << page));
+            changed(torrent->id());
+        }
+        consider(torrent);
+    });
+    for (BitTorrent::Torrent *torrent : asConst(session->torrents()))
+        consider(torrent);
+}
+
+Pictures::~Pictures()
+{
+    if (m_saveTimer->isActive())
+        save();
+    delete m_stillMaker.data();
+    if (m_reader)
+    {
+        m_reader->disconnect(this);
+        m_reader->closeWriteChannel();
+        m_reader->kill();
+        m_reader->waitForFinished(1000);
+    }
+    m_pool.clear();
+    m_pool.waitForDone();
+}
+
+bool Pictures::isEnabled() const
+{
+    return m_storeEnabled.get(true);
+}
+
+void Pictures::setEnabled(const bool enabled)
+{
+    if (enabled == isEnabled())
+        return;
+    m_storeEnabled = enabled;
+    if (enabled)
+    {
+        for (BitTorrent::Torrent *torrent : asConst(BitTorrent::Session::instance()->torrents()))
+            consider(torrent);
+        readNext();
+    }
+    else
+    {
+        m_toFetch.clear();
+        m_queued.clear();
+        m_stillQueue.clear();
+        delete m_stillMaker.data();
+    }
+    emit switched();
+}
+
+bool Pictures::isArtworkEnabled() const
+{
+    return m_storeArtwork.get(true);
+}
+
+void Pictures::setArtworkEnabled(const bool enabled)
+{
+    if (enabled == isArtworkEnabled())
+        return;
+    m_storeArtwork = enabled;
+    for (BitTorrent::Torrent *torrent : asConst(BitTorrent::Session::instance()->torrents()))
+        consider(torrent);
+    emit switched();
+}
+
+// ---- The script
+
+void Pictures::ask(const QJsonObject &question)
+{
+    if (!m_reader)
+    {
+        if ((m_readerCrashes >= 3) || !Utils::ForeignApps::pythonInfo().isValid())
+            return;
+        auto *plugins = SearchPluginManager::instance();        // puts the script in place, too
+        m_reader = new QProcess(this);
+        m_reader->setProcessEnvironment(plugins->proxyEnvironment());
+#ifdef Q_OS_UNIX
+        m_reader->setUnixProcessParameters(QProcess::UnixProcessFlag::CloseFileDescriptors);
+#endif
+        connect(m_reader, &QProcess::readyReadStandardOutput, this, &Pictures::readAnswers);
+        connect(m_reader, &QProcess::finished, this, [this]
+        {
+            const QString why = QString::fromUtf8(m_reader->readAllStandardError()).trimmed().right(300);
+            LogMsg(tr("The part that reads pages for pictures stopped. Reason: \"%1\"").arg(why), Log::WARNING);
+            m_reader->deleteLater();
+            m_reader = nullptr;
+            m_answers.clear();
+            ++m_readerCrashes;
+            const QSet<QString> lost = m_reading;
+            m_reading.clear();
+            for (const QString &page : lost)
+                m_pages[page].state = Page::Unknown;
+            m_restTimer->start(2s);
+        });
+        const Path script = SearchPluginManager::engineLocation() / Path(u"dio_details.py"_s);
+        m_reader->start(Utils::ForeignApps::pythonInfo().executablePath.data(), {Utils::ForeignApps::PYTHON_ISOLATE_MODE_FLAG
+            , Utils::ForeignApps::PYTHON_UTF8_MODE_FLAG, script.data(), u"--serve"_s});
+    }
+    m_reader->write(QJsonDocument(question).toJson(QJsonDocument::Compact) + '\n');
+}
+
+void Pictures::readAnswers()
+{
+    m_answers += m_reader->readAllStandardOutput();
+    for (qsizetype end = m_answers.indexOf('\n'); end >= 0; end = m_answers.indexOf('\n'))
+    {
+        const QByteArray line = m_answers.left(end);
+        m_answers.remove(0, (end + 1));
+        if (const QJsonObject answer = QJsonDocument::fromJson(line).object(); !answer.isEmpty())
+            handleAnswer(answer);
+    }
+}
+
+void Pictures::handleAnswer(const QJsonObject &answer)
+{
+    const QString what = answer[u"do"].toString();
+    const bool isGood = answer[u"ok"].toBool();
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+
+    if (what == u"page")
+    {
+        const QString page = answer[u"url"].toString();
+        m_reading.remove(page);
+        PageInfo &info = m_pages[page];
+        if (isGood)
+        {
+            info.state = Page::Read;
+            // stills that were taken in the meantime stay
+            QList<Picture> pictures = fromJson(answer[u"pictures"].toArray());
+            for (const Picture &p : asConst(info.pictures))
+            {
+                if (p.small.startsWith(u"file:"))
+                    pictures.append(p);
+            }
+            info.pictures = pictures;
+            info.details = answer;
+            info.details.remove(u"pictures"_s);
+            emit pageRead(page, answer);
+        }
+        else if (answer[u"check"].toBool())
+        {
+            info.state = Page::Asks;
+            m_asking.insert(QUrl(page).host());
+        }
+        else if (answer.contains(u"later"))
+        {
+            info.state = Page::Unknown;
+            m_resting[QUrl(page).host()] = now + (answer[u"later"].toInt(60) * 1000);
+        }
+        else
+        {
+            info.state = Page::Failed;
+        }
+        emit pageChanged(page);
+        for (auto iter = m_torrents.begin(); iter != m_torrents.end(); ++iter)
+        {
+            if ((iter->page == page) && isGood)
+            {
+                iter->fromPage = info.pictures;
+                changed(iter.key());
+            }
+        }
+        // the ones that waited for it
+        for (BitTorrent::Torrent *torrent : asConst(BitTorrent::Session::instance()->torrents()))
+        {
+            if (m_torrents.value(torrent->id()).page == page)
+                consider(torrent);
+        }
+        readNext();
+    }
+    else if (what == u"full")
+    {
+        const QString small = answer[u"small"].toString();
+        if (isGood && isOutside(QUrl(answer[u"big"].toString())))
+            m_bigTries[small].prepend(answer[u"big"].toString());
+        tryBig(small);
+    }
+    else if (what == u"art")
+    {
+        const TorrentID id = TorrentID::fromString(answer[u"key"].toString());
+        if (const auto iter = m_torrents.find(id); iter != m_torrents.end())
+        {
+            iter->artwork = isGood ? answer[u"picture"].toString() : QString();
+            changed(id);
+        }
+    }
+}
+
+void Pictures::readPages(const QObject *who, const QStringList &pages)
+{
+    if (!m_wanted.contains(who) && (who != this))
+        connect(who, &QObject::destroyed, this, [this, who] { m_wanted.remove(who); });
+    m_wanted[who] = pages;
+    readNext();
+}
+
+void Pictures::readNext()
+{
+    if (!isEnabled())
+        return;
+
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    QHash<QString, int> perSite;
+    for (const QString &page : asConst(m_reading))
+        ++perSite[QUrl(page).host()];
+
+    qint64 soonest = 0;
+    for (const QStringList &pages : asConst(m_wanted))
+    {
+        for (const QString &page : pages)
+        {
+            if (m_reading.size() >= MOST_PAGES)
+                return;
+            PageInfo &info = m_pages[page];
+            if (((info.state != Page::Unknown) && (info.state != Page::Waiting)) || m_reading.contains(page))
+                continue;
+            const QUrl url {page};
+            if (!isOutside(url))
+            {
+                info.state = Page::Failed;
+                continue;
+            }
+            const QString site = url.host();
+            if (m_asking.contains(site))
+            {
+                info.state = Page::Asks;
+                emit pageChanged(page);
+                continue;
+            }
+            if (const qint64 until = m_resting.value(site); until > now)
+            {
+                soonest = (soonest == 0) ? until : std::min(soonest, until);
+                continue;
+            }
+            if (perSite[site] >= MOST_PER_SITE)
+                continue;
+            ++perSite[site];
+            info.state = Page::Waiting;
+            m_reading.insert(page);
+            ask({{u"do"_s, u"page"_s}, {u"url"_s, page}});
+            if (!m_reader)
+            {
+                // no Python, so nothing to read with
+                m_reading.remove(page);
+                info.state = Page::Failed;
+            }
+        }
+    }
+    if (soonest > 0)
+        m_restTimer->start(static_cast<int>(soonest - now) + 200);
+}
+
+Pictures::Page Pictures::pageState(const QString &page) const
+{
+    return m_pages.value(page).state;
+}
+
+QJsonObject Pictures::pageDetails(const QString &page) const
+{
+    return m_pages.value(page).details;
+}
+
+QList<Picture> Pictures::ofPage(const QString &page) const
+{
+    QList<Picture> pictures = m_pages.value(page).pictures;
+    pictures.removeIf([this](const Picture &p) { return m_missing.contains(p.small); });
+    return pictures;
+}
+
+void Pictures::setPage(const QString &page, const QJsonArray &pictures)
+{
+    PageInfo &info = m_pages[page];
+    info.state = Page::Read;
+    QList<Picture> all = fromJson(pictures);
+    for (const Picture &p : asConst(info.pictures))
+    {
+        if (p.small.startsWith(u"file:"))
+            all.append(p);
+    }
+    info.pictures = all;
+    emit pageChanged(page);
+    for (auto iter = m_torrents.begin(); iter != m_torrents.end(); ++iter)
+    {
+        if (iter->page == page)
+        {
+            iter->fromPage = all;
+            changed(iter.key());
+        }
+    }
+}
+
+void Pictures::addStill(const QString &page, const Path &file)
+{
+    const QString address = QUrl::fromLocalFile(file.data()).toString();
+    PageInfo &info = m_pages[page];
+    if (std::ranges::none_of(asConst(info.pictures), [&address](const Picture &p) { return p.small == address; }))
+    {
+        // in the order of the film, whichever came first
+        const auto place = std::ranges::find_if(info.pictures, [&address](const Picture &p) { return p.small.startsWith(u"file:") && (p.small > address); });
+        info.pictures.insert(place, {.small = address, .big = {}, .via = {}});
+    }
+    fetch(address);
+    emit pageChanged(page);
+}
+
+Path Pictures::stillFolder() const
+{
+    return m_folder;
+}
+
+// ---- The pictures themselves
+
+QString Pictures::fileName(const QString &address) const
+{
+    return QString::fromLatin1(QCryptographicHash::hash(address.toUtf8(), QCryptographicHash::Sha1).toHex());
+}
+
+Path Pictures::smallFile(const QString &address) const
+{
+    const Path file = m_folder / Path(fileName(address) + u".s.jpg"_s);
+    return file.exists() ? file : Path();
+}
+
+Path Pictures::bigFile(const Picture &picture) const
+{
+    if (picture.small.startsWith(u"file:"))
+        return Path(QUrl(picture.small).toLocalFile());
+    const auto found = m_bigFound.constFind(picture.small);
+    if (found == m_bigFound.cend())
+        return {};
+    const Path file = m_folder / Path(fileName(*found) + u".img"_s);
+    return file.exists() ? file : Path();
+}
+
+QPixmap Pictures::pixmap(const QString &address, const QSize &box, const qreal ratio, const bool fill)
+{
+    if (address.isEmpty() || m_missing.contains(address))
+        return {};
+    const QString key = u"%1 %2 %3 %4 %5"_s.arg(QString::number(box.width()), QString::number(box.height()), QString::number(ratio), QString::number(fill), address);
+    if (const QPixmap *pixmap = m_pixmaps.object(key))
+        return *pixmap;
+
+    const Path file = smallFile(address);
+    QImage image;
+    if (file.isEmpty() || !image.load(file.data()))
+    {
+        fetch(address);
+        return {};
+    }
+
+    const QSize pixels {qRound(box.width() * ratio), qRound(box.height() * ratio)};
+    image = image.scaled(pixels, (fill ? Qt::KeepAspectRatioByExpanding : Qt::KeepAspectRatio), Qt::SmoothTransformation);
+    if (fill && (image.size() != pixels))
+        image = image.copy(((image.width() - pixels.width()) / 2), ((image.height() - pixels.height()) / 2), pixels.width(), pixels.height());
+    auto *pixmap = new QPixmap(QPixmap::fromImage(image));
+    pixmap->setDevicePixelRatio(ratio);
+    const QPixmap result = *pixmap;
+    m_pixmaps.insert(key, pixmap, std::max<qsizetype>(1, (static_cast<qsizetype>(image.width()) * image.height() / 256)));
+    return result;
+}
+
+void Pictures::fetch(const QString &address)
+{
+    if (address.isEmpty() || m_missing.contains(address) || m_fetching.contains(address))
+        return;
+    // the last one asked for is what's on screen now
+    if (m_queued.contains(address))
+        m_toFetch.removeOne(address);
+    m_queued.insert(address);
+    m_toFetch.prepend(address);
+    while (m_toFetch.size() > 400)
+        m_queued.remove(m_toFetch.takeLast());
+    // not from in here: a list may be asking while it's being painted
+    if (!m_isFetchDue)
+    {
+        m_isFetchDue = true;
+        QMetaObject::invokeMethod(this, [this]
+        {
+            m_isFetchDue = false;
+            fetchNext();
+        }, Qt::QueuedConnection);
+    }
+}
+
+void Pictures::fetchNext()
+{
+    while (!m_toFetch.isEmpty() && (m_fetching.size() < MOST_FETCHED))
+    {
+        const QString address = m_toFetch.takeFirst();
+        m_queued.remove(address);
+        m_fetching.insert(address);
+        const QUrl url {address};
+        if (url.isLocalFile())
+        {
+            store(address, {}, Path(url.toLocalFile()));
+            continue;
+        }
+        if (!isOutside(url))
+        {
+            stored(address, false);
+            continue;
+        }
+        Net::DownloadManager::instance()->download(Net::DownloadRequest(address).limit(LARGEST_PICTURE), Preferences::instance()->useProxyForGeneralPurposes()
+            , this, [this, address](const Net::DownloadResult &result)
+        {
+            if ((result.status == Net::DownloadStatus::Success) && !result.data.isEmpty())
+                store(address, result.data, (m_folder / Path(fileName(address) + u".img"_s)));
+            else
+                stored(address, false);
+        });
+    }
+}
+
+void Pictures::store(const QString &address, const QByteArray &data, const Path &file)
+{
+    m_pool.start([this, address, data, file, small = (m_folder / Path(fileName(address) + u".s.jpg"_s))]
+    {
+        const bool isPicture = prepare(data, file, small);
+        QMetaObject::invokeMethod(this, [this, address, isPicture] { stored(address, isPicture); }, Qt::QueuedConnection);
+    });
+}
+
+void Pictures::stored(const QString &address, const bool isPicture)
+{
+    m_fetching.remove(address);
+    if (isPicture)
+        m_missing.remove(address);
+    else
+        m_missing.insert(address);
+
+    // it may be the full version of another one
+    for (auto iter = m_bigWanted.cbegin(); iter != m_bigWanted.cend(); ++iter)
+    {
+        const QString small = iter.key();
+        if (m_bigTries.value(small).value(0) != address)
+            continue;
+        m_bigTries[small].removeFirst();
+        if (isPicture)
+        {
+            m_bigFound[small] = address;
+            m_bigWanted.erase(iter);
+            m_bigTries.remove(small);
+            emit bigReady(small);
+        }
+        else
+        {
+            tryBig(small);
+        }
+        break;
+    }
+
+    if (isPicture)
+    {
+        emit pictureReady(address);
+    }
+    else
+    {
+        // it's no longer one of its page's or torrent's pictures
+        for (auto iter = m_pages.cbegin(); iter != m_pages.cend(); ++iter)
+        {
+            if (std::ranges::any_of(iter->pictures, [&address](const Picture &p) { return p.small == address; }))
+                emit pageChanged(iter.key());
+        }
+        for (auto iter = m_torrents.cbegin(); iter != m_torrents.cend(); ++iter)
+        {
+            if (std::ranges::any_of(iter->fromPage, [&address](const Picture &p) { return p.small == address; }) || (iter->artwork == address))
+                emit torrentChanged(iter.key());
+        }
+    }
+    fetchNext();
+}
+
+void Pictures::fetchBig(const Picture &picture)
+{
+    if (!bigFile(picture).isEmpty())
+    {
+        QMetaObject::invokeMethod(this, [this, small = picture.small] { emit bigReady(small); }, Qt::QueuedConnection);
+        return;
+    }
+    if (m_bigWanted.contains(picture.small))
+        return;
+    m_bigWanted[picture.small] = picture;
+    QStringList tries;
+    if (!picture.big.isEmpty())
+        tries.append(picture.big);
+    if (!picture.via.isEmpty() && (picture.big.isEmpty() || (picture.big != picture.small)))
+        tries.append(u"via"_s);
+    tries.append(picture.small);
+    m_bigTries[picture.small] = tries;
+    tryBig(picture.small);
+}
+
+void Pictures::tryBig(const QString &small)
+{
+    if (!m_bigWanted.contains(small))
+        return;
+    QStringList &tries = m_bigTries[small];
+    while (!tries.isEmpty())
+    {
+        const QString next = tries.first();
+        if (next == u"via")
+        {
+            tries.removeFirst();
+            const QString page = m_bigWanted.value(small).via;
+            if (!isOutside(QUrl(page)))
+                continue;
+            ask({{u"do"_s, u"full"_s}, {u"small"_s, small}, {u"via"_s, page}});
+            if (m_reader)
+                return;
+            continue;
+        }
+        if (!m_missing.contains(next))
+        {
+            // the original is kept next to the small one, unless it was cleared away
+            if ((m_folder / Path(fileName(next) + u".img"_s)).exists())
+            {
+                m_bigFound[small] = next;
+                m_bigWanted.remove(small);
+                m_bigTries.remove(small);
+                QMetaObject::invokeMethod(this, [this, small] { emit bigReady(small); }, Qt::QueuedConnection);
+                return;
+            }
+            return fetch(next);
+        }
+        tries.removeFirst();
+    }
+    m_bigWanted.remove(small);
+    m_bigTries.remove(small);
+    emit bigReady(small);
+}
+
+void Pictures::tidyUp()
+{
+    QSet<QString> needed;
+    for (auto iter = m_torrents.cbegin(); iter != m_torrents.cend(); ++iter)
+    {
+        for (const QString &name : (iter->own + iter->stills))
+        {
+            needed.insert(name);
+            needed.insert(fileName(QUrl::fromLocalFile((m_folder / Path(name)).data()).toString()) + u".s.jpg"_s);
+        }
+        for (const Picture &p : iter->fromPage)
+            needed.insert(fileName(p.small) + u".s.jpg"_s);
+        if (!iter->artwork.isEmpty())
+            needed.insert(fileName(iter->artwork) + u".s.jpg"_s);
+    }
+    m_pool.start([folder = m_folder, needed]
+    {
+        qint64 size = 0;
+        const QFileInfoList files = QDir(folder.data()).entryInfoList(QDir::Files, QDir::Time);     // the newest first
+        for (const QFileInfo &file : files)
+        {
+            size += file.size();
+            if ((size > MOST_KEPT) && !needed.contains(file.fileName()))
+                QFile::remove(file.absoluteFilePath());
+        }
+    });
+}
+
+// ---- Downloads
+
+void Pictures::comesFrom(const QString &source, const QString &page)
+{
+    if (page.isEmpty() || source.isEmpty())
+        return;
+    if (m_sources.size() > 500)
+        m_sources.clear();
+    m_sources[source] = page;
+    if (source.startsWith(u"magnet:", Qt::CaseInsensitive))
+    {
+        if (const auto descriptor = BitTorrent::TorrentDescriptor::parse(source))
+            m_sources[descriptor.value().infoHash().toTorrentID().toString()] = page;
+    }
+}
+
+bool Pictures::hasOwn(const TorrentPictures &entry) const
+{
+    if (!entry.own.isEmpty() || !entry.stills.isEmpty())
+        return true;
+    return std::ranges::any_of(entry.fromPage, [this](const Picture &p) { return !m_missing.contains(p.small); });
+}
+
+QList<Picture> Pictures::ofTorrent(const TorrentID &id) const
+{
+    const auto iter = m_torrents.constFind(id);
+    if (iter == m_torrents.cend())
+        return {};
+
+    QList<Picture> own;
+    for (const QString &name : iter->own)
+        own.append({.small = QUrl::fromLocalFile((m_folder / Path(name)).data()).toString(), .big = {}, .via = {}});
+    // an album is known by its cover, a film by what its page shows
+    QList<Picture> pictures = iter->isMusic ? (own + iter->fromPage) : (iter->fromPage + own);
+    for (const QString &name : iter->stills)
+        pictures.append({.small = QUrl::fromLocalFile((m_folder / Path(name)).data()).toString(), .big = {}, .via = {}});
+    pictures.removeIf([this](const Picture &p) { return m_missing.contains(p.small); });
+    if (pictures.isEmpty() && !iter->artwork.isEmpty() && isArtworkEnabled() && !m_missing.contains(iter->artwork))
+        pictures.append({.small = iter->artwork, .big = {}, .via = {}});
+    return pictures;
+}
+
+bool Pictures::isMusic(const TorrentID &id) const
+{
+    return m_torrents.value(id).isMusic;
+}
+
+void Pictures::changed(const TorrentID &id)
+{
+    if (!m_saveTimer->isActive())
+        m_saveTimer->start(3s);
+    emit torrentChanged(id);
+}
+
+void Pictures::consider(BitTorrent::Torrent *torrent)
+{
+    if (!isEnabled())
+        return;
+
+    const TorrentID id = torrent->id();
+    TorrentPictures &entry = m_torrents[id];
+    if (torrent->hasMetadata())
+    {
+        qint64 sound = 0;
+        qint64 video = 0;
+        for (int i = 0; i < torrent->filesCount(); ++i)
+        {
+            const QString name = torrent->filePath(i).toString();
+            if (isSound(name))
+                sound += torrent->fileSize(i);
+            else if (isVideo(name))
+                video += torrent->fileSize(i);
+        }
+        entry.isMusic = (sound > video);
+        if (!entry.ownDone)
+            entry.ownDone = takeOwn(torrent, entry);
+        const bool isPlentiful = std::ranges::count_if(asConst(entry.fromPage), [this](const Picture &p) { return !m_missing.contains(p.small); }) >= 3;
+        const Page page = entry.page.isEmpty() ? Page::Read : pageState(entry.page);
+        const bool isPageComing = isEnabled() && ((page == Page::Unknown) || (page == Page::Waiting)) && m_wanted.value(this).contains(entry.page);
+        if ((video > 0) && !entry.isMusic && !entry.stillsDone && !isPlentiful && !isPageComing && (entry.stillTries < 3) && Sample::isPossible()
+            && !m_stillQueue.contains(id))
+        {
+            m_stillQueue.append(id);
+            makeStills();
+        }
+    }
+    if (!hasOwn(entry))
+        askForArtwork(torrent, entry);
+}
+
+void Pictures::lookAgain()
+{
+    if (!isEnabled())
+        return;
+    for (BitTorrent::Torrent *torrent : asConst(BitTorrent::Session::instance()->torrents()))
+    {
+        TorrentPictures &entry = m_torrents[torrent->id()];
+        if (torrent->hasMetadata() && !entry.ownDone)
+            entry.ownDone = takeOwn(torrent, entry);
+    }
+    makeStills();
+}
+
+// Picture files inside the torrent, and covers inside its music. True when there's nothing left to wait for
+bool Pictures::takeOwn(BitTorrent::Torrent *torrent, TorrentPictures &entry)
+{
+    struct Candidate
+    {
+        int rank = 0;
+        int index = 0;
+        QString name;
+    };
+    QList<Candidate> candidates;
+    for (int i = 0; i < torrent->filesCount(); ++i)
+    {
+        const QString name = torrent->filePath(i).toString();
+        const qint64 size = torrent->fileSize(i);
+        if (const int rank = pictureRank(name, entry.isMusic); (rank >= 0) && (size >= 8 * 1024) && (size <= LARGEST_PICTURE))
+            candidates.append({.rank = rank, .index = i, .name = name});
+    }
+    const Utils::Compare::NaturalLessThan<Qt::CaseInsensitive> inOrder;
+    std::ranges::stable_sort(candidates, [&inOrder](const Candidate &left, const Candidate &right)
+    {
+        return (left.rank != right.rank) ? (left.rank < right.rank) : inOrder(left.name, right.name);
+    });
+    if (candidates.size() > 12)
+        candidates.resize(12);
+
+    const QList<qreal> progress = torrent->filesProgress();
+    QList<BitTorrent::DownloadPriority> priorities = torrent->filePriorities();
+    bool isWaiting = false;
+    bool isRaised = false;
+    for (const Candidate &candidate : asConst(candidates))
+    {
+        if (priorities.value(candidate.index) == BitTorrent::DownloadPriority::Ignored)
+            continue;
+        const QString name = u"%1-own-%2.img"_s.arg(torrent->id().toString(), QString::number(candidate.index));
+        if (entry.own.contains(name))
+            continue;
+        if (progress.value(candidate.index) < 1)
+        {
+            isWaiting = true;
+            // a few hundred kilobytes: having them first costs the rest nothing
+            if (!entry.raised && (priorities.value(candidate.index) == BitTorrent::DownloadPriority::Normal))
+            {
+                priorities[candidate.index] = BitTorrent::DownloadPriority::Maximum;
+                isRaised = true;
+            }
+            continue;
+        }
+        const Path source = torrent->actualStorageLocation() / torrent->actualFilePath(candidate.index);
+        const Path copy = m_folder / Path(name);
+        if (copy.exists() || QFile::copy(source.data(), copy.data()))
+        {
+            entry.own.append(name);
+            // the cover stays in front, whichever came first
+            std::ranges::stable_sort(entry.own, [&candidates](const QString &left, const QString &right)
+            {
+                const auto place = [&candidates](const QString &n)
+                {
+                    const int index = n.section(u'-', -1).section(u'.', 0, 0).toInt();
+                    return std::distance(candidates.cbegin(), std::ranges::find(asConst(candidates), index, &Candidate::index));
+                };
+                return place(left) < place(right);
+            });
+            changed(torrent->id());
+        }
+    }
+    if (isRaised)
+    {
+        entry.raised = true;
+        torrent->prioritizeFiles(priorities);
+    }
+    if (isWaiting)
+        return false;
+
+    if (entry.isMusic && entry.own.isEmpty())
+    {
+        // the first track that is complete may carry its cover inside
+        for (int i = 0; i < torrent->filesCount(); ++i)
+        {
+            if (isSound(torrent->filePath(i).toString()) && (progress.value(i) >= 1))
+            {
+                takeCover(torrent);
+                return true;
+            }
+        }
+        return false;
+    }
+    return true;
+}
+
+void Pictures::takeCover(BitTorrent::Torrent *torrent)
+{
+    const QString ffmpeg = Sample::ffmpeg();
+    if (ffmpeg.isEmpty())
+        return;
+    const QList<qreal> progress = torrent->filesProgress();
+    for (int i = 0; i < torrent->filesCount(); ++i)
+    {
+        if (!isSound(torrent->filePath(i).toString()) || (progress.value(i) < 1))
+            continue;
+        const QString name = u"%1-own-cover.jpg"_s.arg(torrent->id().toString());
+        const Path track = torrent->actualStorageLocation() / torrent->actualFilePath(i);
+        auto *process = new QProcess(this);
+        connect(process, &QProcess::finished, this, [this, process, name, id = torrent->id()]
+        {
+            process->deleteLater();
+            if (const auto iter = m_torrents.find(id); (iter != m_torrents.end()) && (m_folder / Path(name)).exists() && !iter->own.contains(name))
+            {
+                iter->own.append(name);
+                changed(id);
+            }
+        });
+        process->start(ffmpeg, {u"-hide_banner"_s, u"-loglevel"_s, u"error"_s, u"-nostdin"_s, u"-y"_s, u"-i"_s, track.data(), u"-an"_s, u"-frames:v"_s, u"1"_s
+            , u"-update"_s, u"1"_s, u"-q:v"_s, u"2"_s, (m_folder / Path(name)).data()}, QIODevice::ReadOnly);
+        return;
+    }
+}
+
+void Pictures::makeStills()
+{
+    if (m_stillMaker || !isEnabled())
+        return;
+
+    for (qsizetype i = 0; i < m_stillQueue.size(); ++i)
+    {
+        const TorrentID id = m_stillQueue[i];
+        BitTorrent::Torrent *torrent = BitTorrent::Session::instance()->getTorrent(id);
+        if (!torrent || !m_torrents.contains(id))
+        {
+            m_stillQueue.removeAt(i--);
+            continue;
+        }
+        // on its way and moving, or all there
+        const bool isMoving = (torrent->state() == BitTorrent::TorrentState::Downloading) || (torrent->state() == BitTorrent::TorrentState::ForcedDownloading);
+        if (!isMoving && !(torrent->isFinished() && (torrent->state() != BitTorrent::TorrentState::MissingFiles)))
+            continue;
+
+        m_stillQueue.removeAt(i);
+        ++m_torrents[id].stillTries;
+        auto *maker = new Sample(this);
+        m_stillMaker = maker;
+        connect(maker, &Sample::stillReady, this, [this, id](const Path &file)
+        {
+            const auto iter = m_torrents.find(id);
+            if (iter == m_torrents.end())
+                return;
+            if (const QString name = file.filename(); !iter->stills.contains(name))
+            {
+                iter->stills.append(name);
+                iter->stills.sort();
+            }
+            fetch(QUrl::fromLocalFile(file.data()).toString());
+            changed(id);
+        });
+        const auto done = [this, id, maker](const int count)
+        {
+            if (m_stillMaker != maker)
+                return;
+            m_stillMaker = nullptr;
+            maker->deleteLater();
+            if (const auto iter = m_torrents.find(id); iter != m_torrents.end())
+            {
+                iter->stillsDone = (count > 0);
+                if ((count == 0) && (iter->stillTries < 3))
+                    m_stillQueue.append(id);
+                changed(id);
+            }
+            QTimer::singleShot(2s, this, &Pictures::makeStills);
+        };
+        connect(maker, &Sample::stillsDone, this, done);
+        connect(maker, &Sample::changed, this, [maker, done]
+        {
+            if (maker->state() == Sample::State::Failed)
+                done(0);
+        });
+        maker->openTorrent(torrent);
+        maker->makeStills(STILLS, m_folder, u"%1-still"_s.arg(id.toString()));
+        return;
+    }
+}
+
+void Pictures::askForArtwork(BitTorrent::Torrent *torrent, TorrentPictures &entry)
+{
+    // once with the name alone, and once more when it's known what's inside
+    const qint64 step = torrent->hasMetadata() ? 2 : 1;
+    if (!isArtworkEnabled() || !entry.artwork.isEmpty() || (entry.artworkAsked >= step))
+        return;
+    entry.artworkAsked = step;
+    QJsonArray files;
+    for (int i = 0; (i < torrent->filesCount()) && (files.size() < 6); ++i)
+    {
+        if (const QString name = torrent->filePath(i).filename(); isVideo(name) || isSound(name))
+            files.append(name);
+    }
+    ask({{u"do"_s, u"art"_s}, {u"key"_s, torrent->id().toString()}, {u"name"_s, torrent->name()}, {u"audio"_s, entry.isMusic}, {u"files"_s, files}});
+}
+
+void Pictures::forget(const TorrentID &id)
+{
+    const TorrentPictures entry = m_torrents.take(id);
+    m_stillQueue.removeAll(id);
+    for (const QString &name : (entry.own + entry.stills))
+    {
+        const Path file = m_folder / Path(name);
+        QFile::remove((m_folder / Path(fileName(QUrl::fromLocalFile(file.data()).toString()) + u".s.jpg"_s)).data());
+        QFile::remove(file.data());
+    }
+    if (!m_saveTimer->isActive())
+        m_saveTimer->start(3s);
+}
+
+void Pictures::load()
+{
+    QFile file {(specialFolderLocation(SpecialFolder::Data) / Path(u"pictures.json"_s)).data()};
+    if (!file.open(QIODevice::ReadOnly))
+        return;
+    const QJsonObject all = QJsonDocument::fromJson(file.readAll()).object();
+    for (auto iter = all.constBegin(); iter != all.constEnd(); ++iter)
+    {
+        const TorrentID id = TorrentID::fromString(iter.key());
+        if (!id.isValid())
+            continue;
+        const QJsonObject o = iter.value().toObject();
+        TorrentPictures &entry = m_torrents[id];
+        entry.page = o[u"page"].toString();
+        entry.fromPage = fromJson(o[u"fromPage"].toArray());
+        entry.own = strings(o[u"own"]);
+        entry.stills = strings(o[u"stills"]);
+        const auto isGone = [this](const QString &name) { return !(m_folder / Path(name)).exists(); };
+        entry.ownDone = o[u"ownDone"].toBool() && (entry.own.removeIf(isGone) == 0);
+        entry.stillsDone = o[u"stillsDone"].toBool() && (entry.stills.removeIf(isGone) == 0);
+        entry.artwork = o[u"artwork"].toString();
+        entry.artworkAsked = entry.artwork.isEmpty() ? 0 : 2;     // what nobody knew last time may be known by now
+        entry.isMusic = o[u"music"].toBool();
+        entry.raised = o[u"raised"].toBool();
+    }
+}
+
+void Pictures::save()
+{
+    QJsonObject all;
+    for (auto iter = m_torrents.cbegin(); iter != m_torrents.cend(); ++iter)
+    {
+        all[iter.key().toString()] = QJsonObject {
+            {u"page"_s, iter->page}, {u"fromPage"_s, toJson(iter->fromPage)}, {u"own"_s, QJsonArray::fromStringList(iter->own)}
+            , {u"stills"_s, QJsonArray::fromStringList(iter->stills)}, {u"ownDone"_s, iter->ownDone}, {u"stillsDone"_s, iter->stillsDone}
+            , {u"artwork"_s, iter->artwork}, {u"music"_s, iter->isMusic}, {u"raised"_s, iter->raised}};
+    }
+    QSaveFile file {(specialFolderLocation(SpecialFolder::Data) / Path(u"pictures.json"_s)).data()};
+    if (file.open(QIODevice::WriteOnly))
+    {
+        file.write(QJsonDocument(all).toJson(QJsonDocument::Compact));
+        file.commit();
+    }
+}

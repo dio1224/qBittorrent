@@ -72,6 +72,13 @@ add_library(qbt_gui STATIC
     mainwindow.h
     optionsdialog.h
     phonedialog.h
+    pictures/picturelist.h
+    pictures/picturepane.h
+    pictures/picturerow.h
+    pictures/pictures.h
+    pictures/sample.h
+    pictures/sampleserver.h
+    pictures/sampleview.h
     powermanagement/inhibitor.h
     powermanagement/powermanagement.h
     previewlistdelegate.h
@@ -184,6 +191,12 @@ add_library(qbt_gui STATIC
     mainwindow.cpp
     optionsdialog.cpp
     phonedialog.cpp
+    pictures/picturelist.cpp
+    pictures/picturepane.cpp
+    pictures/picturerow.cpp
+    pictures/pictures.cpp
+    pictures/sample.cpp
+    pictures/sampleserver.cpp
     powermanagement/inhibitor.cpp
     powermanagement/powermanagement.cpp
     previewlistdelegate.cpp
@@ -328,6 +341,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
         macosstatusitem/statusitem.mm
         macutilities.h
         macutilities.mm
+        pictures/sampleview_mac.mm
         powermanagement/inhibitormacos.cpp
         powermanagement/inhibitormacos.h
     )
@@ -335,7 +349,12 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
         objc
         "-framework UserNotifications"
         "-framework CoreImage"
+        "-framework AVFoundation"
+        "-framework CoreMedia"
+        "-framework QuartzCore"
     )
+else()
+    target_sources(qbt_gui PRIVATE pictures/sampleview.cpp)
 endif()
 
 if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
