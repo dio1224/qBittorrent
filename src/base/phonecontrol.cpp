@@ -45,6 +45,7 @@
 #include <QTimer>
 
 #include "base/addtorrentmanager.h"
+#include "base/bittorrent/infohash.h"
 #include "base/bittorrent/session.h"
 #include "base/bittorrent/sessionstatus.h"
 #include "base/bittorrent/torrent.h"
