@@ -51,6 +51,7 @@ class DownloadFromURLDialog;
 class ExecutionLogWidget;
 class LineEdit;
 class OptionsDialog;
+class PhoneDialog;
 class PowerManagement;
 class PropertiesWidget;
 class RSSWidget;
@@ -231,6 +232,7 @@ private:
     QPointer<QTabWidget> m_tabs;
     QPointer<StatusBar> m_statusBar;
     QPointer<OptionsDialog> m_options;
+    QPointer<PhoneDialog> m_phoneDialog;
     QPointer<AboutDialog> m_aboutDlg;
     QPointer<StatsDialog> m_statsDlg;
     QPointer<TorrentCreatorDialog> m_createTorrentDlg;

@@ -24,6 +24,11 @@ This is qBittorrent (based on the official release 5.3.2) with a few additions:
   Extras: set up the helper (creates `~/.qbt-cf` with SeleniumBase and curl_cffi), get a fresh
   Cloudflare pass, and set the RuTracker login (saved only in the local RuTracker plugin file).
 
+- **Control from the phone.** Tools > Control From Phone shows a code; the paired phone gets a page with the torrents (add,
+  pause, resume, recheck, remove without deleting files). It is its own small server (`src/base/phonecontrol*`, port 8788),
+  separate from the Web UI, for home networks and Tailscale only. Off by default; it then listens to this computer alone, for
+  Reelwright, which reads its key from `~/.seedwright/link.json`. The page is `dio-extras/phone` (app.js and app.css are
+  copies of Reelwright's). Settings `Dio/PhoneControl`, `Dio/PhoneDevices`.
 - **No program update check.** The official app's own update check (startup, daily, menu item and
   setting) is removed, because it offers the official build, which would replace this one.
 

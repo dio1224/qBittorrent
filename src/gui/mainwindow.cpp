@@ -68,6 +68,7 @@
 #include "base/net/downloadmanager.h"
 #include "base/path.h"
 #include "base/plugins/pluginsengine.h"
+#include "base/phonecontrol.h"
 #include "base/preferences.h"
 #include "base/rss/rss_folder.h"
 #include "base/rss/rss_session.h"
@@ -86,6 +87,7 @@
 #include "interfaces/iguiapplication.h"
 #include "lineedit.h"
 #include "optionsdialog.h"
+#include "phonedialog.h"
 #include "powermanagement/powermanagement.h"
 #include "properties/peerlistwidget.h"
 #include "properties/propertieswidget.h"
@@ -197,6 +199,22 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     m_ui->actionManagePlugins->setIcon(UIThemeManager::instance()->getIcon(u"plugins"_s));
     m_ui->menuLog->setIcon(UIThemeManager::instance()->getIcon(u"help-contents"_s));
     m_ui->actionOpenDestinationFolder->setIcon(UIThemeManager::instance()->getIcon(u"directory"_s, u"folder"_s));
+
+    // Dio: control from the phone
+    if (PhoneControl::instance())
+    {
+        auto *phoneAction = new QAction(tr("Control From Phone..."), this);
+        phoneAction->setMenuRole(QAction::NoRole);
+        connect(phoneAction, &QAction::triggered, this, [this]
+        {
+            if (!m_phoneDialog)
+                m_phoneDialog = new PhoneDialog(this);
+            m_phoneDialog->show();
+            m_phoneDialog->raise();
+            m_phoneDialog->activateWindow();
+        });
+        m_ui->menuOptions->insertAction(m_ui->actionManageCookies, phoneAction);
+    }
 
     m_ui->actionPauseSession->setVisible(!BitTorrent::Session::instance()->isPaused());
     m_ui->actionResumeSession->setVisible(BitTorrent::Session::instance()->isPaused());

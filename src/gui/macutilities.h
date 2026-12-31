@@ -54,4 +54,6 @@ namespace MacUtils
     void setBadgeLabelText(const QString &text);
 
     void setupWindowMenu(QMenu *windowMenu);
+
+    QPixmap qrCode(const QString &text, int size);
 }

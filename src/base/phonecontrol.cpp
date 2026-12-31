@@ -1,0 +1,512 @@
+/*
+ * Bittorrent Client using Qt and libtorrent.
+ * Copyright (C) 2026  Diossley Rodriguez
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ *
+ * In addition, as a special exception, the copyright holders give permission to
+ * link this program with the OpenSSL project's "OpenSSL" library (or with
+ * modified versions of it that use the same license as the "OpenSSL" library),
+ * and distribute the linked executables. You must obey the GNU General Public
+ * License in all respects for all of the code used other than "OpenSSL".  If you
+ * modify file(s), you may extend this exception to your version of the file(s),
+ * but you are not obligated to do so. If you do not wish to do so, delete this
+ * exception statement from your version.
+ */
+#include "phonecontrol.h"
+
+#include <algorithm>
+#include <chrono>
+#include <utility>
+
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QNetworkInterface>
+#include <QRandomGenerator>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QSysInfo>
+#include <QTimer>
+
+#include "base/addtorrentmanager.h"
+#include "base/bittorrent/session.h"
+#include "base/bittorrent/sessionstatus.h"
+#include "base/bittorrent/torrent.h"
+#include "base/global.h"
+#include "base/http/constants.h"
+#include "base/http/environment.h"
+#include "base/http/request.h"
+#include "base/http/response.h"
+#include "base/http/responsewriter.h"
+#include "base/http/server.h"
+#include "base/logger.h"
+
+using namespace std::chrono_literals;
+
+namespace
+{
+    const quint16 PORT = 8788;
+    const auto CODE_LIFE = 5min;
+    const int MAX_WRONG_CODES = 5;
+
+    QString randomKey()
+    {
+        QByteArray bytes(32, Qt::Uninitialized);
+        for (char &byte : bytes)
+            byte = static_cast<char>(QRandomGenerator::system()->bounded(256));
+        return QString::fromLatin1(bytes.toHex());
+    }
+
+    QString fingerprint(const QString &key)
+    {
+        return QString::fromLatin1(QCryptographicHash::hash(key.toUtf8(), QCryptographicHash::Sha256).toHex());
+    }
+
+    QHostAddress plain(const QHostAddress &address)
+    {
+        bool isIPv4 = false;
+        const quint32 ipv4 = address.toIPv4Address(&isIPv4);
+        return isIPv4 ? QHostAddress(ipv4) : address;
+    }
+
+    bool isTailscale(const QHostAddress &address)
+    {
+        return plain(address).isInSubnet(QHostAddress(u"100.64.0.0"_s), 10);
+    }
+
+    // A home network or Tailscale, never the internet
+    bool isNear(const QHostAddress &address)
+    {
+        const QHostAddress a = plain(address);
+        return a.isLoopback() || a.isPrivateUse() || a.isLinkLocal() || isTailscale(a);
+    }
+
+    // The name it was called by has to be one of ours, so a web page can't point its own name at this computer
+    bool isOurName(const QString &hostHeader)
+    {
+        static const QRegularExpression portPattern {u":\\d+$"_s};
+        QString host = hostHeader.toLower();
+        host.remove(portPattern);
+        if ((host == u"localhost") || host.endsWith(u".local") || host.endsWith(u".ts.net"))
+            return true;
+        if (host.startsWith(u'[') && host.endsWith(u']'))
+            host = host.sliced(1, host.size() - 2);
+        const QHostAddress address {host};
+        return !address.isNull() && isNear(address);
+    }
+
+    QString stateName(const BitTorrent::TorrentState state)
+    {
+        using BitTorrent::TorrentState;
+        switch (state)
+        {
+        case TorrentState::Error: return u"error"_s;
+        case TorrentState::MissingFiles: return u"missingFiles"_s;
+        case TorrentState::Uploading: return u"uploading"_s;
+        case TorrentState::StoppedUploading: return u"stoppedUP"_s;
+        case TorrentState::QueuedUploading: return u"queuedUP"_s;
+        case TorrentState::StalledUploading: return u"stalledUP"_s;
+        case TorrentState::CheckingUploading: return u"checkingUP"_s;
+        case TorrentState::ForcedUploading: return u"forcedUP"_s;
+        case TorrentState::Downloading: return u"downloading"_s;
+        case TorrentState::DownloadingMetadata:
+        case TorrentState::ForcedDownloadingMetadata: return u"metaDL"_s;
+        case TorrentState::StoppedDownloading: return u"stoppedDL"_s;
+        case TorrentState::QueuedDownloading: return u"queuedDL"_s;
+        case TorrentState::StalledDownloading: return u"stalledDL"_s;
+        case TorrentState::CheckingDownloading: return u"checkingDL"_s;
+        case TorrentState::ForcedDownloading: return u"forcedDL"_s;
+        case TorrentState::CheckingResumeData: return u"checkingResumeData"_s;
+        case TorrentState::Moving: return u"moving"_s;
+        default: return u"unknown"_s;
+        }
+    }
+
+    QByteArray toJson(const QJsonObject &object)
+    {
+        return QJsonDocument(object).toJson(QJsonDocument::Compact);
+    }
+
+    QByteArray refusal(const QString &why)
+    {
+        return toJson({{u"ok"_s, false}, {u"why"_s, why}});
+    }
+
+    QString linkFolder()
+    {
+        const QString testFolder = qEnvironmentVariable("SEEDWRIGHT_LINK_DIR");
+        return testFolder.isEmpty() ? (QDir::homePath() + u"/.seedwright"_s) : testFolder;
+    }
+
+    quint16 port()
+    {
+        const int testPort = qEnvironmentVariableIntValue("SEEDWRIGHT_PHONE_PORT");
+        return (testPort > 0) ? static_cast<quint16>(testPort) : PORT;
+    }
+}
+
+PhoneControl *PhoneControl::m_instance = nullptr;
+
+PhoneControl *PhoneControl::instance()
+{
+    return m_instance;
+}
+
+PhoneControl::PhoneControl(AddTorrentManager *addTorrentManager, QObject *parent)
+    : QObject(parent)
+    , m_addTorrentManager {addTorrentManager}
+    , m_server {new Http::Server(this, this)}
+    , m_retryTimer {new QTimer(this)}
+    , m_codeTimer {new QTimer(this)}
+    , m_linkKey {randomKey()}
+    , m_storeEnabled {u"Dio/PhoneControl"_s}
+    , m_storeDevices {u"Dio/PhoneDevices"_s}
+{
+    m_instance = this;
+
+    const QJsonArray stored = QJsonDocument::fromJson(m_storeDevices.get().toUtf8()).array();
+    for (const QJsonValue &value : stored)
+    {
+        const QJsonObject o = value.toObject();
+        m_devices.append({o[u"name"_s].toString(), o[u"print"_s].toString(), o[u"added"_s].toInteger()});
+    }
+
+    m_codeTimer->setSingleShot(true);
+    connect(m_codeTimer, &QTimer::timeout, this, &PhoneControl::endCode);
+    m_retryTimer->setSingleShot(true);
+    connect(m_retryTimer, &QTimer::timeout, this, &PhoneControl::listen);
+    listen();
+}
+
+PhoneControl::~PhoneControl()
+{
+    m_instance = nullptr;
+    delete m_server;  // before the rest, it calls back into this object
+}
+
+bool PhoneControl::isEnabled() const
+{
+    return m_storeEnabled;
+}
+
+void PhoneControl::setEnabled(const bool enabled)
+{
+    if (enabled == isEnabled())
+        return;
+
+    m_storeEnabled = enabled;
+    if (!enabled)
+        endCode();
+    listen();
+}
+
+bool PhoneControl::isListening() const
+{
+    return m_server->isListening();
+}
+
+void PhoneControl::listen()
+{
+    m_retryTimer->stop();
+    m_server->close();
+    if (m_server->listen((isEnabled() ? QHostAddress::Any : QHostAddress::LocalHost), port()))
+    {
+        writeLink();
+    }
+    else
+    {
+        // the copy that was just closed may still hold it
+        m_retryTimer->start(10s);
+    }
+    emit changed();
+}
+
+void PhoneControl::writeLink() const
+{
+    const QString folder = linkFolder();
+    if (!QDir().mkpath(folder))
+        return;
+    QFile::setPermissions(folder, (QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+
+    QSaveFile file {folder + u"/link.json"_s};
+    if (!file.open(QIODevice::WriteOnly))
+        return;
+    file.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
+    file.write(toJson({{u"port"_s, port()}, {u"key"_s, m_linkKey}}));
+    file.commit();
+}
+
+void PhoneControl::newCode()
+{
+    m_code = u"%1"_s.arg(QRandomGenerator::system()->bounded(1'000'000), 6, 10, u'0');
+    m_wrongCodes = 0;
+    m_codeTimer->start(CODE_LIFE);
+    emit changed();
+}
+
+void PhoneControl::endCode()
+{
+    m_codeTimer->stop();
+    if (m_code.isEmpty())
+        return;
+    m_code.clear();
+    emit changed();
+}
+
+QString PhoneControl::code() const
+{
+    return m_code;
+}
+
+QString PhoneControl::pair(const QString &typed, const QString &name)
+{
+    if (m_code.isEmpty())
+        return {};
+    if (typed != m_code)
+    {
+        // guessing ends here: a new code has to be shown on the computer
+        if (++m_wrongCodes >= MAX_WRONG_CODES)
+            endCode();
+        return {};
+    }
+
+    const QString key = randomKey();
+    m_devices.append({name.left(40), fingerprint(key), QDateTime::currentSecsSinceEpoch()});
+    saveDevices();
+    LogMsg(tr("Phone paired: \"%1\"").arg(name.left(40)));
+    endCode();
+    return key;
+}
+
+QList<PhoneControl::Device> PhoneControl::devices() const
+{
+    return m_devices;
+}
+
+void PhoneControl::forget(const QString &print)
+{
+    m_devices.removeIf([&print](const Device &device) { return device.print == print; });
+    saveDevices();
+    emit changed();
+}
+
+void PhoneControl::saveDevices()
+{
+    QJsonArray stored;
+    for (const Device &device : asConst(m_devices))
+        stored.append(QJsonObject {{u"name"_s, device.name}, {u"print"_s, device.print}, {u"added"_s, device.added}});
+    m_storeDevices = QString::fromUtf8(QJsonDocument(stored).toJson(QJsonDocument::Compact));
+}
+
+bool PhoneControl::knows(const QString &key, const QHostAddress &client) const
+{
+    if (key.isEmpty())
+        return false;
+    if (key == m_linkKey)
+        return plain(client).isLoopback();
+    if (!isEnabled())
+        return false;
+    const QString print = fingerprint(key);
+    return std::any_of(m_devices.cbegin(), m_devices.cend(), [&print](const Device &device) { return device.print == print; });
+}
+
+bool PhoneControl::hasTailscale()
+{
+    const QList<QHostAddress> addresses = QNetworkInterface::allAddresses();
+    return std::any_of(addresses.cbegin(), addresses.cend(), isTailscale);
+}
+
+QString PhoneControl::address() const
+{
+    // Over Tailscale the address is the same at home and away
+    for (const QHostAddress &address : asConst(QNetworkInterface::allAddresses()))
+    {
+        if (isTailscale(address))
+            return u"http://%1:%2"_s.arg(plain(address).toString(), QString::number(port()));
+    }
+
+    QString name = QSysInfo::machineHostName();
+    if (!name.endsWith(u".local"))
+        name = name.section(u'.', 0, 0) + u".local"_s;
+    return u"http://%1:%2"_s.arg(name, QString::number(port()));
+}
+
+QByteArray PhoneControl::torrentList() const
+{
+    const auto *session = BitTorrent::Session::instance();
+    QList<BitTorrent::Torrent *> torrents = session->torrents();
+    std::sort(torrents.begin(), torrents.end(), [](const BitTorrent::Torrent *left, const BitTorrent::Torrent *right)
+    {
+        return left->addedTime() > right->addedTime();
+    });
+
+    QJsonArray list;
+    for (const BitTorrent::Torrent *torrent : asConst(torrents))
+    {
+        list.append(QJsonObject {
+            {u"hash"_s, torrent->id().toString()},
+            {u"name"_s, torrent->name()},
+            {u"size"_s, torrent->wantedSize()},
+            {u"progress"_s, torrent->progress()},
+            {u"dlspeed"_s, torrent->downloadPayloadRate()},
+            {u"upspeed"_s, torrent->uploadPayloadRate()},
+            {u"eta"_s, torrent->eta()},
+            {u"state"_s, stateName(torrent->state())},
+            {u"num_seeds"_s, torrent->seedsCount()}
+        });
+    }
+
+    const BitTorrent::SessionStatus &status = session->status();
+    return toJson({{u"on"_s, true}, {u"down"_s, status.payloadDownloadRate}, {u"up"_s, status.payloadUploadRate}, {u"list"_s, list}});
+}
+
+QString PhoneControl::act(const QString &what, const QString &hash, const QString &text)
+{
+    auto *session = BitTorrent::Session::instance();
+
+    if (what == u"add")
+    {
+        const QString source = text.trimmed();
+        if (!source.startsWith(u"magnet:", Qt::CaseInsensitive) && !source.startsWith(u"http://", Qt::CaseInsensitive)
+                && !source.startsWith(u"https://", Qt::CaseInsensitive))
+        {
+            return tr("Paste a magnet link or the address of a torrent file");
+        }
+        return m_addTorrentManager->addTorrent(source) ? QString() : tr("That torrent couldn't be added. It may already be in the list");
+    }
+
+    QList<BitTorrent::Torrent *> torrents;
+    if (hash == u"all")
+    {
+        if ((what != u"pause") && (what != u"resume"))
+            return tr("Unknown");
+        torrents = session->torrents();
+    }
+    else if (auto *torrent = session->getTorrent(BitTorrent::TorrentID::fromString(hash)))
+    {
+        torrents = {torrent};
+    }
+    if (torrents.isEmpty())
+        return (hash == u"all") ? QString() : tr("That torrent isn't in the list any more");
+
+    if (what == u"top")
+    {
+        if (!session->isQueueingSystemEnabled())
+            return tr("The queue is switched off, so there is no top");
+        session->topTorrentsQueuePos({torrents.first()->id()});
+        return {};
+    }
+
+    for (BitTorrent::Torrent *torrent : asConst(torrents))
+    {
+        if (what == u"pause")
+            torrent->stop();
+        else if (what == u"resume")
+            torrent->start();
+        else if (what == u"recheck")
+            torrent->forceRecheck();
+        else if (what == u"remove")
+            session->removeTorrent(torrent->id(), BitTorrent::TorrentRemoveOption::KeepContent);  // the files always stay
+        else
+            return tr("Unknown");
+    }
+    return {};
+}
+
+void PhoneControl::processRequest(const Http::Request &request, const Http::Environment &env, Http::ResponseWriter &responseWriter)
+{
+    const auto answer = [&responseWriter](const int status, const QByteArray &content, const QString &type = Http::CONTENT_TYPE_JSON
+            , const QString &cookie = {})
+    {
+        Http::HeaderMap headers {
+            {Http::HEADER_CONTENT_TYPE, type},
+            {Http::HEADER_CACHE_CONTROL, u"no-store"_s},
+            {Http::HEADER_X_CONTENT_TYPE_OPTIONS, u"nosniff"_s},
+            {Http::HEADER_REFERRER_POLICY, u"no-referrer"_s},
+            {Http::HEADER_CONTENT_SECURITY_POLICY, u"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+                    "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"_s}
+        };
+        if (!cookie.isEmpty())
+            headers[Http::HEADER_SET_COOKIE] = cookie;
+        responseWriter.setResponse({.status = {status, {}}, .headers = headers, .content = content});
+    };
+
+    if (!isNear(env.clientAddress) || !isOurName(request.headers.value(Http::HEADER_HOST)))
+        return answer(403, refusal(tr("Wrong address")));
+
+    const bool isPost = (request.method == Http::HEADER_REQUEST_METHOD_POST);
+    if (!isPost && (request.method != Http::HEADER_REQUEST_METHOD_GET))
+        return answer(405, refusal(tr("Unknown")));
+
+    static const QHash<QString, std::pair<QString, QString>> files
+    {
+        {u"/"_s, {u"index.html"_s, u"text/html; charset=utf-8"_s}},
+        {u"/app.js"_s, {u"app.js"_s, u"text/javascript; charset=utf-8"_s}},
+        {u"/app.css"_s, {u"app.css"_s, u"text/css; charset=utf-8"_s}},
+        {u"/title.ttf"_s, {u"title.ttf"_s, u"font/ttf"_s}},
+        {u"/icon.png"_s, {u"icon.png"_s, Http::CONTENT_TYPE_PNG}},
+        {u"/manifest.json"_s, {u"manifest.json"_s, Http::CONTENT_TYPE_JSON}}
+    };
+    if (const auto iter = files.constFind(request.path); !isPost && (iter != files.cend()))
+    {
+        QFile file {u":/phone/"_s + iter->first};
+        if (!file.open(QIODevice::ReadOnly))
+            return answer(404, refusal(tr("Unknown")));
+        return answer(200, file.readAll(), iter->second);
+    }
+
+    // Another site can't add this header to a request, so it can't send commands from your browser
+    if (isPost && (request.headers.value(u"x-reelwright"_s) != u"1"))
+        return answer(403, refusal(tr("Not from the app")));
+
+    const QJsonObject body = isPost ? QJsonDocument::fromJson(request.posts.value(u"j"_s).toUtf8()).object() : QJsonObject();
+
+    if (isPost && (request.path == u"/api/pair"))
+    {
+        if (!isEnabled())
+            return answer(401, refusal(tr("Phone control is switched off")));
+        const QString key = pair(body[u"code"_s].toString(), body[u"name"_s].toString());
+        if (key.isEmpty())
+        {
+            return answer(401, refusal(m_code.isEmpty() ? tr("Show a new code on your computer: Tools > Control From Phone")
+                    : tr("That isn't the code on your computer")));
+        }
+        return answer(200, toJson({{u"ok"_s, true}}), Http::CONTENT_TYPE_JSON
+                , u"sw=%1; Path=/; Max-Age=34560000; HttpOnly; SameSite=Strict"_s.arg(key));
+    }
+
+    QString key;
+    for (const QString &cookie : asConst(request.headers.value(Http::HEADER_COOKIE).split(u';')))
+    {
+        if (const QString pair = cookie.trimmed(); pair.startsWith(u"sw="))
+            key = pair.sliced(3);
+    }
+    if (!knows(key, env.clientAddress))
+        return answer(401, refusal(u"pair"_s));
+
+    if (request.path == u"/api/torrents")
+    {
+        if (!isPost)
+            return answer(200, torrentList());
+        const QString problem = act(body[u"do"_s].toString(), body[u"hash"_s].toString(), body[u"text"_s].toString());
+        return answer(200, (problem.isEmpty() ? toJson({{u"ok"_s, true}}) : refusal(problem)));
+    }
+
+    answer(404, refusal(tr("Unknown")));
+}

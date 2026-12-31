@@ -93,6 +93,7 @@ add_library(qbt_base STATIC
     net/smtpencryptiontype.h
     orderedset.h
     path.h
+    phonecontrol.h
     pathfwd.h
     preferences.h
     profile.h
@@ -201,6 +202,7 @@ add_library(qbt_base STATIC
     net/reverseresolution.cpp
     net/smtpclient.cpp
     path.cpp
+    phonecontrol.cpp
     preferences.cpp
     profile.cpp
     profile_p.cpp

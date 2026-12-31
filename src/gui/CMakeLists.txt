@@ -71,6 +71,7 @@ add_library(qbt_gui STATIC
     log/logmodel.h
     mainwindow.h
     optionsdialog.h
+    phonedialog.h
     powermanagement/inhibitor.h
     powermanagement/powermanagement.h
     previewlistdelegate.h
@@ -182,6 +183,7 @@ add_library(qbt_gui STATIC
     log/logmodel.cpp
     mainwindow.cpp
     optionsdialog.cpp
+    phonedialog.cpp
     powermanagement/inhibitor.cpp
     powermanagement/powermanagement.cpp
     previewlistdelegate.cpp
@@ -332,6 +334,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     target_link_libraries(qbt_gui PRIVATE
         objc
         "-framework UserNotifications"
+        "-framework CoreImage"
     )
 endif()
 

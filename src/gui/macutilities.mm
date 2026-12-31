@@ -29,6 +29,7 @@
 #include "macutilities.h"
 
 #import <Cocoa/Cocoa.h>
+#import <CoreImage/CoreImage.h>
 #import <Foundation/Foundation.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <UserNotifications/UserNotifications.h>
@@ -251,6 +252,26 @@ namespace MacUtils
             // Set it as the Window menu for the application
             // macOS will automatically populate it with the remaining standard window operations
             [NSApp setWindowsMenu:nsWindowMenu];
+        }
+    }
+
+    QPixmap qrCode(const QString &text, const int size)
+    {
+        @autoreleasepool
+        {
+            CIFilter *filter = [CIFilter filterWithName:@"CIQRCodeGenerator"];
+            [filter setValue:[text.toNSString() dataUsingEncoding:NSUTF8StringEncoding] forKey:@"inputMessage"];
+            [filter setValue:@"M" forKey:@"inputCorrectionLevel"];
+            CIImage *code = filter.outputImage;
+            if (!code)
+                return {};
+
+            CGImageRef image = [[CIContext context] createCGImage:code fromRect:code.extent];
+            if (!image)
+                return {};
+            const QImage modules = qt_mac_toQImage(image);
+            CGImageRelease(image);
+            return QPixmap::fromImage(modules.scaled(size, size, Qt::KeepAspectRatio, Qt::FastTransformation));
         }
     }
 }

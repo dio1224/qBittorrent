@@ -85,6 +85,7 @@
 #include "base/net/proxyconfigurationmanager.h"
 #include "base/net/reverseresolution.h"
 #include "base/net/smtpclient.h"
+#include "base/phonecontrol.h"
 #include "base/preferences.h"
 #include "base/profile.h"
 #include "base/rss/rss_autodownloader.h"
@@ -1168,6 +1169,10 @@ int Application::exec()
         delete m_startupProgressDialog;
 #endif // DISABLE_GUI
 
+        // Dio: control from the phone. Not in a copy started with its own profile, which is for tests.
+        if (Profile::instance()->rootPath().isEmpty() || qEnvironmentVariableIsSet("SEEDWRIGHT_LINK_DIR"))
+            new PhoneControl(m_addTorrentManager, this);
+
 #ifndef DISABLE_WEBUI
 #ifndef DISABLE_GUI
         m_webui = new WebUI(this);
@@ -1636,6 +1641,8 @@ void Application::cleanup()
         m_window->cleanup();
     }
 #endif // DISABLE_GUI
+
+    delete PhoneControl::instance();
 
 #ifndef DISABLE_WEBUI
     delete m_webui;

@@ -1,0 +1,111 @@
+/*
+ * Bittorrent Client using Qt and libtorrent.
+ * Copyright (C) 2026  Diossley Rodriguez
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ *
+ * In addition, as a special exception, the copyright holders give permission to
+ * link this program with the OpenSSL project's "OpenSSL" library (or with
+ * modified versions of it that use the same license as the "OpenSSL" library),
+ * and distribute the linked executables. You must obey the GNU General Public
+ * License in all respects for all of the code used other than "OpenSSL".  If you
+ * modify file(s), you may extend this exception to your version of the file(s),
+ * but you are not obligated to do so. If you do not wish to do so, delete this
+ * exception statement from your version.
+ */
+#pragma once
+
+#include <QDateTime>
+#include <QHostAddress>
+#include <QList>
+#include <QObject>
+#include <QPointer>
+#include <QString>
+
+#include "base/http/irequesthandler.h"
+#include "base/settingvalue.h"
+
+class QTimer;
+
+class AddTorrentManager;
+
+namespace Http
+{
+    class Server;
+}
+
+// Dio: a small page for the phone that lists and controls the torrents. It has nothing to do with the Web UI: it is
+// its own server, with its own few commands. It only answers devices that were paired with a code shown on this
+// computer, and only on a home network or over Tailscale. While it is switched off it listens to this computer alone,
+// for Reelwright, which finds the key in ~/.seedwright/link.json.
+class PhoneControl final : public QObject, public Http::IRequestHandler
+{
+    Q_OBJECT
+    Q_DISABLE_COPY_MOVE(PhoneControl)
+
+public:
+    struct Device
+    {
+        QString name;
+        QString print;  // of its key; the key itself is only on the phone
+        qint64 added = 0;
+    };
+
+    PhoneControl(AddTorrentManager *addTorrentManager, QObject *parent = nullptr);
+    ~PhoneControl() override;
+
+    static PhoneControl *instance();
+
+    bool isEnabled() const;
+    void setEnabled(bool enabled);
+    bool isListening() const;
+
+    void newCode();
+    void endCode();
+    QString code() const;
+
+    QList<Device> devices() const;
+    void forget(const QString &print);
+
+    static bool hasTailscale();
+    QString address() const;
+
+signals:
+    void changed();
+
+private:
+    void processRequest(const Http::Request &request, const Http::Environment &env, Http::ResponseWriter &responseWriter) override;
+
+    void listen();
+    void writeLink() const;
+    QString pair(const QString &typed, const QString &name);
+    bool knows(const QString &key, const QHostAddress &client) const;
+    void saveDevices();
+    QByteArray torrentList() const;
+    QString act(const QString &what, const QString &hash, const QString &text);
+
+    static PhoneControl *m_instance;
+
+    AddTorrentManager *m_addTorrentManager = nullptr;
+    Http::Server *m_server = nullptr;
+    QTimer *m_retryTimer = nullptr;
+    QTimer *m_codeTimer = nullptr;
+    QString m_code;
+    int m_wrongCodes = 0;
+    QString m_linkKey;
+    QList<Device> m_devices;
+    SettingValue<bool> m_storeEnabled;
+    SettingValue<QString> m_storeDevices;
+};
