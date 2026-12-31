@@ -12,6 +12,8 @@ import fcntl
 import json
 import os
 import re
+import signal
+import subprocess
 import sys
 import time
 from urllib.parse import urlparse
@@ -86,9 +88,41 @@ def fetch_once(url, data=None, referer=None, ajax=True):
     return r.status_code, r.text
 
 
+def running():
+    """{process number: (its parent, what it is)} for everything on this Mac."""
+    out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+    rows = [line.split(None, 2) for line in out.decode("utf-8", "replace").splitlines()]
+    return {int(r[0]): (int(r[1]), r[2]) for r in rows if len(r) == 3}
+
+
+def close_leftovers():
+    """A search that was stopped while its window was open leaves that window behind. It keeps the profile locked, and every
+    window after it fails before it can load anything (from Dec 30, 8:33 PM until the next morning).
+    Only called with the lock held: whatever still uses our own profile or driver then belongs to nobody."""
+    ours = "--user-data-dir=" + PROFILE
+    drivers = os.path.join(BASE, "lib") + os.sep
+    left = [pid for pid, (parent, what) in running().items()
+            if (ours in what and "--type=" not in what) or (what.startswith(drivers) and "uc_driver" in what and parent == 1)]
+    for how in (signal.SIGTERM, signal.SIGKILL):
+        for pid in left:
+            try:
+                os.kill(pid, how)
+            except OSError:
+                pass
+        end = time.time() + 6
+        while left and time.time() < end:
+            now = running()
+            left = [pid for pid in left if pid in now and "<defunct>" not in now[pid][1] and not now[pid][1].startswith("(")]
+            time.sleep(0.2)
+        if not left:
+            break
+    return left
+
+
 def open_browser(url):
     """Open Chrome on the site, wait for the real page (a click if needed), save the pass."""
     from seleniumbase import SB
+    close_leftovers()
     ok = False
     with SB(uc=True, headless=False, user_data_dir=PROFILE) as sb:
         sb.uc_open_with_reconnect(url, 3)
@@ -108,6 +142,7 @@ def open_browser(url):
             }
             save(data)
     log("browser pass for %s: %s" % (host_of(url), "ok" if ok else "FAILED"))
+    close_leftovers()
     return ok
 
 
