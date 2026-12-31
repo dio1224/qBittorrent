@@ -205,3 +205,10 @@ void SampleTorrent::close(const QString &reason)
         m_session->closeSample(this);
     emit failed(reason);
 }
+
+void SampleTorrent::giveWay()
+{
+    if (m_session)
+        m_session->closeSample(this);
+    emit replaced();
+}

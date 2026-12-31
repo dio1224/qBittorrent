@@ -184,8 +184,14 @@ PartsReader::PartsReader(Sample *sample, const int file, const qint64 from, cons
 {
     sample->m_readers.append(this);
     connect(socket, &QIODevice::bytesWritten, this, &PartsReader::feed);
-    connect(sample->m_torrent, &BitTorrent::SampleTorrent::pieceReady, this, &PartsReader::feed);
     connect(sample, &QObject::destroyed, socket, &QAbstractSocket::abort);
+    attach();
+}
+
+void PartsReader::attach()
+{
+    if (m_sample && m_sample->m_torrent)
+        connect(m_sample->m_torrent, &BitTorrent::SampleTorrent::pieceReady, this, &PartsReader::feed);
     feed();
 }
 

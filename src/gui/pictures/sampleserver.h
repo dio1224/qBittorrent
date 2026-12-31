@@ -70,6 +70,7 @@ public:
     ~PartsReader() override;
 
     QList<int> needs() const;
+    void attach();      // to the torrent the sample has now
 
 private:
     void feed();

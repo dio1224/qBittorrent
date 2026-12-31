@@ -134,7 +134,8 @@ void TransferListDelegate::paint(QPainter *painter, const QStyleOptionViewItem &
             if (m_pictures && Pictures::instance()->isEnabled())
             {
                 initStyleOption(&customOption, index);
-                PictureRow::paintProgress(painter, customOption, (index.data(TransferListModel::UnderlyingDataRole).toReal() / 100), index.data().toString(), isResting(torrentState));
+                PictureRow::paintProgress(painter, customOption, (index.data(TransferListModel::UnderlyingDataRole).toReal() / 100), index.data().toString()
+                    , isResting(torrentState), index.data(Qt::ForegroundRole).value<QColor>());
                 break;
             }
 
@@ -175,6 +176,7 @@ void TransferListDelegate::paintName(QPainter *painter, const QStyleOptionViewIt
     content.kind = PictureRow::kindOf(content.title);
     content.mark = own.icon;
     content.isResting = isResting(state);
+    content.color = index.data(Qt::ForegroundRole).value<QColor>();
     m_pictures->fill(content, index, painter->device()->devicePixelRatioF());
 
     QStringList detail;

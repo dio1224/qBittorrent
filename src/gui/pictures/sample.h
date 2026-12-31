@@ -149,6 +149,8 @@ private:
 
     void openDescriptor(const BitTorrent::TorrentDescriptor &descriptor);
     void useTorrent(BitTorrent::SampleTorrent *torrent);
+    void readPaths(const BitTorrent::Torrent *torrent);
+    void followDownload();
     void readContent();
     void startWork();
     void probe();

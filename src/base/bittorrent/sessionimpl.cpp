@@ -2963,7 +2963,7 @@ bool SessionImpl::addTorrent_impl(const TorrentDescriptor &torrentDescr, const A
     for (SampleTorrent *sample : QList<SampleTorrent *>(m_samples))
     {
         if (sample->isHidden() && (sample->infoHash() == infoHash))
-            sample->close(tr("It's being downloaded now"));
+            sample->giveWay();
     }
 
     LoadTorrentParams loadTorrentParams = initLoadTorrentParams(addTorrentParams);

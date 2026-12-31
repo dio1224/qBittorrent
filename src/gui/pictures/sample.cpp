@@ -256,24 +256,51 @@ void Sample::openTorrent(const BitTorrent::Torrent *torrent)
 {
     m_infoHash = torrent->infoHash();
     m_name = torrent->name();
-    if (torrent->hasMetadata())
-    {
-        const QList<qreal> progress = torrent->filesProgress();
-        const QList<BitTorrent::DownloadPriority> priorities = torrent->filePriorities();
-        for (int i = 0; i < torrent->filesCount(); ++i)
-        {
-            const bool isWanted = (priorities.value(i) != BitTorrent::DownloadPriority::Ignored);
-            m_paths.append(isWanted ? (torrent->actualStorageLocation() / torrent->actualFilePath(i)) : Path());
-            m_complete.append(isWanted && (progress.value(i) >= 1));
-        }
-    }
+    readPaths(torrent);
     useTorrent(BitTorrent::Session::instance()->openSample(torrent));
+}
+
+void Sample::readPaths(const BitTorrent::Torrent *torrent)
+{
+    m_paths.clear();
+    m_complete.clear();
+    if (!torrent->hasMetadata())
+        return;
+    const QList<qreal> progress = torrent->filesProgress();
+    const QList<BitTorrent::DownloadPriority> priorities = torrent->filePriorities();
+    for (int i = 0; i < torrent->filesCount(); ++i)
+    {
+        const bool isWanted = (priorities.value(i) != BitTorrent::DownloadPriority::Ignored);
+        m_paths.append(isWanted ? (torrent->actualStorageLocation() / torrent->actualFilePath(i)) : Path());
+        m_complete.append(isWanted && (progress.value(i) >= 1));
+    }
+}
+
+// Somebody liked the sample and downloads it now: go on with that torrent, without a break in what's playing
+void Sample::followDownload()
+{
+    m_torrent = nullptr;
+    m_quiet.start();
+    auto *session = BitTorrent::Session::instance();
+    const auto attach = [this, session](const BitTorrent::Torrent *torrent)
+    {
+        if (m_torrent || (torrent->infoHash() != m_infoHash) || !torrent->hasMetadata())
+            return;
+        disconnect(session, nullptr, this, nullptr);
+        readPaths(torrent);
+        useTorrent(session->openSample(torrent));
+        for (PartsReader *reader : asConst(m_readers))
+            reader->attach();
+    };
+    connect(session, &BitTorrent::Session::torrentAdded, this, attach);
+    connect(session, &BitTorrent::Session::torrentMetadataReceived, this, attach);
 }
 
 void Sample::useTorrent(BitTorrent::SampleTorrent *torrent)
 {
     m_torrent = torrent;
     connect(torrent, &BitTorrent::SampleTorrent::failed, this, &Sample::fail);
+    connect(torrent, &BitTorrent::SampleTorrent::replaced, this, &Sample::followDownload);
     connect(torrent, &BitTorrent::SampleTorrent::metadataReceived, this, &Sample::readContent);
     m_quiet.start();
     if (torrent->hasMetadata())
@@ -761,8 +788,14 @@ void Sample::tick()
     }
 
     // once a second is enough for the rest
-    if (((++m_turn % 3) != 0) || !m_torrent || m_complete.value(m_file))
+    if (((++m_turn % 3) != 0) || m_complete.value(m_file))
         return;
+    if (!m_torrent)
+    {
+        if (m_quiet.hasExpired(PATIENCE) && (m_state != State::Ready))
+            fail(tr("It's being downloaded now, but nothing has arrived yet"));
+        return;
+    }
 
     const BitTorrent::SampleTorrent::Traffic traffic = m_torrent->traffic();
     if (traffic.received != m_received)

@@ -58,6 +58,16 @@ namespace
         return option.palette.color(group, (option.state.testFlag(QStyle::State_Selected) ? QPalette::HighlightedText : QPalette::Text));
     }
 
+    QColor barColor(const QStyleOptionViewItem &option, const bool isResting, const QColor &color)
+    {
+        if (isResting)
+            return withAlpha(textColor(option), 0.35);
+        // on the color of a selected row only its own text can be told apart
+        if (option.state.testFlag(QStyle::State_Selected))
+            return withAlpha(textColor(option), 0.9);
+        return color.isValid() ? color : option.palette.color(QPalette::Active, QPalette::Accent);
+    }
+
     // Two lines at most. Release names have no spaces, so they break anywhere
     void paintTitle(QPainter *painter, const QRect &rect, const QFont &font, const QString &text, const int lines)
     {
@@ -276,14 +286,13 @@ void PictureRow::paint(QPainter *painter, const QStyleOptionViewItem &option, co
         painter->setPen(Qt::NoPen);
         painter->setBrush(withAlpha(ink, 0.13));
         painter->drawRoundedRect(track, 1.5, 1.5);
-        const bool isSelected = option.state.testFlag(QStyle::State_Selected);
-        painter->setBrush(content.isResting ? withAlpha(ink, 0.35) : isSelected ? withAlpha(ink, 0.9) : option.palette.color(QPalette::Active, QPalette::Highlight));
+        painter->setBrush(barColor(option, content.isResting, content.color));
         painter->drawRoundedRect(QRectF(track.left(), track.top(), std::max(3.0, (track.width() * content.progress)), track.height()), 1.5, 1.5);
     }
     painter->restore();
 }
 
-void PictureRow::paintProgress(QPainter *painter, const QStyleOptionViewItem &option, const double progress, const QString &text, const bool isResting)
+void PictureRow::paintProgress(QPainter *painter, const QStyleOptionViewItem &option, const double progress, const QString &text, const bool isResting, const QColor &color)
 {
     QStyleOptionViewItem plain {option};
     plain.text.clear();
@@ -308,8 +317,7 @@ void PictureRow::paintProgress(QPainter *painter, const QStyleOptionViewItem &op
     painter->drawRoundedRect(track, 2.5, 2.5);
     if (progress > 0)
     {
-        const bool isSelected = option.state.testFlag(QStyle::State_Selected);
-        painter->setBrush(isResting ? withAlpha(ink, 0.35) : isSelected ? withAlpha(ink, 0.9) : (progress >= 1) ? QColor(52, 168, 110) : option.palette.color(QPalette::Active, QPalette::Highlight));
+        painter->setBrush(barColor(option, isResting, color));
         painter->drawRoundedRect(QRectF(track.left(), track.top(), std::max(5.0, (track.width() * std::min(1.0, progress))), track.height()), 2.5, 2.5);
     }
     painter->restore();

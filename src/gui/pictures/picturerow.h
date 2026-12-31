@@ -27,6 +27,7 @@
  */
 #pragma once
 
+#include <QColor>
 #include <QIcon>
 #include <QPixmap>
 #include <QRect>
@@ -60,6 +61,7 @@ namespace PictureRow
         QString detail;             // empty: the title gets two lines
         double progress = -1;       // 0 to 1
         bool isResting = false;     // the bar in gray
+        QColor color;               // of the bar; none: the computer's own accent color
     };
 
     const QSize BOX {72, 44};
@@ -67,7 +69,7 @@ namespace PictureRow
     int height();
     QRect pictureRect(const QRect &cell);
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const Content &content);
-    void paintProgress(QPainter *painter, const QStyleOptionViewItem &option, double progress, const QString &text, bool isResting);
+    void paintProgress(QPainter *painter, const QStyleOptionViewItem &option, double progress, const QString &text, bool isResting, const QColor &color = {});
     void paintKind(QPainter *painter, const QRect &rect, Kind kind, const QColor &color);
     Kind kindOf(const QString &name);
 }

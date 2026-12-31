@@ -84,6 +84,7 @@ namespace BitTorrent
         void metadataReceived();
         void pieceReady(int index);
         void failed(const QString &reason);
+        void replaced();            // it's being downloaded for real from now on, so this one is over
 
     private:
         friend class SessionImpl;
@@ -93,6 +94,7 @@ namespace BitTorrent
         void setHandle(const lt::torrent_handle &handle);
         void handlePiece(const lt::read_piece_alert *alert);
         void close(const QString &reason);
+        void giveWay();
 
         QPointer<SessionImpl> m_session;
         lt::torrent_handle m_handle;
