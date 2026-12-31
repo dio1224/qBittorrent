@@ -29,11 +29,14 @@
 
 #pragma once
 
+#include <functional>
+
 #include <QList>
 #include <QWidget>
 
 #include "base/settingvalue.h"
 #include "gui/filterpatternformat.h"
+#include "gui/shell/motion.h"
 
 class QPushButton;
 class QTreeView;
@@ -104,6 +107,7 @@ private:
     QPushButton *getButtonFromIndex(int index);
     void showContentFilterContextMenu();
     void setContentFilterPattern();
+    void slide(int height, const std::function<void ()> &done);
 
     Ui::PropertiesWidget *m_ui = nullptr;
     BitTorrent::Torrent *m_torrent = nullptr;
@@ -116,6 +120,7 @@ private:
     PropTabBar *m_tabBar = nullptr;
     LineEdit *m_contentFilterLine = nullptr;
     int m_handleWidth = -1;
+    Motion::Value m_slide;
 
     SettingValue<FilterPatternFormat> m_storeFilterPatternFormat;
 };

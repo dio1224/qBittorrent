@@ -57,6 +57,9 @@ void HidableTabWidget::tabRemoved(const int index)
 void HidableTabWidget::tabsCountChanged()
 {
     const qsizetype tabsCount = count();
+    // Dio: the sidebar has them
+    if (property("noTabs").toBool())
+        return tabBar()->hide();
     tabBar()->setVisible(tabsCount != 1);
     // Skip single tab in keyboard navigation (no point navigating to it)
     tabBar()->setFocusPolicy((tabsCount > 1) ? Qt::StrongFocus : Qt::NoFocus);

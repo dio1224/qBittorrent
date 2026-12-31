@@ -98,7 +98,9 @@
 #include "properties/propertieswidget.h"
 #include "properties/proptabbar.h"
 #include "rss/rsswidget.h"
+#include "search/lookfor.h"
 #include "search/searchwidget.h"
+#include "shell/windowshell.h"
 #include "speedlimitdialog.h"
 #include "statsdialog.h"
 #include "statusbar.h"
@@ -296,6 +298,7 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     const AboutPanel *about = m_propertiesWidget->aboutPanel();
     connect(about, &AboutPanel::playRequested, m_transferListWidget, &TransferListWidget::play);
     connect(about, &AboutPanel::moreRequested, m_transferListWidget, &TransferListWidget::moreRequested);
+    connect(about, &AboutPanel::lookRequested, this, &MainWindow::lookFor);
     connect(about, &AboutPanel::folderRequested, m_transferListWidget, [this](const BitTorrent::TorrentID &id)
     {
         if (const BitTorrent::Torrent *torrent = BitTorrent::Session::instance()->getTorrent(id))
@@ -331,11 +334,6 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     connect(m_columnFilterEdit, &LineEdit::textUpdated, this, &MainWindow::applyTransferListFilter);
     connect(hSplitter, &QSplitter::splitterMoved, this, &MainWindow::saveSettings);
     connect(m_splitter, &QSplitter::splitterMoved, this, &MainWindow::saveSplitterSettings);
-
-#ifdef Q_OS_MACOS
-    // Increase top spacing to avoid tab overlapping
-    m_ui->centralWidgetLayout->addSpacing(8);
-#endif
 
     m_ui->centralWidgetLayout->addWidget(m_tabs);
 
@@ -426,10 +424,6 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
 
     createKeyboardShortcuts();
 
-#ifdef Q_OS_MACOS
-    setUnifiedTitleAndToolBarOnMac(true);
-#endif
-
     // View settings
     m_ui->actionTopToolBar->setChecked(pref->isToolbarDisplayed());
     m_ui->actionShowStatusbar->setChecked(pref->isStatusbarDisplayed());
@@ -503,6 +497,7 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     });
 
 #ifdef Q_OS_MACOS
+    createShell();
     if (initialState == WindowState::Normal)
     {
         show();
@@ -553,9 +548,13 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     }
 #endif
 
-    const bool isFiltersSidebarVisible = pref->isFiltersSidebarVisible();
+    const bool isFiltersSidebarVisible = !m_shell && pref->isFiltersSidebarVisible();
     m_ui->actionShowFiltersSidebar->setChecked(isFiltersSidebarVisible);
-    if (isFiltersSidebarVisible)
+    if (m_shell)
+    {
+        // its sidebar has them all, also while nobody sees it
+    }
+    else if (isFiltersSidebarVisible)
     {
         showFiltersSidebar(true);
     }
@@ -773,6 +772,8 @@ void MainWindow::on_actionLock_triggered()
 void MainWindow::handleRSSUnreadCountUpdated(int count)
 {
     m_tabs->setTabText(m_tabs->indexOf(m_rssWidget), tr("RSS (%1)").arg(count));
+    if (m_shell)
+        m_shell->pageChanged();
 }
 
 void MainWindow::displayRSSTab(bool enable)
@@ -795,10 +796,14 @@ void MainWindow::displayRSSTab(bool enable)
             const int indexTab = m_tabs->addTab(m_rssWidget, tr("RSS (%1)").arg(RSS::Session::instance()->rootFolder()->unreadCount()));
             m_tabs->setTabIcon(indexTab, UIThemeManager::instance()->getIcon(u"application-rss"_s));
 #endif
+            if (m_shell)
+                m_shell->setFeeds(m_rssWidget);
         }
     }
     else
     {
+        if (m_shell)
+            m_shell->setFeeds(nullptr);
         delete m_rssWidget;
     }
 }
@@ -818,6 +823,61 @@ void MainWindow::showFilterContextMenu()
     connect(useRegexAct, &QAction::toggled, this, &MainWindow::applyTransferListFilter);
 
     menu->popup(QCursor::pos());
+}
+
+// Dio: the sidebar and the system's own toolbar around the pages
+void MainWindow::createShell()
+{
+#ifdef Q_OS_MACOS
+    auto *pref = Preferences::instance();
+    // what the status bar says is under the title and behind the gauge now. It can be switched on again
+    if (SettingValue<bool> isSeen {u"Dio/Shell/Seen"_s}; !isSeen.get(false))
+    {
+        isSeen = true;
+        pref->setStatusbarDisplayed(false);
+        pref->setToolbarDisplayed(true);
+        pref->setAlternatingRowColors(false);
+        m_ui->actionShowStatusbar->setChecked(false);
+        m_ui->actionTopToolBar->setChecked(true);
+        showStatusBar(false);
+    }
+
+    m_transferListFiltersWidget = new TransferListFiltersWidget(this, m_transferListWidget, isDownloadTrackerFavicon());
+    QHash<QString, QAction *> actions;
+    for (QAction *action : asConst(findChildren<QAction *>()))
+    {
+        if (!action->objectName().isEmpty())
+            actions.insert(action->objectName(), action);
+    }
+    m_shell = new WindowShell({.window = this, .layout = m_ui->centralWidgetLayout, .pages = m_tabs, .downloads = m_splitter, .filters = m_transferListFiltersWidget
+        , .list = m_transferListWidget, .views = m_viewBar, .actions = actions});
+    m_ui->toolBar->hide();
+    m_shell->setFeeds(m_rssWidget);
+    m_shell->setLog(m_executionLog);
+    m_shell->setSearch(m_searchWidget);
+    connect(m_shell, &WindowShell::listFilterChanged, m_columnFilterEdit, &QLineEdit::setText);
+    connect(m_shell, &WindowShell::toolbarShown, this, [this](const bool isShown)
+    {
+        m_ui->actionTopToolBar->setChecked(isShown);
+        Preferences::instance()->setToolbarDisplayed(isShown);
+    });
+    m_ui->menuView->insertAction(m_ui->actionShowFiltersSidebar, m_shell->sidebarAction());
+    m_ui->menuView->removeAction(m_ui->actionShowFiltersSidebar);
+    m_ui->menuView->insertAction(m_ui->actionTopToolBar, m_shell->customizeAction());
+    m_ui->menuView->removeAction(m_ui->actionTopToolBar);
+    m_ui->menuView->insertAction(m_shell->customizeAction(), m_ui->actionTopToolBar);
+#endif
+}
+
+void MainWindow::lookFor(const LookFor &look)
+{
+    if (!m_searchWidget)
+    {
+        m_ui->actionSearchWidget->setChecked(true);
+        displaySearchTab(true);
+    }
+    m_tabs->setCurrentWidget(m_searchWidget);
+    m_searchWidget->lookFor(look);
 }
 
 void MainWindow::displaySearchTab(bool enable)
@@ -850,10 +910,14 @@ void MainWindow::displaySearchTab(bool enable)
                 UIThemeManager::instance()->getIcon(u"edit-find"_s),
 #endif
                 tr("Search"));
+            if (m_shell)
+                m_shell->setSearch(m_searchWidget);
         }
     }
     else
     {
+        if (m_shell)
+            m_shell->setSearch(nullptr);
         delete m_searchWidget;
     }
 }
@@ -864,6 +928,10 @@ void MainWindow::toggleFocusBetweenLineEdits()
     {
         m_propertiesWidget->contentFilterLine()->setFocus();
         m_propertiesWidget->contentFilterLine()->selectAll();
+    }
+    else if (m_shell)
+    {
+        m_shell->focusSearch();
     }
     else
     {
@@ -890,14 +958,14 @@ void MainWindow::tabChanged([[maybe_unused]] const int newTab)
     {
         qDebug("Changed tab to transfer list, refreshing the list");
         m_propertiesWidget->loadDynamicData();
-        m_columnFilterAction->setVisible(true);
+        m_columnFilterAction->setVisible(!m_shell);
         updateViewBar();
         return;
     }
     m_columnFilterAction->setVisible(false);
     updateViewBar();
 
-    if (m_tabs->currentWidget() == m_searchWidget)
+    if (!m_shell && (m_tabs->currentWidget() == m_searchWidget))
     {
         qDebug("Changed tab to search engine, giving focus to search input");
         m_searchWidget->giveFocusToSearchInput();
@@ -913,7 +981,7 @@ void MainWindow::saveSettings() const
 
 void MainWindow::saveSplitterSettings() const
 {
-    if (!m_transferListFiltersWidget)
+    if (!m_transferListFiltersWidget || m_shell)
         return;
 
     auto *pref = Preferences::instance();
@@ -926,7 +994,9 @@ void MainWindow::updateViewBar()
     ListViews *views = (m_tabs->currentWidget() == m_splitter) ? m_transferListWidget->views()
         : (m_searchWidget && (m_tabs->currentWidget() == m_searchWidget)) ? m_searchWidget->currentViews() : nullptr;
     m_viewBar->setViews(views);
-    m_viewBarAction->setVisible(views != nullptr);
+    m_viewBarAction->setVisible(!m_shell && views);
+    if (m_shell)
+        m_shell->pageChanged();
 }
 
 // Dio: the large view of a download's pictures, at the right of the list, and its switches in the View menu
@@ -1517,6 +1587,8 @@ void MainWindow::showStatusBar(bool show)
 
 void MainWindow::showFiltersSidebar(const bool show)
 {
+    if (m_shell)
+        return;
     if (show && !m_transferListFiltersWidget)
     {
         m_transferListFiltersWidget = new TransferListFiltersWidget(m_splitter, m_transferListWidget, isDownloadTrackerFavicon());
@@ -1544,7 +1616,11 @@ void MainWindow::loadPreferences()
     const Preferences *pref = Preferences::instance();
 
     // General
-    if (pref->isToolbarDisplayed())
+    if (m_shell)
+    {
+        m_shell->showToolbar(pref->isToolbarDisplayed());
+    }
+    else if (pref->isToolbarDisplayed())
     {
         m_ui->toolBar->setVisible(true);
     }
@@ -1702,7 +1778,10 @@ void MainWindow::on_actionOptions_triggered()
 void MainWindow::on_actionTopToolBar_triggered()
 {
     const bool isVisible = static_cast<QAction *>(sender())->isChecked();
-    m_ui->toolBar->setVisible(isVisible);
+    if (m_shell)
+        m_shell->showToolbar(isVisible);
+    else
+        m_ui->toolBar->setVisible(isVisible);
     Preferences::instance()->setToolbarDisplayed(isVisible);
 }
 
@@ -1833,9 +1912,13 @@ void MainWindow::on_actionExecutionLogs_triggered(bool checked)
         const int indexTab = m_tabs->addTab(m_executionLog, tr("Execution Log"));
         m_tabs->setTabIcon(indexTab, UIThemeManager::instance()->getIcon(u"help-contents"_s));
 #endif
+        if (m_shell)
+            m_shell->setLog(m_executionLog);
     }
     else
     {
+        if (m_shell)
+            m_shell->setLog(nullptr);
         delete m_executionLog;
     }
 
@@ -1936,6 +2019,9 @@ void MainWindow::applyTransferListFilter()
 
 void MainWindow::refreshWindowTitle()
 {
+    // the page that's open, and how fast it goes under it
+    if (m_shell)
+        return;
     const auto *btSession = BitTorrent::Session::instance();
     if (btSession->isPaused())
     {

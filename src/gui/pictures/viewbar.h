@@ -56,10 +56,18 @@ public:
     ListViews *views() const;
 
     QList<QAction *> menuActions() const;
+    // For a slider of somebody else's: 0 to 1, and whether there's anything to change
+    double sizePart() const;
+    void setSizePart(double part);
+    bool hasSize() const;
+
     void showOptions();
 
     static void fillGroupMenu(QMenu *menu, ListViews *views);
     static void fillSortMenu(QMenu *menu, ListViews *views);
+
+signals:
+    void updated();
 
 private:
     void update();

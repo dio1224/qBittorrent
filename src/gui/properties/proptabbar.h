@@ -30,7 +30,8 @@
 
 #include <QHBoxLayout>
 
-class QButtonGroup;
+class Pill;
+class SegmentedBar;
 
 class PropTabBar : public QHBoxLayout
 {
@@ -49,6 +50,7 @@ public:
     };
 
     explicit PropTabBar(QWidget *parent = nullptr);
+    ~PropTabBar() override;
 
     int currentIndex() const;
 
@@ -60,6 +62,8 @@ public slots:
     void setCurrentIndex(int index);
 
 private:
-    QButtonGroup *m_btnGroup = nullptr;
+    SegmentedBar *m_bar = nullptr;
+    Pill *m_button = nullptr;
     int m_currentIndex = -1;
+    int m_lastIndex = MainTab;
 };

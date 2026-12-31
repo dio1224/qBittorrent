@@ -29,6 +29,8 @@
 
 #include "propertieswidget.h"
 
+#include <algorithm>
+
 #include <QClipboard>
 #include <QDebug>
 #include <QFuture>
@@ -119,9 +121,15 @@ PropertiesWidget::PropertiesWidget(QWidget *parent)
     m_ui->vBoxLayoutPeerPage->addWidget(m_peerList);
     // Tab bar
     m_tabBar = new PropTabBar(nullptr);
-    m_tabBar->setContentsMargins(0, 5, 0, 5);
-    m_ui->verticalLayout->addLayout(m_tabBar);
-    connect(m_tabBar, &PropTabBar::tabChanged, m_ui->stackedProperties, &QStackedWidget::setCurrentIndex);
+    m_tabBar->setContentsMargins(8, 6, 8, 6);
+    m_ui->verticalLayout->insertLayout(0, m_tabBar);
+    m_ui->stackedProperties->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+    m_ui->stackedProperties->setMinimumHeight(0);
+    connect(m_tabBar, &PropTabBar::tabChanged, m_ui->stackedProperties, [this](const int index)
+    {
+        if (index != m_ui->stackedProperties->currentIndex())
+            Motion::crossFade(m_ui->stackedProperties, [this, index] { m_ui->stackedProperties->setCurrentIndex(index); }, 180);
+    });
     connect(m_tabBar, &PropTabBar::tabChanged, this, &PropertiesWidget::saveSettings);
     connect(m_tabBar, &PropTabBar::visibilityToggled, this, &PropertiesWidget::setVisibility);
     connect(m_tabBar, &PropTabBar::visibilityToggled, this, &PropertiesWidget::saveSettings);
@@ -146,18 +154,22 @@ void PropertiesWidget::setVisibility(const bool visible)
 {
     if (!visible && (m_state == VISIBLE))
     {
-        const int tabBarHeight = m_tabBar->geometry().height(); // take height before hiding
+        const int tabBarHeight = m_tabBar->sizeHint().height(); // take height before hiding
         auto *hSplitter = static_cast<QSplitter *>(parentWidget());
-        m_ui->stackedProperties->setVisible(false);
-        m_slideSizes = hSplitter->sizes();
+        if (m_slide.isMoving())
+            m_slide.set(m_slide.goal());
+        else
+            m_slideSizes = hSplitter->sizes();
         hSplitter->handle(1)->setVisible(false);
         hSplitter->handle(1)->setDisabled(true);
         m_handleWidth = hSplitter->handleWidth();
         hSplitter->setHandleWidth(0);
-        const QList<int> sizes {(hSplitter->geometry().height() - tabBarHeight), tabBarHeight};
-        hSplitter->setSizes(sizes);
-        setMaximumSize(maximumSize().width(), tabBarHeight);
         m_state = REDUCED;
+        slide(tabBarHeight, [this, tabBarHeight]
+        {
+            m_ui->stackedProperties->setVisible(false);
+            setMaximumSize(maximumSize().width(), tabBarHeight);
+        });
         return;
     }
 
@@ -169,12 +181,35 @@ void PropertiesWidget::setVisibility(const bool visible)
             hSplitter->setHandleWidth(m_handleWidth);
         hSplitter->handle(1)->setDisabled(false);
         hSplitter->handle(1)->setVisible(true);
-        hSplitter->setSizes(m_slideSizes);
         m_state = VISIBLE;
         setMaximumSize(maximumSize().width(), QWIDGETSIZE_MAX);
+        slide(std::max(m_slideSizes.value(1), 160), {});
         // Force refresh
         loadDynamicData();
     }
+}
+
+// The panel comes up from below, and goes back there
+void PropertiesWidget::slide(const int height, const std::function<void ()> &done)
+{
+    auto *splitter = static_cast<QSplitter *>(parentWidget());
+    const auto place = [splitter](const double high)
+    {
+        const int whole = splitter->height();
+        splitter->setSizes({(whole - qRound(high)), qRound(high)});
+    };
+    m_slide.onChange(place);
+    m_slide.onDone(done);
+    if (!isVisible())
+    {
+        m_slide.set(height);
+        place(height);
+        if (done)
+            done();
+        return;
+    }
+    m_slide.set(this->height());
+    m_slide.go(height, 340);
 }
 
 void PropertiesWidget::clear()

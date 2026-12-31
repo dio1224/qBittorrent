@@ -62,7 +62,9 @@ class TorrentCreatorDialog;
 class TransferListFiltersWidget;
 class TransferListWidget;
 class ViewBar;
+class WindowShell;
 
+struct LookFor;
 struct PluginInfo;
 
 #ifdef Q_OS_MACOS
@@ -204,6 +206,8 @@ private:
     bool event(QEvent *e) override;
     void displayRSSTab(bool enable);
     void displaySearchTab(bool enable);
+    void lookFor(const LookFor &look);
+    void createShell();
     void createTorrentTriggered(const Path &path);
     void showStatusBar(bool show);
     void showFiltersSidebar(bool show);
@@ -234,6 +238,7 @@ private:
     // GUI related
     ViewBar *m_viewBar = nullptr;
     QAction *m_viewBarAction = nullptr;
+    WindowShell *m_shell = nullptr;
     QPointer<QTabWidget> m_tabs;
     QPointer<StatusBar> m_statusBar;
     QPointer<OptionsDialog> m_options;

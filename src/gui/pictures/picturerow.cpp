@@ -43,6 +43,7 @@
 namespace
 {
     const int MARGIN = 5;
+    const int LEFT = 13;        // the selection begins a little before the picture
     const int GAP = 10;
 
     QColor withAlpha(QColor color, const double alpha)
@@ -56,6 +57,12 @@ namespace
         const QPalette::ColorGroup group = !option.state.testFlag(QStyle::State_Enabled) ? QPalette::Disabled
             : option.state.testFlag(QStyle::State_Active) ? QPalette::Active : QPalette::Inactive;
         return option.palette.color(group, (option.state.testFlag(QStyle::State_Selected) ? QPalette::HighlightedText : QPalette::Text));
+    }
+
+    // White on the color of a selected row
+    QIcon::Mode markMode(const QStyleOptionViewItem &option)
+    {
+        return (option.state.testFlag(QStyle::State_Selected) && option.state.testFlag(QStyle::State_Active)) ? QIcon::Selected : QIcon::Normal;
     }
 
     QColor barColor(const QStyleOptionViewItem &option)
@@ -113,7 +120,7 @@ int PictureRow::height(const QSize &box)
 
 QRect PictureRow::pictureRect(const QRect &cell, const QSize &box)
 {
-    return {QPoint((cell.left() + MARGIN), (cell.top() + ((cell.height() - box.height()) / 2))), box};
+    return {QPoint((cell.left() + LEFT), (cell.top() + ((cell.height() - box.height()) / 2))), box};
 }
 
 void PictureRow::paintKind(QPainter *painter, const QRect &rect, const Kind kind, const QColor &color)
@@ -289,7 +296,7 @@ void PictureRow::paint(QPainter *painter, const QStyleOptionViewItem &option, co
         if (!content.mark.isNull())
         {
             const int side = std::min((detailMetrics.height() - 2), words.height());
-            content.mark.paint(painter, QRect(words.left(), (words.top() + ((words.height() - side) / 2)), side, side));
+            content.mark.paint(painter, QRect(words.left(), (words.top() + ((words.height() - side) / 2)), side, side), Qt::AlignCenter, markMode(option));
             line.setLeft(words.left() + side + 5);
         }
         paintTitle(painter, line, titleFont, content.title, 1);
@@ -308,7 +315,7 @@ void PictureRow::paint(QPainter *painter, const QStyleOptionViewItem &option, co
     if (!content.mark.isNull())
     {
         const int side = detailMetrics.height() - 2;
-        content.mark.paint(painter, QRect(x, (y + 1), side, side));
+        content.mark.paint(painter, QRect(x, (y + 1), side, side), Qt::AlignCenter, markMode(option));
         x += side + 5;
     }
     painter->setFont(detailFont);

@@ -120,6 +120,7 @@ add_library(qbt_gui STATIC
     search/dioextrasmenu.h
     search/searchfilterbuilder.h
     search/listing.h
+    search/lookfor.h
     search/morefrom.h
     search/naslibrary.h
     search/plexlibrary.h
@@ -130,6 +131,13 @@ add_library(qbt_gui STATIC
     search/searchpluginsourcedialog.h
     search/searchsortmodel.h
     search/searchwidget.h
+    search/shelf.h
+    search/startpage.h
+    shell/controls.h
+    shell/motion.h
+    shell/shellstyle.h
+    shell/sidebar.h
+    shell/symbols.h
     shutdownconfirmdialog.h
     speedlimitdialog.h
     statsdialog.h
@@ -258,6 +266,7 @@ add_library(qbt_gui STATIC
     search/dioextrasmenu.cpp
     search/searchfilterbuilder.cpp
     search/listing.cpp
+    search/lookfor.cpp
     search/morefrom.cpp
     search/naslibrary.cpp
     search/plexlibrary.cpp
@@ -268,6 +277,13 @@ add_library(qbt_gui STATIC
     search/searchpluginsourcedialog.cpp
     search/searchsortmodel.cpp
     search/searchwidget.cpp
+    search/shelf.cpp
+    search/startpage.cpp
+    shell/controls.cpp
+    shell/motion.cpp
+    shell/shellstyle.cpp
+    shell/sidebar.cpp
+    shell/symbols.cpp
     shutdownconfirmdialog.cpp
     speedlimitdialog.cpp
     statsdialog.cpp
@@ -384,7 +400,12 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
         pictures/sampleview_mac.mm
         powermanagement/inhibitormacos.cpp
         powermanagement/inhibitormacos.h
+        shell/nativetoolbar.h
+        shell/nativetoolbar.mm
+        shell/windowshell.cpp
+        shell/windowshell.h
     )
+    set_source_files_properties(shell/nativetoolbar.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_link_libraries(qbt_gui PRIVATE
         objc
         "-framework UserNotifications"

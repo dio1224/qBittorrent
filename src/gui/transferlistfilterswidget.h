@@ -29,10 +29,17 @@
 
 #pragma once
 
+#include <QList>
+#include <QString>
 #include <QtContainerFwd>
 #include <QWidget>
 
+class QAbstractItemView;
+class CategoryFilterWidget;
+class StatusFilterWidget;
+class TagFilterWidget;
 class TrackersFilterWidget;
+class TrackerStatusFilterWidget;
 class TransferListWidget;
 
 namespace BitTorrent
@@ -50,8 +57,24 @@ public:
     TransferListFiltersWidget(QWidget *parent, TransferListWidget *transferList, bool downloadFavicon);
     void setDownloadTrackerFavicon(bool value);
 
+    // For a list that shows all of them its own way. The first row of each is everything
+    struct Section
+    {
+        QString key;
+        QString title;
+        QAbstractItemView *view = nullptr;
+    };
+    QList<Section> sections() const;
+
+signals:
+    void sectionsChanged();
+
 private:
     TransferListWidget *m_transferList = nullptr;
+    StatusFilterWidget *m_statusFilterWidget = nullptr;
+    CategoryFilterWidget *m_categoryFilterWidget = nullptr;
+    TagFilterWidget *m_tagFilterWidget = nullptr;
     TrackersFilterWidget *m_trackersFilterWidget = nullptr;
+    TrackerStatusFilterWidget *m_trackerStatusFilterWidget = nullptr;
     bool m_useSeparateTrackerStatusFilter = false;
 };

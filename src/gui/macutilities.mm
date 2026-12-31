@@ -261,6 +261,32 @@ namespace MacUtils
         }
     }
 
+    QColor systemColor(const QString &name)
+    {
+        static QHash<QString, QColor> known;
+        @autoreleasepool
+        {
+            NSAppearance *appearance = NSApp.effectiveAppearance;
+            const QString key = name + u' ' + QString::fromNSString(appearance.name) + u' ' + QString::number(NSColor.controlAccentColor.hash);
+            if (const auto iter = known.constFind(key); iter != known.cend())
+                return *iter;
+            const SEL selector = NSSelectorFromString(name.toNSString());
+            if (![NSColor respondsToSelector:selector])
+                return {};
+            NSColor *color = ((NSColor *(*)(id, SEL)) [NSColor methodForSelector:selector])(NSColor.class, selector);
+            __block NSColor *plain = nil;
+            [appearance performAsCurrentDrawingAppearance:^{ plain = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace]; }];
+            if (!plain)
+                return {};
+            const QColor result = QColor::fromRgbF(static_cast<float>(plain.redComponent), static_cast<float>(plain.greenComponent)
+                , static_cast<float>(plain.blueComponent), static_cast<float>(plain.alphaComponent));
+            if (known.size() > 200)
+                known.clear();
+            known.insert(key, result);
+            return result;
+        }
+    }
+
     QPixmap symbol(const QString &name, const qreal points, const int weight, const QColor &color, const qreal ratio)
     {
         static QHash<QString, QPixmap> known;

@@ -61,6 +61,8 @@ namespace MacUtils
     QPixmap qrCode(const QString &text, int size);
     // One of the system's own symbols, by its name. Weight: as for a font, 400 to 700
     QPixmap symbol(const QString &name, qreal points, int weight, const QColor &color, qreal ratio);
+    // "systemGreenColor", "controlAccentColor"..., as it is right now: light or dark, with more contrast or without
+    QColor systemColor(const QString &name);
     bool isMotionReduced();
 
     bool isInstalled(const QString &bundleID);

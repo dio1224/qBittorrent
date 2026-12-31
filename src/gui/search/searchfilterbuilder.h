@@ -33,21 +33,22 @@
 
 #include "searchsortmodel.h"
 
-class QCheckBox;
+class FlowLayout;
+class Pill;
+class Popover;
 class QJsonObject;
 class QComboBox;
 class QDateEdit;
 class QDoubleSpinBox;
 class QLineEdit;
-class QPushButton;
-class QToolButton;
+class QMenu;
 class QSpinBox;
 class QStackedWidget;
-class QVBoxLayout;
 
 // Lets the user stack filter rules (any column, standard conditions such as
 // contains / is / starts with / greater than / before) and choose whether all
 // of them or any of them must match. Rules are remembered between searches.
+// Each rule is a small chip: a click changes it, its cross takes it away.
 class SearchFilterBuilder final : public QWidget
 {
     Q_OBJECT
@@ -63,6 +64,8 @@ public:
     explicit SearchFilterBuilder(QWidget *parent = nullptr, Mode mode = Mode::Search);
 
     void addEmptyRow();
+    // Something else in the same line, before the chips or after them
+    void addWidget(QWidget *widget, bool isFirst = false);
 
     // Rules as saved text ("field|op|unit|value"), to copy filters into a results tab or a preset
     QStringList serializedRows() const;
@@ -90,6 +93,8 @@ signals:
 private:
     struct Row
     {
+        Pill *chip = nullptr;
+        Popover *popover = nullptr;
         QWidget *widget = nullptr;
         QComboBox *field = nullptr;
         QComboBox *op = nullptr;
@@ -106,24 +111,24 @@ private:
     void clearRows();
     void fillOps(Row &row) const;
     void showEditor(Row &row) const;
+    QString textOf(const Row &row) const;
+    void updateChips();
+    void fillMenu();
+    void setMatchAll(bool matchAll);
     SearchSortModel::FilterRule ruleOf(const Row &row) const;
     QString serialize(const Row &row) const;
     void onChanged();
     void load();
     void save() const;
-    void showPresetsMenu();
     void savePreset();
-    void updateHeaderVisibility();
     Row *findRow(QWidget *rowWidget);
 
-    QVBoxLayout *m_rowsLayout = nullptr;
-    QComboBox *m_matchMode = nullptr;
-    QWidget *m_matchBox = nullptr;
-    QPushButton *m_clearButton = nullptr;
-    QPushButton *m_searchAgainButton = nullptr;
-    QCheckBox *m_sendWords = nullptr;
-    QPushButton *m_addButton = nullptr;
-    QToolButton *m_presetsButton = nullptr;
+    FlowLayout *m_flow = nullptr;
+    Pill *m_button = nullptr;
+    Pill *m_searchAgain = nullptr;
+    QMenu *m_menu = nullptr;
+    bool m_matchAll = true;
+    bool m_sendWords = true;
     Mode m_mode = Mode::Search;
     QList<Row> m_rows;
     bool m_loading = false;

@@ -429,6 +429,22 @@ void ViewBar::update()
     m_groupMenu->menuAction()->setEnabled(isThere && (mode == Look::Mode::Icons));
     m_sortMenu->menuAction()->setEnabled(isThere);
     m_optionsAction->setEnabled(isThere);
+    emit updated();
+}
+
+double ViewBar::sizePart() const
+{
+    return m_size->value() / 1000.0;
+}
+
+void ViewBar::setSizePart(const double part)
+{
+    m_size->setValue(qRound(part * 1000));
+}
+
+bool ViewBar::hasSize() const
+{
+    return m_size->isEnabled();
 }
 
 void ViewBar::showOptions()
@@ -441,7 +457,8 @@ void ViewBar::showOptions()
         m_options->setViews(m_views);
         // under its button the first time
         m_options->adjustSize();
-        const QPoint corner = m_more->mapToGlobal(QPoint((m_more->width() - m_options->width()), (m_more->height() + 8)));
+        const QPoint corner = isVisible() ? m_more->mapToGlobal(QPoint((m_more->width() - m_options->width()), (m_more->height() + 8)))
+            : window()->mapToGlobal(QPoint((window()->width() - m_options->width() - 20), 64));
         m_options->move(corner);
     }
     else if (m_options->isVisible())

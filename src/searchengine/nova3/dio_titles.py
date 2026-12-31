@@ -1,4 +1,4 @@
-# VERSION: 1.04
+# VERSION: 1.05
 # Dio's build: what a download is. The film or the show with its cast, the album with its tracks, the audiobook with its
 # narrator, the book, the game. Only services that are open to everyone: Cinemeta and TVmaze (films and shows), AniList
 # (anime), iTunes and Deezer (music), Audible's catalog (audiobooks), Open Library (books), Steam's shop (games). Nothing
@@ -11,6 +11,7 @@
 
 import html
 import re
+import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
@@ -562,6 +563,30 @@ def game(name, files):
             "backdrop": (d.get("screenshots") or [{}])[0].get("path_full") or d.get("header_image") or "", "wide": d.get("header_image") or "",
         }.items() if x not in ("", [], None, 0)}
     return None
+
+
+def works(name):
+    """The films and shows somebody had a part in, or a studio made. The best known come first."""
+    want = fold(name)
+    if not want:
+        return []
+
+    def listed(catalog):
+        return (tried("https://v3-cinemeta.strem.io/catalog/%s/top/search=%s.json" % (catalog, quote(name, safe=""))) or {}).get("metas") or []
+
+    with ThreadPoolExecutor(2) as pool:
+        films, shows = pool.map(listed, ("movie", "series"))
+    found = []
+    for kind, all_, weight in (("movie", films, 1), ("show", shows, 1.6)):
+        for i, m in enumerate(all_):
+            year = number(m.get("releaseInfo") or m.get("year"))
+            title = html.unescape(m.get("name") or "")
+            # one that's still to come has nothing to find, and one with the name in its title is about them, not by them
+            if not title or not 1880 < year <= time.localtime().tm_year or want in fold(title):
+                continue
+            found.append((i * weight, {"title": title, "year": year, "kind": kind, "imdb": m.get("imdb_id") or "",
+                                       "poster": (m.get("poster") or "").replace("/poster/small/", "/poster/medium/")}))
+    return [w for _, w in sorted(found, key=lambda f: f[0])]
 
 
 def about(name, files=(), kind=""):

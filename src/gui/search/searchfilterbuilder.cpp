@@ -28,15 +28,13 @@
 
 #include "searchfilterbuilder.h"
 
-#include <QCheckBox>
+#include <QActionGroup>
 #include <QComboBox>
 #include <QDate>
 #include <QDateEdit>
 #include <QDoubleSpinBox>
 #include <QHBoxLayout>
-#include <QLabel>
 #include <QLineEdit>
-#include <QPushButton>
 #include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -45,12 +43,13 @@
 #include <QMenu>
 #include <QSpinBox>
 #include <QStackedWidget>
-#include <QToolButton>
+#include <QLocale>
 #include <QVBoxLayout>
 
 #include "base/global.h"
 #include "base/settingsstorage.h"
-#include "gui/uithememanager.h"
+#include "gui/flowlayout.h"
+#include "gui/shell/controls.h"
 
 using Field = SearchSortModel::FilterRule::Field;
 using Op = SearchSortModel::FilterRule::Op;
@@ -163,72 +162,116 @@ namespace
 
 SearchFilterBuilder::SearchFilterBuilder(QWidget *parent, const Mode mode)
     : QWidget(parent)
+    , m_flow {new FlowLayout(this, 0, 6, 6)}
+    , m_button {new Pill(tr("Filter"), u"line.3.horizontal.decrease"_s, this)}
+    , m_searchAgain {new Pill(tr("Search Again"), u"arrow.clockwise"_s, this)}
+    , m_menu {new QMenu(this)}
     , m_mode(mode)
 {
-    auto *outer = new QVBoxLayout(this);
-    outer->setContentsMargins(0, 0, 0, 0);
-    outer->setSpacing(4);
+    QSizePolicy policy {QSizePolicy::Expanding, QSizePolicy::Preferred};
+    policy.setHeightForWidth(true);
+    setSizePolicy(policy);
+    m_button->setObjectName(u"filterMenu"_s);
+    m_button->setToolTip(tr("Show only what fits: resolution, size, seeds, words in the name"));
+    m_button->setMenu(m_menu);
+    m_flow->addWidget(m_button);
+    connect(m_menu, &QMenu::aboutToShow, this, &SearchFilterBuilder::fillMenu);
+    fillMenu();
 
-    auto *header = new QHBoxLayout;
-    header->setContentsMargins(0, 0, 0, 0);
+    m_searchAgain->setToolTip((mode == Mode::Search)
+        ? tr("Starts a new search with these filters, sending their words to the sites")
+        : tr("Runs this search again from scratch, sending these filters' words to the sites"));
+    connect(m_searchAgain, &QAbstractButton::clicked, this, &SearchFilterBuilder::searchAgainRequested);
+    m_flow->addWidget(m_searchAgain);
 
-    m_addButton = new QPushButton(UIThemeManager::instance()->getIcon(u"list-add"_s), tr("Add filter"), this);
-    m_addButton->setToolTip(tr("Add a filter rule. Stack as many as you like."));
-    connect(m_addButton, &QPushButton::clicked, this, [this]() { addRow(); });
-    header->addWidget(m_addButton);
+    if (m_mode == Mode::Search)
+        load();
+    updateChips();
+}
 
-    m_matchBox = new QWidget(this);
-    auto *matchLayout = new QHBoxLayout(m_matchBox);
-    matchLayout->setContentsMargins(8, 0, 0, 0);
-    matchLayout->addWidget(new QLabel(tr("Show results that match"), m_matchBox));
-    m_matchMode = new QComboBox(m_matchBox);
-    m_matchMode->addItem(tr("all rules (AND)"));
-    m_matchMode->addItem(tr("any rule (OR)"));
-    connect(m_matchMode, qOverload<int>(&QComboBox::currentIndexChanged), this, &SearchFilterBuilder::onChanged);
-    matchLayout->addWidget(m_matchMode);
-    header->addWidget(m_matchBox);
+void SearchFilterBuilder::addWidget(QWidget *widget, const bool isFirst)
+{
+    m_flow->addWidget(widget);
+    if (!isFirst)
+        return;
+    // a flow only takes things at its end, so the others go behind it
+    for (int i = 0, others = m_flow->count() - 1; i < others; ++i)
+        m_flow->addItem(m_flow->takeAt(0));
+}
 
-    m_clearButton = new QPushButton(UIThemeManager::instance()->getIcon(u"edit-clear"_s), tr("Clear filters"), this);
-    connect(m_clearButton, &QPushButton::clicked, this, [this]()
+void SearchFilterBuilder::fillMenu()
+{
+    m_menu->clear();
+    m_menu->addAction(tr("Add Filter\u2026"), this, [this] { addRow(); });
+    m_menu->addSeparator();
+
+    const QJsonObject presets = loadPresets();
+    m_menu->addSection(tr("Presets"));
+    for (auto iter = presets.constBegin(); iter != presets.constEnd(); ++iter)
+    {
+        const QJsonObject preset = iter.value().toObject();
+        QStringList rows;
+        for (const QJsonValue &row : preset.value(u"rules").toArray())
+            rows.append(row.toString());
+        const bool isAll = preset.value(u"matchAll").toBool(true);
+        QAction *action = m_menu->addAction(iter.key(), this, [this, rows, isAll] { setRows(rows, isAll); });
+        action->setCheckable(true);
+        action->setChecked(!rows.isEmpty() && (rows == serializedRows()) && (isAll == matchAll()));
+    }
+    QAction *saveAction = m_menu->addAction(tr("Save as Preset\u2026"), this, &SearchFilterBuilder::savePreset);
+    saveAction->setEnabled(!m_rows.isEmpty());
+    if (!presets.isEmpty())
+    {
+        QMenu *deleteMenu = m_menu->addMenu(tr("Delete Preset"));
+        for (auto iter = presets.constBegin(); iter != presets.constEnd(); ++iter)
+        {
+            deleteMenu->addAction(iter.key(), this, [name = iter.key()]
+            {
+                QJsonObject all = loadPresets();
+                all.remove(name);
+                storePresets(all);
+            });
+        }
+    }
+
+    m_menu->addSeparator();
+    auto *match = new QActionGroup(m_menu);
+    for (const auto &[label, isAll] : {std::pair(tr("Match All Filters"), true), std::pair(tr("Match Any Filter"), false)})
+    {
+        QAction *action = m_menu->addAction(label, this, [this, isAll = isAll] { setMatchAll(isAll); });
+        action->setCheckable(true);
+        action->setActionGroup(match);
+        action->setChecked(m_matchAll == isAll);
+        action->setEnabled(m_rows.size() > 1);
+    }
+    if (m_mode == Mode::Search)
+    {
+        QAction *send = m_menu->addAction(tr("Send Their Words to the Sites"), this, [this](const bool isOn)
+        {
+            m_sendWords = isOn;
+            onChanged();
+        });
+        send->setCheckable(true);
+        send->setChecked(m_sendWords);
+        send->setToolTip(tr("Adds the words from \"Name contains\" rules to the searches sent to the sites, so they return "
+            "those releases instead of only their top results for the title. The plain search always runs too, and synonyms "
+            "(2160p, 4K, UHD...) get their own searches. Other rules filter the results here."));
+    }
+    m_menu->addSeparator();
+    QAction *clear = m_menu->addAction(tr("Clear Filters"), this, [this]
     {
         clearRows();
         onChanged();
     });
-    header->addWidget(m_clearButton);
+    clear->setEnabled(!m_rows.isEmpty());
+}
 
-    m_presetsButton = new QToolButton(this);
-    m_presetsButton->setText(tr("Presets"));
-    m_presetsButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    m_presetsButton->setToolTip(tr("Apply a saved set of filters, or save the current ones"));
-    connect(m_presetsButton, &QToolButton::clicked, this, &SearchFilterBuilder::showPresetsMenu);
-    header->addWidget(m_presetsButton);
-    header->addStretch();
-
-    m_sendWords = new QCheckBox(tr("Include required words in the search"), this);
-    m_sendWords->setToolTip(tr("Adds the words from \"Name contains\" rules to the searches sent to the sites, so they return "
-        "those releases instead of only their top results for the title. With \"all rules\" the words are searched together; "
-        "with \"any rule\" each word gets its own search. The plain search always runs too, and synonyms "
-        "(2160p, 4K, UHD...) get their own searches. Other rules filter the results here."));
-    connect(m_sendWords, &QCheckBox::toggled, this, &SearchFilterBuilder::onChanged);
-    header->addWidget(m_sendWords);
-
-    m_searchAgainButton = new QPushButton(UIThemeManager::instance()->getIcon(u"edit-find"_s)
-        , ((mode == Mode::Search) ? tr("Apply && search again") : tr("Search again with these filters")), this);
-    m_searchAgainButton->setToolTip((mode == Mode::Search)
-        ? tr("Starts a new search with these filters, sending their required words to the sites")
-        : tr("Runs this tab's search again from scratch, sending these filters' required words to the sites"));
-    connect(m_searchAgainButton, &QPushButton::clicked, this, &SearchFilterBuilder::searchAgainRequested);
-    header->addWidget(m_searchAgainButton);
-    outer->addLayout(header);
-
-    m_rowsLayout = new QVBoxLayout;
-    m_rowsLayout->setContentsMargins(0, 0, 0, 0);
-    m_rowsLayout->setSpacing(2);
-    outer->addLayout(m_rowsLayout);
-
-    if (m_mode == Mode::Search)
-        load();
-    updateHeaderVisibility();
+void SearchFilterBuilder::setMatchAll(const bool matchAll)
+{
+    if (matchAll == m_matchAll)
+        return;
+    m_matchAll = matchAll;
+    onChanged();
 }
 
 void SearchFilterBuilder::addEmptyRow()
@@ -238,13 +281,13 @@ void SearchFilterBuilder::addEmptyRow()
 
 bool SearchFilterBuilder::matchAll() const
 {
-    return m_matchMode->currentIndex() == 0;
+    return m_matchAll;
 }
 
 QStringList SearchFilterBuilder::searchWords() const
 {
     QStringList words;
-    if ((m_mode != Mode::Search) || !m_sendWords->isChecked())
+    if ((m_mode != Mode::Search) || !m_sendWords)
         return words;
     for (const Row &row : m_rows)
     {
@@ -261,7 +304,7 @@ QStringList SearchFilterBuilder::searchWords() const
 
 bool SearchFilterBuilder::sendsWordsToSites() const
 {
-    return m_sendWords->isChecked();
+    return m_sendWords;
 }
 
 QJsonObject SearchFilterBuilder::presets()
@@ -341,51 +384,10 @@ void SearchFilterBuilder::setRows(const QStringList &rows, const bool matchAll)
             continue;
         addRow({parts[0], parts[1], parts.mid(3).join(u'|'), parts[2]});
     }
-    m_matchMode->setCurrentIndex(matchAll ? 0 : 1);
+    m_matchAll = matchAll;
     m_loading = false;
-    updateHeaderVisibility();
+    updateChips();
     onChanged();
-}
-
-void SearchFilterBuilder::showPresetsMenu()
-{
-    const QJsonObject presets = loadPresets();
-
-    QMenu menu(this);
-    for (auto it = presets.constBegin(); it != presets.constEnd(); ++it)
-    {
-        const QString name = it.key();
-        const QJsonObject preset = it.value().toObject();
-        menu.addAction(name, this, [this, preset]()
-        {
-            QStringList rows;
-            for (const QJsonValue &row : preset.value(u"rules").toArray())
-                rows.append(row.toString());
-            setRows(rows, preset.value(u"matchAll").toBool(true));
-        });
-    }
-    if (!presets.isEmpty())
-        menu.addSeparator();
-
-    QAction *saveAction = menu.addAction(tr("Save current filters as a preset..."), this, &SearchFilterBuilder::savePreset);
-    saveAction->setEnabled(!m_rows.isEmpty());
-
-    if (!presets.isEmpty())
-    {
-        QMenu *deleteMenu = menu.addMenu(tr("Delete preset"));
-        for (auto it = presets.constBegin(); it != presets.constEnd(); ++it)
-        {
-            const QString name = it.key();
-            deleteMenu->addAction(name, this, [name]()
-            {
-                QJsonObject all = loadPresets();
-                all.remove(name);
-                storePresets(all);
-            });
-        }
-    }
-
-    menu.exec(m_presetsButton->mapToGlobal(QPoint(0, m_presetsButton->height())));
 }
 
 void SearchFilterBuilder::savePreset()
@@ -472,8 +474,15 @@ void SearchFilterBuilder::showEditor(Row &row) const
 void SearchFilterBuilder::addRow(const QStringList &saved)
 {
     Row row;
-    row.widget = new QWidget(this);
+    row.chip = new Pill({}, {}, this);
+    row.chip->setObjectName(u"filterChip"_s);
+    row.chip->setClosable(true);
+    row.chip->setOn(true);
+    row.popover = new Popover(this);
+    row.widget = new QWidget(row.popover);
+    row.widget->setMinimumWidth(470);
     row.widget->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    row.popover->content()->addWidget(row.widget);
     auto *layout = new QHBoxLayout(row.widget);
     layout->setContentsMargins(0, 0, 0, 0);
 
@@ -522,11 +531,6 @@ void SearchFilterBuilder::addRow(const QStringList &saved)
     row.editors->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     row.editors->setFixedHeight(row.field->sizeHint().height());
     layout->addWidget(row.editors, 1);
-
-    auto *remove = new QToolButton(row.widget);
-    remove->setIcon(UIThemeManager::instance()->getIcon(u"list-remove"_s));
-    remove->setToolTip(tr("Remove this rule"));
-    layout->addWidget(remove);
 
     // restore a saved rule: field|op|value|unit
     if (saved.size() >= 3)
@@ -580,16 +584,32 @@ void SearchFilterBuilder::addRow(const QStringList &saved)
     connect(row.sizeUnit, qOverload<int>(&QComboBox::currentIndexChanged), this, &SearchFilterBuilder::onChanged);
     connect(row.date, &QDateEdit::dateChanged, this, &SearchFilterBuilder::onChanged);
     connect(row.days, qOverload<int>(&QSpinBox::valueChanged), this, &SearchFilterBuilder::onChanged);
-    connect(remove, &QToolButton::clicked, this, [this, rowWidget]() { removeRow(rowWidget); });
+    connect(row.chip, &Pill::closeClicked, this, [this, rowWidget] { removeRow(rowWidget); });
+    connect(row.chip, &QAbstractButton::clicked, row.popover, [chip = row.chip, popover = row.popover, text = row.text]
+    {
+        popover->popUp(chip);
+        text->setFocus();
+        text->selectAll();
+    });
+    // one that was opened and left empty isn't a filter
+    connect(row.popover, &Popover::closed, this, [this, rowWidget]
+    {
+        if (const Row *r = findRow(rowWidget); r && (kindOf(static_cast<Field>(r->field->currentData().toInt())) == Kind::Text) && r->text->text().trimmed().isEmpty())
+            QMetaObject::invokeMethod(this, [this, rowWidget] { removeRow(rowWidget); }, Qt::QueuedConnection);
+    });
 
+    // before the button that searches again
+    m_flow->removeWidget(m_searchAgain);
+    m_flow->addWidget(row.chip);
+    m_flow->addWidget(m_searchAgain);
+    row.chip->show();
     m_rows.append(row);
-    m_rowsLayout->addWidget(row.widget);
-    updateHeaderVisibility();
+    updateChips();
 
     if (!m_loading)
     {
-        row.text->setFocus();
         onChanged();
+        QMetaObject::invokeMethod(row.chip, &QAbstractButton::click, Qt::QueuedConnection);
     }
 }
 
@@ -609,40 +629,96 @@ void SearchFilterBuilder::removeRow(QWidget *rowWidget)
     {
         if (m_rows[i].widget == rowWidget)
         {
-            m_rows.removeAt(i);
+            const Row row = m_rows.takeAt(i);
+            m_flow->removeWidget(row.chip);
+            row.chip->hide();
+            row.chip->deleteLater();
+            row.popover->deleteLater();
+            updateChips();
+            onChanged();
             break;
         }
     }
-    rowWidget->deleteLater();
-    updateHeaderVisibility();
-    onChanged();
 }
 
 void SearchFilterBuilder::clearRows()
 {
-    for (const Row &row : m_rows)
-        row.widget->deleteLater();
+    for (const Row &row : asConst(m_rows))
+    {
+        m_flow->removeWidget(row.chip);
+        row.chip->hide();
+        row.chip->deleteLater();
+        row.popover->deleteLater();
+    }
     m_rows.clear();
-    updateHeaderVisibility();
+    updateChips();
 }
 
-void SearchFilterBuilder::updateHeaderVisibility()
+// "2160p", "Not CAM", "Seeds \u2265 5"
+QString SearchFilterBuilder::textOf(const Row &row) const
 {
-    m_matchBox->setVisible(m_rows.size() > 1);
-    m_clearButton->setVisible(!m_rows.isEmpty());
-    const bool searchMode = (m_mode == Mode::Search);
-    m_addButton->setVisible(searchMode || !m_rows.isEmpty());
-    m_sendWords->setVisible(searchMode && !m_rows.isEmpty());
-    m_searchAgainButton->setVisible(!m_rows.isEmpty());
-    m_presetsButton->setVisible(searchMode || !m_rows.isEmpty());
+    const auto field = static_cast<Field>(row.field->currentData().toInt());
+    const auto op = static_cast<Op>(row.op->currentData().toInt());
+    const QString name = row.field->currentText();
+    QString value;
+    switch (kindOf(field))
+    {
+    case Kind::Text:
+        value = row.text->text().trimmed();
+        if (value.isEmpty())
+            return tr("New Filter");
+        if (field != Field::Name)
+            return u"%1 %2 %3"_s.arg(name, row.op->currentText(), value);
+        switch (op)
+        {
+        case Op::Contains:
+        case Op::ContainsWord:
+            return value;
+        case Op::DoesNotContain:
+        case Op::DoesNotContainWord:
+            return tr("Not %1").arg(value);
+        case Op::MatchesPattern:
+            return u"/%1/"_s.arg(value);
+        case Op::DoesNotMatchPattern:
+            return tr("Not %1").arg(u"/%1/"_s.arg(value));
+        default:
+            return tr("Name %1 %2").arg(row.op->currentText(), value);
+        }
+    case Kind::Number:
+        {
+            static const QHash<int, QString> signs {{static_cast<int>(Op::Equal), u"="_s}, {static_cast<int>(Op::NotEqual), u"\u2260"_s}, {static_cast<int>(Op::Greater), u">"_s}
+                , {static_cast<int>(Op::GreaterOrEqual), u"\u2265"_s}, {static_cast<int>(Op::Less), u"<"_s}, {static_cast<int>(Op::LessOrEqual), u"\u2264"_s}};
+            value = QString::number(row.number->value());
+            if (field == Field::Size)
+                value += u' ' + row.sizeUnit->currentText();
+            return u"%1 %2 %3"_s.arg(name, signs.value(static_cast<int>(op)), value);
+        }
+    default:
+        if ((op == Op::WithinLastDays) || (op == Op::OlderThanDays))
+            return ((op == Op::WithinLastDays) ? tr("Last %1 Days") : tr("Older Than %1 Days")).arg(row.days->value());
+        return ((op == Op::After) ? tr("After %1") : tr("Before %1")).arg(QLocale().toString(row.date->date(), QLocale::ShortFormat));
+    }
+}
 
+void SearchFilterBuilder::updateChips()
+{
+    for (const Row &row : asConst(m_rows))
+    {
+        row.chip->setText(textOf(row));
+        row.chip->updateGeometry();
+    }
+    const bool isAny = !m_rows.isEmpty();
+    m_button->setText((isAny && (m_rows.size() > 1) && !m_matchAll) ? tr("Any Of") : tr("Filter"));
+    m_button->updateGeometry();
+    m_searchAgain->setVisible(isAny && (m_mode == Mode::Results));
+    updateGeometry();
 }
 
 void SearchFilterBuilder::onChanged()
 {
     if (m_loading)
         return;
-    updateHeaderVisibility();
+    updateChips();
     if (m_mode == Mode::Search)
         save();
     emit rulesChanged();
@@ -685,10 +761,10 @@ void SearchFilterBuilder::load()
         const QString value = parts.mid(3).join(u'|');
         addRow({parts[0], parts[1], value, parts[2]});
     }
-    m_matchMode->setCurrentIndex(storage->loadValue<bool>(KEY_MATCH_ALL, true) ? 0 : 1);
-    m_sendWords->setChecked(storage->loadValue<bool>(KEY_SEND_WORDS, true));
+    m_matchAll = storage->loadValue<bool>(KEY_MATCH_ALL, true);
+    m_sendWords = storage->loadValue<bool>(KEY_SEND_WORDS, true);
     m_loading = false;
-    updateHeaderVisibility();
+    updateChips();
 }
 
 void SearchFilterBuilder::save() const
@@ -699,5 +775,5 @@ void SearchFilterBuilder::save() const
     auto *storage = SettingsStorage::instance();
     storage->storeValue(KEY_RULES, saved);
     storage->storeValue(KEY_MATCH_ALL, matchAll());
-    storage->storeValue(KEY_SEND_WORDS, m_sendWords->isChecked());
+    storage->storeValue(KEY_SEND_WORDS, m_sendWords);
 }

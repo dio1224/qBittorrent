@@ -35,6 +35,7 @@
 #include <QWidget>
 
 #include "base/bittorrent/infohash.h"
+#include "gui/search/lookfor.h"
 #include "gui/search/morefrom.h"
 #include "gui/search/releaseinfo.h"
 #include "aboutfacts.h"
@@ -67,6 +68,7 @@ signals:
     void playRequested(const BitTorrent::TorrentID &id);
     void folderRequested(const BitTorrent::TorrentID &id);
     void moreRequested(const MoreFrom &more);
+    void lookRequested(const LookFor &look);
 
 protected:
     bool event(QEvent *event) override;
@@ -115,14 +117,17 @@ private:
     bool isOnPicture() const;
     Ink ink() const;
 
-    int paintTitle(QPainter *painter, const QRect &area) const;
+    int paintTitle(QPainter *painter, const QRect &area, QRect *place = nullptr) const;     // place: where it is, for a click
     void paintHead(QPainter &painter) const;
     void paintGround(QPainter &painter) const;
     void paintArt(QPainter &painter) const;
     void paintFacts(QPainter &painter, int width) const;
     void paintParts(QPainter &painter, int width) const;
     int factHeight(const AboutFacts::Fact &fact, int width) const;
-    int factAt(const QPoint &pos) const;                // in the facts' own coordinates
+    int factAt(const QPoint &pos, int *spot = nullptr) const;       // in the facts' own coordinates
+    // What a click there looks for, in the panel's own coordinates or in the list's
+    LookFor lookAt(const QPoint &pos, int *place = nullptr) const;
+    int partAt(const QPoint &pos) const;
     void openLink(const AboutFacts::Fact &fact, const QPoint &globalPos);
     void showStory(const QPoint &globalPos);
 
@@ -150,8 +155,11 @@ private:
     QRect m_partsTitleRect;
     mutable QRect m_storyRect;
     mutable bool m_isStoryCut = false;
-    mutable QRect m_byRect;
-    bool m_isByHovered = false;
+    mutable QRect m_titleRect;
+    mutable QList<QRect> m_secondRects;     // of the names in the second line
+    int m_hoveredPlace = -1;                // 0: the title, 1: the heading of the list, 2 and up: names in the second line
+    int m_hoveredPart = -1;
+    int m_hoveredSpot = -1;                 // of the fact below
     QList<Column> m_columns;
     int m_columnWidth = 0;
     int m_hovered = -1;

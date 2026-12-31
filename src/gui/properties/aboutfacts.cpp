@@ -107,6 +107,37 @@ namespace
         return list.join(between);
     }
 
+    // Names next to each other, and each of them leads to more of theirs
+    struct Names
+    {
+        QString text;
+        QList<Spot> spots;
+    };
+
+    template <typename Look>
+    Names namesOf(const QJsonValue &value, const int most, const Look &look)
+    {
+        QStringList list;
+        if (value.isString())
+            list.append(value.toString());
+        const QJsonArray all = value.toArray();
+        for (const QJsonValue &one : all)
+        {
+            if (list.size() < most)
+                list.append(one.toString());
+        }
+        list.removeAll(QString());
+        Names names;
+        for (const QString &name : asConst(list))
+        {
+            if (!names.text.isEmpty())
+                names.text += u", "_s;
+            names.spots.append({.from = static_cast<int>(names.text.size()), .length = static_cast<int>(name.size()), .look = look(name)});
+            names.text += name;
+        }
+        return names;
+    }
+
     // "2 hr 49 min", "58 min"
     QString longTime(const qint64 seconds)
     {
@@ -494,6 +525,24 @@ Head AboutFacts::headOf(const BitTorrent::Torrent *torrent, const QJsonObject &a
     const QJsonObject episode = about[u"episode"].toObject();
     const QString by = isAlbum ? u"artist"_s : (isAudiobook || isBook) ? u"author"_s : isGame ? u"developer"_s : QString();
 
+    // ---- where a click on a name leads
+    const QStringList quality = LookFor::qualityOf(release, torrent->name());
+    const QString maker = joined(about[by], 1).isEmpty() ? names.artist : joined(about[by], 1);
+    const auto ofMaker = [&](const QString &name) { return LookFor {.pattern = LookFor::plain(maker + u' ' + name), .name = name, .quality = quality}; };
+    if (!text(u"title"_s).isEmpty() || !names.title.isEmpty())
+    {
+        if (isShow)
+            head.titleLook = LookFor::show(head.title, -1, -1, {}, quality);
+        else if (kind == u"artist")
+            head.titleLook = {.pattern = LookFor::plain(head.title), .name = head.title, .quality = quality};
+        else if (!by.isEmpty() && !isGame)
+            head.titleLook = ofMaker(head.title);
+        else if (isGame)
+            head.titleLook = {.pattern = LookFor::plain(head.title), .name = head.title, .quality = {}};
+        else if (kind == u"movie" || (names.kind == Media::Video))
+            head.titleLook = LookFor::movie(head.title, ((number(u"year"_s) > 0) ? number(u"year"_s) : names.year), quality);
+    }
+
     // ---- the second line
     if (isShow)
     {
@@ -510,24 +559,35 @@ Head AboutFacts::headOf(const BitTorrent::Torrent *torrent, const QJsonObject &a
             else if (names.season > 0)
                 place = tr("Season %1").arg(season);
         }
-        head.second = QStringList {place, (isShown(u"episode"_s) ? episode[u"name"].toString() : QString())}.join(DOT);
-        if (head.second.startsWith(DOT))
-            head.second.remove(0, DOT.size());
-        if (head.second.endsWith(DOT))
-            head.second.chop(DOT.size());
+        head.second = place;
+        if (!place.isEmpty() && (season > 0) && (names.lastSeason <= names.season))
+            head.secondSpots.append({.from = 0, .length = static_cast<int>(place.size()), .look = LookFor::show(head.title, season, -1, {}, quality)});
+        if (const QString name = isShown(u"episode"_s) ? episode[u"name"].toString() : QString(); !name.isEmpty())
+        {
+            if (!head.second.isEmpty())
+                head.second += DOT;
+            if ((season > 0) && (names.episode >= 0))
+                head.secondSpots.append({.from = static_cast<int>(head.second.size()), .length = static_cast<int>(name.size())
+                    , .look = LookFor::show(head.title, season, names.episode, name, quality)});
+            head.second += name;
+        }
     }
     else if (!by.isEmpty() && isShown(by))
     {
-        head.second = joined(about[by], 3);
-        if (head.second.isEmpty() && !isGame)
-            head.second = names.artist;
-        head.by = joined(about[by], 1);
-        if (head.by.isEmpty())
-            head.by = head.second;
         if (kind == u"artist")
         {
             head.second = tr("Discography");
-            head.by.clear();
+        }
+        else
+        {
+            const QJsonValue whom = (joined(about[by], 1).isEmpty() && !isGame) ? QJsonValue(names.artist) : about[by];
+            Names makers = namesOf(whom, 3, [&quality, isGame](const QString &name)
+            {
+                return LookFor {.pattern = LookFor::plain(name), .name = name, .quality = (isGame ? QStringList() : quality)};
+            });
+            head.second = makers.text;
+            head.secondSpots = makers.spots;
+            head.isByName = !makers.text.isEmpty();
         }
     }
 
@@ -582,7 +642,7 @@ Head AboutFacts::headOf(const BitTorrent::Torrent *torrent, const QJsonObject &a
                 head.parts.append({.number = {}, .name = tr("Disc %1").arg(disc), .detail = {}, .isHeading = true});
             }
             head.parts.append({.number = QString::number(track[u"number"].toInt()), .name = track[u"name"].toString(), .detail = clock(track[u"length"].toInt())
-                , .more = track[u"artist"].toString()});
+                , .more = track[u"artist"].toString(), .look = ofMaker(track[u"name"].toString())});
             length += track[u"length"].toInt();
         }
         head.partsTitle = (tracks.size() == 1) ? tr("1 Song") : tr("%1 Songs").arg(tracks.size());
@@ -601,15 +661,18 @@ Head AboutFacts::headOf(const BitTorrent::Torrent *torrent, const QJsonObject &a
             {
                 season = one[u"season"].toInt();
                 ++seasons;
-                head.parts.append({.number = {}, .name = tr("Season %1").arg(season), .detail = {}, .isHeading = true});
+                head.parts.append({.number = {}, .name = tr("Season %1").arg(season), .detail = {}, .isHeading = true
+                    , .look = LookFor::show(head.title, season, -1, {}, quality)});
             }
             const int n = one[u"number"].toInt();
             const int minutes = one[u"runtime"].toInt();
             head.parts.append({.number = QString::number(n), .name = one[u"name"].toString(), .detail = (minutes > 0) ? longTime(60 * minutes) : dayText(one[u"aired"].toString())
-                , .isMain = ((names.episode >= 0) && (n >= names.episode) && (n <= std::max(names.episode, names.lastEpisode)))});
+                , .isMain = ((names.episode >= 0) && (n >= names.episode) && (n <= std::max(names.episode, names.lastEpisode)))
+                , .look = LookFor::show(head.title, season, n, one[u"name"].toString(), quality)});
         }
         head.partsTitle = (areSeveral ? tr("%1 Seasons").arg(seasons) : (first > 0) ? tr("Season %1").arg(first) : tr("Specials"))
             + DOT + ((episodes.size() == 1) ? tr("1 Episode") : tr("%1 Episodes").arg(episodes.size()));
+        head.partsLook = areSeveral ? head.titleLook : LookFor::show(head.title, first, -1, {}, quality);
     }
     else if (isAlbum || isAudiobook)
     {
@@ -637,25 +700,43 @@ QList<Fact> AboutFacts::factsOf(const BitTorrent::Torrent *torrent, const QJsonO
             facts.append({.key = key, .label = label, .text = value.trimmed(), .link = link, .lines = lines});
     };
 
+    const QStringList quality = LookFor::qualityOf(release, torrent->name());
+    const auto addNames = [&](const QString &key, const QString &label, const QJsonValue &value, const int most, const bool isPerson, const int lines = 2)
+    {
+        const Names names = namesOf(value, most, [&quality, isPerson](const QString &name)
+        {
+            return isPerson ? LookFor::person(name, quality) : LookFor {.pattern = LookFor::plain(name), .name = name, .quality = quality};
+        });
+        const qsizetype before = facts.size();
+        add(key, label, names.text, {}, lines);
+        if (facts.size() > before)
+            facts.last().spots = names.spots;
+    };
+
     // ---- about it. What's in the lines at the top isn't said twice
-    add(u"director"_s, tr("Director"), joined(about[u"director"], 3));
-    add(u"creator"_s, tr("Created By"), joined(about[u"creator"], 3));
-    add(u"cast"_s, tr("Starring"), joined(about[u"cast"], 5), {}, 4);
-    add(u"narrator"_s, tr("Narrated By"), joined(about[u"narrator"], 3));
+    addNames(u"director"_s, tr("Director"), about[u"director"], 3, true);
+    addNames(u"creator"_s, tr("Created By"), about[u"creator"], 3, true);
+    addNames(u"cast"_s, tr("Starring"), about[u"cast"], 5, true, 4);
+    addNames(u"narrator"_s, tr("Narrated By"), about[u"narrator"], 3, false);
     if (const QString series = text(u"series"_s); !series.isEmpty())
+    {
+        const qsizetype before = facts.size();
         add(u"series"_s, tr("Series"), (text(u"part"_s).isEmpty() ? series : tr("%1, Book %2").arg(series, text(u"part"_s))));
+        if (facts.size() > before)
+            facts.last().spots.append({.from = 0, .length = static_cast<int>(series.size()), .look = {.pattern = LookFor::plain(series), .name = series, .quality = quality}});
+    }
     if (const int track = about[u"track"].toInt(); (kind == u"song") && (track > 0))
         add(u"parts"_s, tr("Track"), ((about[u"count"].toInt() > 0) ? tr("%1 of %2").arg(QString::number(track), QString::number(about[u"count"].toInt())) : QString::number(track)));
-    add(u"label"_s, tr("Label"), text(u"label"_s));
-    add(u"publisher"_s, tr("Publisher"), text(u"publisher"_s));
-    add(u"writer"_s, tr("Writer"), joined(about[u"writer"], 3));
+    addNames(u"label"_s, tr("Label"), about[u"label"], 1, false);
+    addNames(u"publisher"_s, tr("Publisher"), about[u"publisher"], 1, false);
+    addNames(u"writer"_s, tr("Writer"), about[u"writer"], 3, true);
     const QString released = text(u"out"_s).isEmpty() ? dayText(text(u"released"_s)) : text(u"out"_s);
     // for a game the day says more than the year
     if (kind != u"game")
         add(u"released"_s, tr("Released"), released);
     else if (isShown(u"released"_s) || isShown(u"year"_s))
         facts.append({.key = u"released"_s, .label = tr("Released"), .text = released, .link = {}});
-    add(u"studio"_s, (kind == u"show") ? tr("Network") : tr("Studio"), (text(u"network"_s).isEmpty() ? joined(about[u"studio"], 2) : text(u"network"_s)));
+    addNames(u"studio"_s, ((kind == u"show") ? tr("Network") : tr("Studio")), about[(text(u"network"_s).isEmpty() ? u"studio"_s : u"network"_s)], 2, true);
     add(u"status"_s, tr("Status of the Show"), text(u"status"_s));
     add(u"country"_s, tr("Country"), joined(about[u"country"], 3));
     add(u"language"_s, tr("Language"), joined(about[u"language"], 3));

@@ -41,6 +41,8 @@
 #include "base/path.h"
 #include "base/profile.h"
 #include "base/preferences.h"
+#include "shell/shellstyle.h"
+#include "shell/symbols.h"
 #include "uithemecommon.h"
 
 #ifdef Q_OS_WIN
@@ -97,6 +99,12 @@ UIThemeManager::UIThemeManager()
         if (!QApplication::setStyle(styleName))
             LogMsg(tr("Set app style failed. Unknown style: \"%1\"").arg(styleName), Log::WARNING);
     }
+#ifdef Q_OS_MACOS
+    else if (!m_useCustomTheme)
+    {
+        ShellStyle::install();
+    }
+#endif
 
 #ifdef QBT_HAS_COLORSCHEME_OPTION
     applyColorScheme();
@@ -191,6 +199,10 @@ void UIThemeManager::onColorSchemeChanged()
     emit themeChanged();
 
     // workaround to refresh styled controls once color scheme is changed
+#ifdef Q_OS_MACOS
+    if (!m_useCustomTheme)
+        return ShellStyle::install();
+#endif
     QApplication::setStyle(QApplication::style()->name());
 }
 
@@ -201,6 +213,18 @@ QIcon UIThemeManager::getIcon(const QString &iconId, [[maybe_unused]] const QStr
     const auto iter = icons.find(iconId);
     if (iter != icons.end())
         return *iter;
+
+#ifdef Q_OS_MACOS
+    // Dio: the system's own symbols, which follow light and dark by themselves
+    if (!m_useCustomTheme)
+    {
+        if (const QIcon icon = Symbols::ofTheme(iconId); !icon.isNull())
+        {
+            icons[iconId] = icon;
+            return icon;
+        }
+    }
+#endif
 
 #if (defined(Q_OS_UNIX) && !defined(Q_OS_MACOS))
     // Don't cache system icons because users might change them at run time
@@ -269,7 +293,7 @@ QPixmap UIThemeManager::getScaledPixmap(const QString &iconId, const int height)
 
     Q_ASSERT(height > 0);
 
-    const QString cacheKey = iconId + u'@' + QString::number(height);
+    const QString cacheKey = iconId + u'@' + QString::number(height) + (isDarkTheme() ? u"d"_s : u"l"_s);
 
     QPixmap pixmap;
     if (!QPixmapCache::find(cacheKey, &pixmap))

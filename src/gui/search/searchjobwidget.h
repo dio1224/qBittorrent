@@ -65,6 +65,11 @@ class PicturePane;
 class Sample;
 class SearchHandler;
 class SearchSortModel;
+class EmptyState;
+class Pill;
+class Popover;
+class Shelf;
+struct LookFor;
 struct Picture;
 struct SearchResult;
 
@@ -107,6 +112,10 @@ public:
     QList<SearchResult> searchResults() const;
     Status status() const;
     int visibleResultsCount() const;
+    int totalResultsCount() const;
+    bool hasSelection() const;
+    void downloadSelected();
+    QString searchTip() const;          // which searches were made, what couldn't be read
     LineEdit *lineEditSearchResultsFilter() const;
 
     // Runs several site searches into this tab: the typed search, the search with
@@ -117,6 +126,9 @@ public:
     // Only what's from this group or person, about this. Before runSearches()
     void setOnlyFrom(const MoreFrom &more);
     MoreFrom onlyFrom() const;
+    // The search is for somebody: their films and shows stand above the results
+    void setPerson(const QString &name);
+    QString person() const;
     // What else there is from the ones who made a result, by its row in the list as it came
     QList<std::pair<QString, MoreFrom>> moreOf(int row) const;
     // The synonym list or duplicate merging changed
@@ -145,6 +157,8 @@ signals:
     void refreshRequested();
     void filtersChanged();
     void moreRequested(const MoreFrom &more);
+    void lookRequested(const LookFor &look);
+    void selectionChanged();
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
@@ -221,6 +235,10 @@ private:
     void stopDetailsLookup();
     bool addDetails(int row, const QJsonObject &details, const QString &page);
     void updateResultsCount();
+    void createLimits();
+    void updateLimits();
+    void updateEmptyState();
+    void placeEmptyState();
 
     // Pictures and samples. A row is one of the source model here
     void createPictures();
@@ -280,6 +298,7 @@ private:
     QHash<QString, QList<int>> m_rowsByNameKey;  // first 20 chars of the normalized name
     QHash<QString, QString> m_titles;           // normalized -> as it's written in this tab
     MoreFrom m_onlyFrom;
+    Shelf *m_shelf = nullptr;
     QHash<QString, QStringList> m_sitesOf;      // query -> plugins
     QString m_uploaderWanted;                   // the page that is read to find out who it is
     QObject m_uploaderAsk;                      // wants that page
@@ -289,6 +308,10 @@ private:
     bool m_retrying = false;
     bool m_applyingSort = false;
     bool m_siteStatusCounted = false;
+    Popover *m_limits = nullptr;
+    Pill *m_limitsPill = nullptr;
+    EmptyState *m_empty = nullptr;
+    Pill *m_clearButton = nullptr;
     QFrame *m_siteStatusBar = nullptr;
     QLabel *m_siteStatusLabel = nullptr;
     QPushButton *m_retrySitesButton = nullptr;

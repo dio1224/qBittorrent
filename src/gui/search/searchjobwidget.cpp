@@ -40,6 +40,7 @@
 #include <QSpinBox>
 #include <QDesktopServices>
 #include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -84,13 +85,16 @@
 #include "gui/pictures/picturerow.h"
 #include "gui/pictures/pictures.h"
 #include "gui/pictures/sample.h"
+#include "gui/shell/controls.h"
 #include "gui/uithememanager.h"
 #include "dioextrasmenu.h"
 #include "listing.h"
+#include "lookfor.h"
 #include "plexlibrary.h"
 #include "searchfilterbuilder.h"
 #include "searchsynonyms.h"
 #include "searchsortmodel.h"
+#include "shelf.h"
 #include "ui_searchjobwidget.h"
 
 namespace
@@ -412,7 +416,7 @@ namespace
         {
             QSize size = QStyledItemDelegate::sizeHint(option, index);
             if ((index.column() == SearchSortModel::NAME) && Pictures::instance()->isEnabled())
-                size = {(size.width() + m_pictures->box().width() + 16), PictureRow::height(m_pictures->box())};
+                size = {(size.width() + m_pictures->box().width() + 24), PictureRow::height(m_pictures->box())};
             return size;
         }
 
@@ -550,15 +554,24 @@ SearchJobWidget::SearchJobWidget(const QString &id, IGUIApplication *app, QWidge
     m_lineEditSearchResultsFilter->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_lineEditSearchResultsFilter, &QWidget::customContextMenuRequested, this, &SearchJobWidget::showFilterContextMenu);
     connect(m_lineEditSearchResultsFilter, &LineEdit::textUpdated, this, &SearchJobWidget::filterSearchResults);
-    m_ui->horizontalLayout->insertWidget(0, m_lineEditSearchResultsFilter);
+    m_lineEditSearchResultsFilter->setProperty("capsule", true);
+    m_lineEditSearchResultsFilter->setFixedSize(210, 28);
 
     // Extra filter rules for just this tab's results, on top of the search's rules
     m_resultsFilterBuilder = new SearchFilterBuilder(this, SearchFilterBuilder::Mode::Results);
-    m_ui->verticalLayout->insertWidget(1, m_resultsFilterBuilder);
-    auto *addResultsFilter = new QPushButton(UIThemeManager::instance()->getIcon(u"list-add"_s), tr("Filter"), this);
-    addResultsFilter->setToolTip(tr("Add filter rules for these results only"));
-    connect(addResultsFilter, &QPushButton::clicked, m_resultsFilterBuilder, &SearchFilterBuilder::addEmptyRow);
-    m_ui->horizontalLayout->insertWidget(1, addResultsFilter);
+    m_resultsFilterBuilder->addWidget(m_lineEditSearchResultsFilter, true);
+    createLimits();
+    auto *head = new QWidget(this);
+    auto *headLayout = new QVBoxLayout(head);
+    headLayout->setContentsMargins(14, 6, 14, 10);
+    headLayout->setSpacing(8);
+    headLayout->addWidget(m_resultsFilterBuilder);
+    m_ui->resultsLbl->setParent(head);
+    m_ui->resultsLbl->setForegroundRole(QPalette::PlaceholderText);
+    headLayout->addWidget(m_ui->resultsLbl);
+    m_ui->verticalLayout->setContentsMargins(0, 0, 0, 0);
+    m_ui->verticalLayout->setSpacing(0);
+    m_ui->verticalLayout->insertWidget(0, head);
     connect(m_resultsFilterBuilder, &SearchFilterBuilder::rulesChanged, this, [this]()
     {
         m_proxyModel->setLocalFilterRules(m_resultsFilterBuilder->rules(), m_resultsFilterBuilder->matchAll());
@@ -568,10 +581,9 @@ SearchJobWidget::SearchJobWidget(const QString &id, IGUIApplication *app, QWidge
     connect(m_resultsFilterBuilder, &SearchFilterBuilder::searchAgainRequested, this, &SearchJobWidget::refreshRequested);
 
     // Sites that failed in this tab's searches, with fixes
-    m_siteStatusBar = new QFrame(this);
-    m_siteStatusBar->setFrameShape(QFrame::StyledPanel);
+    m_siteStatusBar = new Banner(this);
     auto *statusLayout = new QHBoxLayout(m_siteStatusBar);
-    statusLayout->setContentsMargins(8, 4, 8, 4);
+    statusLayout->setContentsMargins(12, 8, 10, 8);
     auto *statusIcon = new QLabel(m_siteStatusBar);
     statusIcon->setPixmap(UIThemeManager::instance()->getIcon(u"dialog-warning"_s).pixmap(16, 16));
     statusLayout->addWidget(statusIcon);
@@ -613,7 +625,7 @@ SearchJobWidget::SearchJobWidget(const QString &id, IGUIApplication *app, QWidge
     });
     statusLayout->addWidget(m_turnOffButton);
     m_siteStatusBar->hide();
-    m_ui->verticalLayout->insertWidget(2, m_siteStatusBar);
+    headLayout->addWidget(m_siteStatusBar);
 
     connect(PlexLibrary::instance(), &PlexLibrary::indexChanged, this, &SearchJobWidget::updateAllPlexColumns);
 
@@ -737,6 +749,21 @@ int SearchJobWidget::visibleResultsCount() const
     return m_proxyModel->rowCount();
 }
 
+int SearchJobWidget::totalResultsCount() const
+{
+    return m_searchListModel->rowCount();
+}
+
+bool SearchJobWidget::hasSelection() const
+{
+    return m_ui->resultsBrowser->selectionModel()->hasSelection();
+}
+
+void SearchJobWidget::downloadSelected()
+{
+    downloadTorrents();
+}
+
 LineEdit *SearchJobWidget::lineEditSearchResultsFilter() const
 {
     return m_lineEditSearchResultsFilter;
@@ -753,6 +780,24 @@ void SearchJobWidget::setOnlyFrom(const MoreFrom &more)
 MoreFrom SearchJobWidget::onlyFrom() const
 {
     return m_onlyFrom;
+}
+
+void SearchJobWidget::setPerson(const QString &name)
+{
+    delete std::exchange(m_shelf, nullptr);
+    if (name.isEmpty())
+        return;
+    m_shelf = new Shelf(name, this);
+    m_ui->verticalLayout->insertWidget(0, m_shelf);
+    connect(m_shelf, &Shelf::picked, this, [this](const QString &title, const int year, const bool isShow)
+    {
+        emit lookRequested(isShow ? LookFor::show(title, -1, -1, {}, filterWords()) : LookFor::movie(title, year, filterWords()));
+    });
+}
+
+QString SearchJobWidget::person() const
+{
+    return m_shelf ? m_shelf->person() : QString();
 }
 
 QList<std::pair<QString, MoreFrom>> SearchJobWidget::moreOf(const int row) const
@@ -968,6 +1013,7 @@ void SearchJobWidget::setStatus(const Status value)
         return;
 
     m_status = value;
+    updateEmptyState();
     setStatusTip(statusText(value));
     emit statusChanged();
 }
@@ -1009,23 +1055,132 @@ void SearchJobWidget::addTorrentToSession(const QString &source, const AddTorren
     app()->addTorrentManager()->addTorrent(source, {}, option);
 }
 
+// Seeds, size and where the words have to be: behind one button that says what's set
+void SearchJobWidget::createLimits()
+{
+    m_limits = new Popover(this);
+    auto *form = new QGridLayout;
+    form->setHorizontalSpacing(10);
+    form->setVerticalSpacing(10);
+    m_limits->content()->addLayout(form);
+    const auto addLine = [this, form](const int row, const QString &name, const QList<QWidget *> &widgets)
+    {
+        auto *label = new QLabel(name, m_limits);
+        form->addWidget(label, row, 0, Qt::AlignRight);
+        auto *line = new QHBoxLayout;
+        line->setSpacing(6);
+        for (QWidget *widget : widgets)
+        {
+            widget->setParent(m_limits);
+            line->addWidget(widget);
+            widget->show();
+        }
+        line->addStretch();
+        form->addLayout(line, row, 1);
+    };
+    addLine(0, tr("Seeds"), {m_ui->minSeeds, m_ui->label_4, m_ui->maxSeeds});
+    addLine(1, tr("Size"), {m_ui->minSize, m_ui->minSizeUnit, m_ui->label_2, m_ui->maxSize, m_ui->maxSizeUnit});
+    addLine(2, tr("The words are in"), {m_ui->filterMode});
+    for (QWidget *widget : {static_cast<QWidget *>(m_ui->label), static_cast<QWidget *>(m_ui->label_3), static_cast<QWidget *>(m_ui->label_5)})
+        widget->hide();
+
+    m_limitsPill = new Pill(tr("Seeds and Size"), u"slider.horizontal.3"_s, this);
+    m_limitsPill->setObjectName(u"limitsPill"_s);
+    m_limitsPill->setArrow(true);
+    m_resultsFilterBuilder->addWidget(m_limitsPill);
+    connect(m_limitsPill, &QAbstractButton::clicked, this, [this] { m_limits->popUp(m_limitsPill); });
+    connect(m_limitsPill, &Pill::closeClicked, this, [this]
+    {
+        m_ui->minSeeds->setValue(0);
+        m_ui->maxSeeds->setValue(m_ui->maxSeeds->minimum());
+        m_ui->minSize->setValue(0);
+        m_ui->maxSize->setValue(m_ui->maxSize->minimum());
+    });
+}
+
+void SearchJobWidget::updateLimits()
+{
+    if (!m_limitsPill)
+        return;
+    const auto range = [](const QString &least, const QString &most)
+    {
+        return most.isEmpty() ? (least.isEmpty() ? QString() : (u"\u2265 "_s + least)) : least.isEmpty() ? (u"\u2264 "_s + most) : u"%1\u2013%2"_s.arg(least, most);
+    };
+    const auto number = [](const QSpinBox *box) { return (box->value() > 0) ? QString::number(box->value()) : QString(); };
+    const auto sized = [](const QDoubleSpinBox *box, const QComboBox *unit) { return (box->value() > 0) ? (QString::number(box->value()) + u' ' + unit->currentText()) : QString(); };
+    const QString seeds = range(number(m_ui->minSeeds), number(m_ui->maxSeeds));
+    const QString size = range(sized(m_ui->minSize, m_ui->minSizeUnit), sized(m_ui->maxSize, m_ui->maxSizeUnit));
+    QStringList facts;
+    if (!seeds.isEmpty())
+        facts.append(tr("%1 Seeds").arg(seeds));
+    if (!size.isEmpty())
+        facts.append(size);
+    m_limitsPill->setText(facts.isEmpty() ? tr("Seeds and Size") : facts.join(u" \u00B7 "_s));
+    m_limitsPill->setOn(!facts.isEmpty());
+    m_limitsPill->setClosable(!facts.isEmpty());
+}
+
+// What stands in the middle when there's nothing to list
+void SearchJobWidget::updateEmptyState()
+{
+    if (!m_searchListModel || !m_proxyModel)
+        return;
+    const int total = m_searchListModel->rowCount();
+    const int shown = m_proxyModel->rowCount();
+    const bool isEmpty = (shown == 0) && ((m_status != Status::Ready) || (total > 0));
+    if (!isEmpty)
+    {
+        if (m_empty)
+            m_empty->hide();
+        return;
+    }
+    if (!m_empty)
+    {
+        m_empty = new EmptyState(u"magnifyingglass"_s, {}, {}, m_ui->resultsBrowser);
+        m_clearButton = new Pill(tr("Clear Filters"), {}, m_empty);
+        m_empty->addButton(m_clearButton);
+        connect(m_clearButton, &QAbstractButton::clicked, this, [this]
+        {
+            m_resultsFilterBuilder->setRows({}, true);
+            m_lineEditSearchResultsFilter->clear();
+            emit m_limitsPill->closeClicked();
+        });
+    }
+    const bool isBusy = (m_status == Status::Ongoing);
+    m_clearButton->setVisible(!isBusy && (total > 0));
+    m_empty->setBusy(isBusy);
+    if (isBusy)
+        m_empty->setTexts(tr("Searching"), ((total > 0) ? tr("%1 found so far, none of them fits the filters").arg(total) : tr("Asking %1 sites").arg(m_askedPlugins.size())));
+    else if (total > 0)
+        m_empty->setTexts(tr("Nothing Fits the Filters"), tr("%1 results are hidden. Take a filter away to see more.").arg(total));
+    else if (m_status == Status::Error)
+        m_empty->setTexts(tr("The Search Didn\u2019t Work"), tr("None of the sites answered. Try it again in a moment."));
+    else
+        m_empty->setTexts(tr("No Results for \u201C%1\u201D").arg(m_shelf ? m_shelf->person() : m_searchPattern), tr("Check the spelling, or search for fewer words."));
+    placeEmptyState();
+    m_empty->show();
+    m_empty->raise();
+}
+
+void SearchJobWidget::placeEmptyState()
+{
+    if (m_empty)
+        m_empty->setGeometry(m_ui->resultsBrowser->rect().adjusted(0, m_ui->resultsBrowser->header()->height(), 0, 0));
+}
+
+QString SearchJobWidget::searchTip() const
+{
+    return m_ui->resultsLbl->toolTip();
+}
+
 void SearchJobWidget::updateResultsCount()
 {
     const int totalResults = m_searchListModel->rowCount();
     const int filteredResults = m_proxyModel->rowCount();
-    if (m_queries.size() > 1)
-    {
-        m_ui->resultsLbl->setText(tr("Results (showing <i>%1</i> out of <i>%2</i>, from %3 searches%4):")
-                                  .arg(filteredResults).arg(totalResults).arg(m_queries.size())
-                                  .arg(((filteredResults == 0) && (totalResults > 0)) ? tr("; none match the filters") : QString()));
-    }
-    else
-    {
-        m_ui->resultsLbl->setText(tr("Results (showing <i>%1</i> out of <i>%2</i>):", "i.e: Search results")
-                                  .arg(filteredResults).arg(totalResults));
-    }
-    if (!m_detailsStatus.isEmpty())
-        m_ui->resultsLbl->setText(m_ui->resultsLbl->text().chopped(1) + u" \u00B7 "_s + m_detailsStatus + u':');
+    // how many there are is said in the title
+    m_ui->resultsLbl->setText(m_detailsStatus);
+    m_ui->resultsLbl->setVisible(!m_detailsStatus.isEmpty());
+    updateEmptyState();
     QStringList tip;
     if (!m_detailsFailures.isEmpty())
         tip.append(tr("Pages that couldn't be read:") + u'\n' + m_detailsFailures.join(u'\n'));
@@ -1065,11 +1220,13 @@ void SearchJobWidget::updateSeedsFilter()
     // we update size and seeds filter parameters in the model even if they are disabled
     m_proxyModel->setSeedsFilter(m_ui->minSeeds->value(), m_ui->maxSeeds->value());
 
+    updateLimits();
     updateResultsCount();
 }
 
 void SearchJobWidget::updateSizeFilter()
 {
+    updateLimits();
     // we update size and seeds filter parameters in the model even if they are disabled
     m_proxyModel->setSizeFilter(sizeInBytes(m_ui->minSize->value(), static_cast<SizeUnit>(m_ui->minSizeUnit->currentIndex()))
         , sizeInBytes(m_ui->maxSize->value(), static_cast<SizeUnit>(m_ui->maxSizeUnit->currentIndex())));
@@ -2558,6 +2715,7 @@ void SearchJobWidget::createPictures()
         showViewer(true);
         m_viewer->setCurrent(picture);
     });
+    connect(list->selectionModel(), &QItemSelectionModel::selectionChanged, this, &SearchJobWidget::selectionChanged);
     connect(list->selectionModel(), &QItemSelectionModel::currentChanged, this, [this](const QModelIndex &current)
     {
         if (current.isValid() && m_storeViewerShown.get(false) && Pictures::instance()->isEnabled())
@@ -3099,6 +3257,8 @@ void SearchJobWidget::hideEvent(QHideEvent *event)
 
 bool SearchJobWidget::eventFilter(QObject *watched, QEvent *event)
 {
+    if ((watched == m_ui->resultsBrowser) && (event->type() == QEvent::Resize))
+        placeEmptyState();
     if ((watched == m_ui->resultsBrowser) && (event->type() == QEvent::KeyPress) && Pictures::instance()->isEnabled())
     {
         const auto *key = static_cast<QKeyEvent *>(event);

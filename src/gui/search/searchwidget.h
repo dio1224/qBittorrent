@@ -38,14 +38,18 @@
 #include "base/utils/thread.h"
 #include "gui/guiapplicationcomponent.h"
 
+class QAction;
 class QEvent;
+class QMenu;
 class QObject;
 class QStringListModel;
 
 class QJsonObject;
 class ListViews;
 class SearchFilterBuilder;
+class StartPage;
 class SearchJobWidget;
+struct LookFor;
 struct MoreFrom;
 
 namespace Ui
@@ -65,19 +69,44 @@ public:
     void giveFocusToSearchInput();
     // More from the same group or uploader, in a tab of its own
     void showMore(const MoreFrom &more);
+    // A show, an episode, a person, in a tab of its own
+    void lookFor(const LookFor &look);
+
+    // The searches that are open, for the sidebar
+    struct Tab
+    {
+        QString id;
+        QString pattern;
+        int shown = 0;
+        int total = 0;
+        bool isBusy = false;
+        bool isPerson = false;
+        QString tip;
+    };
+    QList<Tab> tabs() const;
+    QString currentTab() const;             // none: a new search is being typed
+    void showTab(const QString &id);        // none: for a new one
+    void closeTab(const QString &id);
+    void showTabMenu(const QString &id);
+    // As if it had been typed on the page for a new search
+    void search(const QString &pattern);
+    QStringList recent() const;
+    QList<QAction *> tabActions() const;    // download, again or stop, close: for the menu bar and the toolbar
+    QMenu *extrasMenu() const;
+    void pluginsButtonClicked();
     // How the results of the tab that's open are shown; none when there's no tab
     ListViews *currentViews() const;
 
 signals:
     void searchFinished(bool failed);
     void currentViewsChanged();
+    void tabsChanged();
 
 private:
     bool eventFilter(QObject *object, QEvent *event) override;
 
     void onPreferencesChanged();
 
-    void pluginsButtonClicked();
     void searchButtonClicked();
     void stopButtonClicked();
     void searchTextEdited(const QString &text);
@@ -89,6 +118,7 @@ private:
     void closeAllTabs();
     void refreshTab(SearchJobWidget *searchJobWidget);
     SearchJobWidget *openMore(const MoreFrom &more);
+    SearchJobWidget *openLook(const LookFor &look);
     // Either an ordinary search, or only what somebody put out when that's what the tab is for
     void runTab(SearchJobWidget *tab, const QString &pattern, const QStringList &words, const QString &category, const QStringList &plugins) const;
     // The site searches for one search: with the filter's words, as typed, and synonym variants
@@ -97,6 +127,7 @@ private:
     static void forgetTabFilters(const QString &tabID);
     void applySearchOptionsToTabs();
     void showTabMenu(int index);
+    void updateTabActions();
 
     void selectMultipleBox(int index);
     void toggleFocusBetweenLineEdits();
@@ -124,8 +155,14 @@ private:
     Ui::SearchWidget *m_ui = nullptr;
     QPointer<SearchJobWidget> m_currentSearchTab; // Selected tab
     bool m_isNewQueryString = false;
+    bool m_isNewSearch = false;     // the page for one is shown, though there are tabs
+    QAction *m_downloadAction = nullptr;
+    QAction *m_refreshAction = nullptr;
+    QAction *m_closeAction = nullptr;
     QHash<QString, SearchJobWidget *> m_tabWidgets;
     SearchFilterBuilder *m_filterBuilder = nullptr;
+    StartPage *m_startPage = nullptr;
+    QMenu *m_extrasMenu = nullptr;
 
     bool m_storeOpenedTabs = false;
     bool m_storeOpenedTabsResults = false;

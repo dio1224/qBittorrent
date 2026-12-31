@@ -557,7 +557,10 @@ QVariant TransferListModel::data(const QModelIndex &index, const int role) const
     {
     case Qt::ForegroundRole:
         if (m_useTorrentStatesColors)
-            return m_stateThemeColors.value(torrent->state());
+        {
+            if (const QColor color = m_stateThemeColors.value(torrent->state()); color.isValid())
+                return color;
+        }
         break;
     case Qt::DisplayRole:
         return displayValue(torrent, index.column());

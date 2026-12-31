@@ -142,6 +142,8 @@ public:
     // ---- What a download is, for Titles: the script knows that, too
 
     void askAbout(const QString &key, const QString &name, const QString &kind, const QStringList &files);
+    // The films and shows of a person or a studio: worksKnown() follows
+    void askWorks(const QString &person);
 
     // ---- The pictures themselves
 
@@ -163,6 +165,7 @@ signals:
     void switched();
     // Nothing: nobody knows it. Not good: it couldn't be asked
     void aboutKnown(const QString &key, const QJsonObject &about, bool isGood);
+    void worksKnown(const QString &person, const QJsonArray &works);
 
 private:
     struct Wanted

@@ -32,6 +32,8 @@
 #include <QString>
 #include <QStringList>
 
+#include "gui/search/lookfor.h"
+
 class QJsonObject;
 
 namespace BitTorrent
@@ -61,6 +63,14 @@ namespace AboutFacts
         bool isUsual = false;       // shown unless somebody takes it away
     };
 
+    // A name in a text that leads somewhere
+    struct Spot
+    {
+        int from = 0;
+        int length = 0;
+        LookFor look;
+    };
+
     // A label and what it says
     struct Fact
     {
@@ -69,6 +79,7 @@ namespace AboutFacts
         QString text;
         QString link;               // a web address, "folder:" or "user:"
         int lines = 2;              // at most
+        QList<Spot> spots;
     };
 
     // An episode, a track or a chapter
@@ -80,14 +91,17 @@ namespace AboutFacts
         QString more;               // who else plays on it
         bool isMain = false;        // the one that was downloaded
         bool isHeading = false;     // "Disc 2"
+        LookFor look;
     };
 
     // What stands at the top
     struct Head
     {
         QString title;
+        LookFor titleLook;
         QString second;             // "S2, E3 \u00B7 The Name of the Episode", the artist
-        QString by;                 // who else's works to look for: the artist, the author, the developer
+        QList<Spot> secondSpots;
+        bool isByName = false;      // the second line is whoever made it, and stands out
         QStringList facts;          // "Drama, Fantasy", "2011", "58 min"
         QString rating;
         QStringList badges;         // "4K", "DOLBY VISION"
@@ -95,6 +109,7 @@ namespace AboutFacts
         QString symbol;             // for when there's no picture
         bool isSquare = false;      // a cover, not a poster
         QString partsTitle;
+        LookFor partsLook;
         QList<Part> parts;
     };
 

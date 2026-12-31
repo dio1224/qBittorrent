@@ -32,8 +32,10 @@
 
 #include <QtSystemDetection>
 
+#include <algorithm>
 #include <utility>
 
+#include <QAction>
 #include <QCompleter>
 #include <QDebug>
 #include <QEvent>
@@ -77,6 +79,9 @@
 #include "gui/pictures/pictures.h"
 #include "gui/uithememanager.h"
 #include "dioextrasmenu.h"
+#include "lookfor.h"
+#include "gui/shell/controls.h"
+#include "gui/shell/motion.h"
 #include "morefrom.h"
 #include "naslibrary.h"
 #include "plexlibrary.h"
@@ -85,6 +90,7 @@
 #include "searchjobwidget.h"
 #include "searchpluginselectdialog.h"
 #include "searchsynonyms.h"
+#include "startpage.h"
 #include "ui_searchwidget.h"
 
 const int HISTORY_FILE_MAX_SIZE = 10 * 1024 * 1024;
@@ -114,6 +120,7 @@ const QString KEY_RESULT_UPLOADERURL = u"UploaderURL"_s;
 namespace
 {
     const QString TAB_FILTERS_KEY = u"Search/Dio/TabFilters"_s;
+    const QString TAB_PEOPLE_KEY = u"Search/Dio/TabPeople"_s;     // the ones that are for somebody
 
     class SearchHistorySortModel final : public QSortFilterProxyModel
     {
@@ -373,7 +380,11 @@ SearchWidget::SearchWidget(IGUIApplication *app, QWidget *parent)
     m_ui->setupUi(this);
 
     m_ui->stopButton->hide();
+    // the sidebar has them
+    m_ui->tabWidget->tabBar()->hide();
     m_ui->tabWidget->tabBar()->installEventFilter(this);
+    m_ui->verticalLayout_3->setContentsMargins(0, 0, 0, 0);
+    m_ui->verticalLayout_3->setSpacing(0);
 
     const QString searchPatternHint = u"<html><head/><body><p>"
         + tr("A phrase to search for.") + u"<br>"
@@ -401,7 +412,7 @@ SearchWidget::SearchWidget(IGUIApplication *app, QWidget *parent)
     iconSize.setWidth(iconSize.width() + 16);
     m_ui->tabWidget->setIconSize(iconSize);
 #endif
-    connect(m_ui->tabWidget, &QTabWidget::tabCloseRequested, this, &SearchWidget::closeTab);
+    connect(m_ui->tabWidget, &QTabWidget::tabCloseRequested, this, qOverload<int>(&SearchWidget::closeTab));
     connect(m_ui->tabWidget, &QTabWidget::currentChanged, this, &SearchWidget::currentTabChanged);
     connect(m_ui->tabWidget, &QTabWidget::currentChanged, this, &SearchWidget::saveSession);
     connect(m_ui->tabWidget->tabBar(), &QTabBar::tabMoved, this, &SearchWidget::saveSession);
@@ -437,12 +448,15 @@ SearchWidget::SearchWidget(IGUIApplication *app, QWidget *parent)
     // Fill in category combobox
     onPluginChanged();
 
-    connect(m_ui->pluginsButton, &QPushButton::clicked, this, &SearchWidget::pluginsButtonClicked);
+    m_ui->pluginsButton->hide();
+    auto *sitesButton = new Pill(tr("Search Sites\u2026"), u"puzzlepiece.extension"_s, this);
+    sitesButton->setObjectName(u"sitesButton"_s);
+    sitesButton->setToolTip(tr("Switch sites on and off, add new ones"));
+    connect(sitesButton, &QAbstractButton::clicked, this, &SearchWidget::pluginsButtonClicked);
 
     // Filters for the next search. Each results tab gets its own copy when its search
     // starts, so editing these never changes a search that's already running or done.
     m_filterBuilder = new SearchFilterBuilder(this);
-    m_ui->verticalLayout_3->insertWidget(1, m_filterBuilder);
     connect(m_filterBuilder, &SearchFilterBuilder::searchAgainRequested, this, [this]()
     {
         if (!m_ui->lineEditSearchPattern->text().trimmed().isEmpty())
@@ -457,9 +471,44 @@ SearchWidget::SearchWidget(IGUIApplication *app, QWidget *parent)
     }, Qt::QueuedConnection);
 
     // Extras: Cloudflare helper and RuTracker login for the bundled plugins
-    auto *extrasButton = new QPushButton(tr("Extras"), this);
-    extrasButton->setMenu(DioExtrasMenu::create(this, [this]() { applySearchOptionsToTabs(); }));
-    m_ui->layout2->addWidget(extrasButton);
+    m_extrasMenu = DioExtrasMenu::create(this, [this]() { applySearchOptionsToTabs(); });
+    auto *extrasButton = new Pill(tr("Extras"), u"ellipsis.circle"_s, this);
+    extrasButton->setObjectName(u"extrasButton"_s);
+    extrasButton->setMenu(m_extrasMenu);
+
+    auto *searchButton = new Pill(tr("Search"), {}, this);
+    searchButton->setProminent(true);
+    searchButton->setFixedSize(92, 42);
+    connect(searchButton, &QAbstractButton::clicked, m_ui->searchButton, &QPushButton::click);
+    m_ui->searchButton->hide();
+    m_startPage = new StartPage({.field = m_ui->lineEditSearchPattern, .button = searchButton, .categories = m_ui->comboCategory, .sites = m_ui->selectPlugin
+        , .filters = m_filterBuilder, .below = {sitesButton, extrasButton}}, this);
+    m_ui->stackedPages->addWidget(m_startPage);
+    connect(m_startPage, &StartPage::picked, this, &SearchWidget::search);
+
+    m_downloadAction = new QAction(UIThemeManager::instance()->getIcon(u"download"_s), tr("Download"), this);
+    m_downloadAction->setToolTip(tr("Download the results that are selected"));
+    connect(m_downloadAction, &QAction::triggered, this, [this]
+    {
+        if (m_currentSearchTab)
+            m_currentSearchTab->downloadSelected();
+    });
+    m_refreshAction = new QAction(tr("Search Again"), this);
+    connect(m_refreshAction, &QAction::triggered, this, [this]
+    {
+        if (!m_currentSearchTab)
+            return;
+        if (m_currentSearchTab->status() == SearchJobWidget::Status::Ongoing)
+            m_currentSearchTab->cancelSearch();
+        else
+            refreshTab(m_currentSearchTab);
+    });
+    m_closeAction = new QAction(tr("Close Search"), this);
+    connect(m_closeAction, &QAction::triggered, this, [this]
+    {
+        if (const int index = m_ui->tabWidget->currentIndex(); !m_isNewSearch && (index >= 0))
+            closeTab(index);
+    });
     QMetaObject::invokeMethod(this, [this]() { DioExtrasMenu::offerHelperSetupOnce(this); }, Qt::QueuedConnection);
     connect(m_ui->searchButton, &QPushButton::clicked, this, &SearchWidget::searchButtonClicked);
     connect(m_ui->stopButton, &QPushButton::clicked, this, &SearchWidget::stopButtonClicked);
@@ -476,12 +525,7 @@ SearchWidget::SearchWidget(IGUIApplication *app, QWidget *parent)
     connect(focusSearchHotkeyAlternative, &QShortcut::activated, this, &SearchWidget::toggleFocusBetweenLineEdits);
 
     const auto *closeTabHotkey = new QShortcut(QKeySequence::Close, this);
-    connect(closeTabHotkey, &QShortcut::activated, this, [this]()
-    {
-        const int currentIndex = m_ui->tabWidget->currentIndex();
-        if (currentIndex >= 0)
-            closeTab(currentIndex);
-    });
+    connect(closeTabHotkey, &QShortcut::activated, m_closeAction, &QAction::trigger);
 
     m_historyLength = Preferences::instance()->searchHistoryLength();
     m_storeOpenedTabs = Preferences::instance()->storeSearchJobs();
@@ -691,6 +735,9 @@ int SearchWidget::addTab(const QString &tabID, SearchJobWidget *searchJobWdget)
     connect(searchJobWdget, &SearchJobWidget::refreshRequested, this, [this, searchJobWdget]() { refreshTab(searchJobWdget); });
     connect(searchJobWdget, &SearchJobWidget::filtersChanged, this, [searchJobWdget]() { storeTabFilters(searchJobWdget); });
     connect(searchJobWdget, &SearchJobWidget::moreRequested, this, &SearchWidget::showMore);
+    connect(searchJobWdget, &SearchJobWidget::lookRequested, this, &SearchWidget::lookFor);
+    connect(searchJobWdget, &SearchJobWidget::resultsCountUpdated, this, &SearchWidget::tabsChanged);
+    connect(searchJobWdget, &SearchJobWidget::selectionChanged, this, &SearchWidget::updateTabActions);
     m_tabWidgets.insert(tabID, searchJobWdget);
     return m_ui->tabWidget->addTab(searchJobWdget, makeTabName(searchJobWdget));
 }
@@ -796,6 +843,7 @@ void SearchWidget::restoreSession()
         const QStringList saved = SettingsStorage::instance()->loadValue<QVariantMap>(TAB_FILTERS_KEY).value(tabID).toStringList();
         if (!saved.isEmpty())
             restoredTab->setSearchFilters(saved.mid(1), (saved.first() == u"1"));
+        restoredTab->setPerson(SettingsStorage::instance()->loadValue<QVariantMap>(TAB_PEOPLE_KEY).value(tabID).toString());
         addTab(tabID, restoredTab);
     });
 
@@ -813,6 +861,8 @@ void SearchWidget::restoreSession()
 
 void SearchWidget::selectActivePage()
 {
+    if (!m_startPage)
+        return;
     if (SearchPluginManager::instance()->allPlugins().isEmpty())
     {
         m_ui->stackedPages->setCurrentWidget(m_ui->emptyPage);
@@ -823,7 +873,14 @@ void SearchWidget::selectActivePage()
     }
     else
     {
-        m_ui->stackedPages->setCurrentWidget(m_ui->searchPage);
+        const bool isNew = m_isNewSearch || (m_ui->tabWidget->count() == 0);
+        QWidget *page = isNew ? static_cast<QWidget *>(m_startPage) : m_ui->searchPage;
+        if (m_ui->stackedPages->currentWidget() != page)
+        {
+            if (isNew)
+                m_startPage->setRecent(recent());
+            Motion::crossFade(m_ui->stackedPages, [this, page] { m_ui->stackedPages->setCurrentWidget(page); });
+        }
         m_ui->lineEditSearchPattern->setEnabled(true);
         m_ui->comboCategory->setEnabled(true);
         m_ui->selectPlugin->setEnabled(true);
@@ -853,7 +910,92 @@ void SearchWidget::currentTabChanged(const int index)
         m_ui->lineEditSearchPattern->setText(m_currentSearchTab->searchPattern());
 
     adjustSearchButton();
+    selectActivePage();
+    updateTabActions();
     emit currentViewsChanged();
+    emit tabsChanged();
+}
+
+QList<SearchWidget::Tab> SearchWidget::tabs() const
+{
+    QList<Tab> list;
+    for (int i = 0; i < m_ui->tabWidget->count(); ++i)
+    {
+        const auto *tab = static_cast<SearchJobWidget *>(m_ui->tabWidget->widget(i));
+        list.append({.id = tab->id(), .pattern = (tab->person().isEmpty() ? tab->searchPattern() : tab->person()), .shown = tab->visibleResultsCount(), .total = tab->totalResultsCount()
+            , .isBusy = (tab->status() == SearchJobWidget::Status::Ongoing), .isPerson = !tab->person().isEmpty(), .tip = tab->searchTip()});
+    }
+    return list;
+}
+
+QString SearchWidget::currentTab() const
+{
+    return (m_isNewSearch || !m_currentSearchTab) ? QString() : m_currentSearchTab->id();
+}
+
+void SearchWidget::showTab(const QString &id)
+{
+    SearchJobWidget *tab = m_tabWidgets.value(id);
+    m_isNewSearch = !tab;
+    if (tab)
+        m_ui->tabWidget->setCurrentWidget(tab);
+    selectActivePage();
+    updateTabActions();
+    if (m_isNewSearch)
+    {
+        m_ui->lineEditSearchPattern->setFocus();
+        m_ui->lineEditSearchPattern->selectAll();
+    }
+    emit currentViewsChanged();
+    emit tabsChanged();
+}
+
+void SearchWidget::closeTab(const QString &id)
+{
+    if (SearchJobWidget *tab = m_tabWidgets.value(id))
+        closeTab(m_ui->tabWidget->indexOf(tab));
+}
+
+void SearchWidget::showTabMenu(const QString &id)
+{
+    if (SearchJobWidget *tab = m_tabWidgets.value(id))
+        showTabMenu(m_ui->tabWidget->indexOf(tab));
+}
+
+void SearchWidget::search(const QString &pattern)
+{
+    m_ui->lineEditSearchPattern->setText(pattern);
+    searchButtonClicked();
+}
+
+QStringList SearchWidget::recent() const
+{
+    QStringList list = m_searchPatternCompleterModel ? m_searchPatternCompleterModel->stringList() : QStringList();
+    std::ranges::reverse(list);
+    return list;
+}
+
+QList<QAction *> SearchWidget::tabActions() const
+{
+    return {m_downloadAction, m_refreshAction, m_closeAction};
+}
+
+QMenu *SearchWidget::extrasMenu() const
+{
+    return m_extrasMenu;
+}
+
+void SearchWidget::updateTabActions()
+{
+    if (!m_closeAction)
+        return;
+    const bool isTab = m_currentSearchTab && !m_isNewSearch;
+    const bool isBusy = isTab && (m_currentSearchTab->status() == SearchJobWidget::Status::Ongoing);
+    m_refreshAction->setText(isBusy ? tr("Stop Searching") : tr("Search Again"));
+    m_refreshAction->setToolTip(m_refreshAction->text());
+    m_refreshAction->setEnabled(isTab);
+    m_closeAction->setEnabled(isTab);
+    m_downloadAction->setEnabled(isTab && m_currentSearchTab->hasSelection());
 }
 
 ListViews *SearchWidget::currentViews() const
@@ -934,7 +1076,7 @@ void SearchWidget::pluginsButtonClicked()
 
 void SearchWidget::searchTextEdited(const QString &text)
 {
-    if (m_currentSearchTab)
+    if (m_currentSearchTab && !m_isNewSearch)
     {
         m_isNewQueryString = m_currentSearchTab->searchPattern() != text;
         adjustSearchButton();
@@ -977,7 +1119,9 @@ void SearchWidget::searchButtonClicked()
     storeTabFilters(newTab);
     m_ui->tabWidget->setTabToolTip(tabIndex, newTab->statusTip());
     m_ui->tabWidget->setTabIcon(tabIndex, UIThemeManager::instance()->getIcon(statusIconName(newTab->status())));
+    m_isNewSearch = false;
     m_ui->tabWidget->setCurrentWidget(newTab);
+    selectActivePage();
     adjustSearchButton();
     updateHistory(pattern);
     saveSession();
@@ -1131,6 +1275,8 @@ void SearchWidget::tabStatusChanged(SearchJobWidget *tab)
     m_ui->tabWidget->setTabIcon(tabIndex, UIThemeManager::instance()->getIcon(
             statusIconName(static_cast<SearchJobWidget *>(tab)->status())));
 
+    updateTabActions();
+    emit tabsChanged();
     if (tab->status() != SearchJobWidget::Status::Ongoing)
     {
         if (tab == m_currentSearchTab)
@@ -1220,9 +1366,49 @@ void SearchWidget::showMore(const MoreFrom &more)
         app()->desktopIntegration()->showNotification(tr("Search Engine"), tr("Please install Python to use the Search Engine."));
         return;
     }
+    m_isNewSearch = false;
     m_ui->tabWidget->setCurrentWidget(openMore(more));
+    selectActivePage();
     // to change it from here, when a name was read wrong
     m_ui->lineEditSearchPattern->setText(more.pattern());
+    m_isNewQueryString = false;
+    adjustSearchButton();
+}
+
+SearchJobWidget *SearchWidget::openLook(const LookFor &look)
+{
+    const QString tabID = generateTabID();
+    auto *tab = new SearchJobWidget(tabID, app(), this);
+    tab->setSearchFilters(look.filterRows(), true);
+    if (look.isPerson)
+    {
+        tab->setPerson(look.name);
+        auto *storage = SettingsStorage::instance();
+        QVariantMap people = storage->loadValue<QVariantMap>(TAB_PEOPLE_KEY);
+        people.insert(tabID, look.name);
+        storage->storeValue(TAB_PEOPLE_KEY, people);
+    }
+    runTab(tab, look.pattern, look.quality, u"all"_s, SearchPluginManager::instance()->enabledPlugins());
+    const int index = addTab(tabID, tab);
+    storeTabFilters(tab);
+    m_ui->tabWidget->setTabToolTip(index, tab->statusTip());
+    m_ui->tabWidget->setTabIcon(index, UIThemeManager::instance()->getIcon(statusIconName(tab->status())));
+    updateHistory(look.pattern);
+    saveSession();
+    return tab;
+}
+
+void SearchWidget::lookFor(const LookFor &look)
+{
+    if (!Utils::ForeignApps::pythonInfo().isValid())
+    {
+        app()->desktopIntegration()->showNotification(tr("Search Engine"), tr("Please install Python to use the Search Engine."));
+        return;
+    }
+    m_isNewSearch = false;
+    m_ui->tabWidget->setCurrentWidget(openLook(look));
+    selectActivePage();
+    m_ui->lineEditSearchPattern->setText(look.pattern);
     m_isNewQueryString = false;
     adjustSearchButton();
 }
@@ -1245,6 +1431,8 @@ void SearchWidget::forgetTabFilters(const QString &tabID)
     QVariantMap all = storage->loadValue<QVariantMap>(TAB_FILTERS_KEY);
     if (all.remove(tabID) > 0)
         storage->storeValue(TAB_FILTERS_KEY, all);
+    if (QVariantMap people = storage->loadValue<QVariantMap>(TAB_PEOPLE_KEY); people.remove(tabID) > 0)
+        storage->storeValue(TAB_PEOPLE_KEY, people);
 }
 
 QStringList SearchWidget::planQueries(const QString &pattern, const QStringList &words, const bool matchAll) const

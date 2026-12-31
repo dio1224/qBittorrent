@@ -140,6 +140,8 @@ void TestHook::hide()
 
 void TestHook::look()
 {
+    if (m_isBusy)
+        return;
     hide();
     QFile in {m_folder + u"/in.json"_s};
     if (m_isBusy || !in.exists() || !in.open(QIODevice::ReadOnly))
@@ -282,16 +284,45 @@ QJsonObject TestHook::perform(const QJsonObject &step)
         NSWindow *window = reinterpret_cast<NSView *>(widget->window()->winId()).window;
         if (!create || !window)
             return no(u"not possible here"_s);
-        window.alphaValue = 1;      // behind everything else
-        [window orderBack:nil];
-        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.25]];
+        // glass is only made for a window that can be seen, so a sliver of it is: three points at the very edge of the last screen
+        NSScreen *edge = NSScreen.screens.firstObject;
+        for (NSScreen *screen in NSScreen.screens)
+        {
+            if (NSMaxX(screen.frame) > NSMaxX(edge.frame))
+                edge = screen;
+        }
+        const NSRect before = window.frame;
+        window.animationBehavior = NSWindowAnimationBehaviorNone;
+        [window setFrameOrigin:NSMakePoint((NSMaxX(edge.frame) - 3), (NSMinY(edge.frame) - NSHeight(before) + 60))];
+        window.alphaValue = 1;
+        [window orderFrontRegardless];
+        // as if somebody worked in it, without taking anything from whoever works in another app
+        const bool isActive = step[u"active"_s].toBool(true);
+        if (isActive)
+        {
+            [window becomeMainWindow];
+            [window becomeKeyWindow];
+        }
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:(step.contains(u"ms"_s) ? (step[u"ms"_s].toInt() / 1000.0) : 0.7)]];
         CGImageRef image = create(CGRectNull, 8 /* including window */, static_cast<uint32_t>(window.windowNumber), 1 /* no frame */);
+        const int occlusion = static_cast<int>(window.occlusionState);
+        if (isActive)
+        {
+            [window resignKeyWindow];
+            [window resignMainWindow];
+        }
+        window.alphaValue = 0;
+        [window orderBack:nil];
+        [window setFrameOrigin:before.origin];
         if (!image)
             return no(u"no picture"_s);
         NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithCGImage:image] autorelease];
         CGImageRelease(image);
         const bool isSaved = [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:step[u"file"_s].toString().toNSString() atomically:YES];
-        return isSaved ? yes : no(u"not saved"_s);
+        return QJsonObject {{u"ok"_s, isSaved}, {u"alpha"_s, window.alphaValue}, {u"visible"_s, static_cast<bool>(window.visible)}, {u"space"_s, static_cast<bool>(window.onActiveSpace)}
+            , {u"occlusion"_s, occlusion}, {u"mask"_s, static_cast<int>(window.styleMask)}
+            , {u"frame"_s, QString::fromNSString(NSStringFromRect(window.frame))}, {u"content"_s, QString::fromNSString(NSStringFromRect(window.contentView.frame))}
+            , {u"opaque"_s, static_cast<bool>(window.opaque)}, {u"toolbar"_s, static_cast<bool>(window.toolbar != nil)}, {u"key"_s, static_cast<bool>(window.keyWindow)}};
     }
     if (what == u"resize")
     {

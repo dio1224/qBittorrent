@@ -464,6 +464,11 @@ void Pictures::askAbout(const QString &key, const QString &name, const QString &
     }
 }
 
+void Pictures::askWorks(const QString &person)
+{
+    ask({{u"do"_s, u"works"_s}, {u"key"_s, person}});
+}
+
 void Pictures::readAnswers()
 {
     m_answers += m_reader->readAllStandardOutput();
@@ -551,6 +556,10 @@ void Pictures::handleAnswer(const QJsonObject &answer)
         m_abouts.remove(key);
         // it's an error when the services couldn't be asked, not when they don't know it
         emit aboutKnown(key, answer[u"about"].toObject(), (isGood || !answer.contains(u"error")));
+    }
+    else if (what == u"works")
+    {
+        emit worksKnown(answer[u"key"].toString(), answer[u"works"].toArray());
     }
     else if (what == u"art")
     {

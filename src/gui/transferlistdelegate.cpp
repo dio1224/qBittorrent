@@ -59,7 +59,7 @@ QSize TransferListDelegate::sizeHint(const QStyleOptionViewItem &option, const Q
     {
         QSize size = QStyledItemDelegate::sizeHint(option, index);
         if (index.column() == TransferListModel::TR_NAME)
-            size.rwidth() += m_pictures->box().width() + 16;
+            size.rwidth() += m_pictures->box().width() + 24;
         size.setHeight(PictureRow::height(m_pictures->box()));
         return size;
     }

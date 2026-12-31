@@ -122,7 +122,9 @@ namespace
     }
 
     // Up to so many lines, the last one cut when there's more. Tells how high it is; without a painter that's all it does
-    int drawText(QPainter *painter, const QRectF &area, const QString &text, const QFont &font, const QColor &color, const int most, bool *isCut = nullptr)
+    // Marked: a part of it that's underlined. Places: where that part went
+    int drawText(QPainter *painter, const QRectF &area, const QString &text, const QFont &font, const QColor &color, const int most, bool *isCut = nullptr
+        , const std::pair<int, int> &marked = {-1, 0}, QList<QRectF> *places = nullptr)
     {
         if (isCut)
             *isCut = false;
@@ -135,6 +137,14 @@ namespace
         option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
         layout.setTextOption(option);
         layout.setCacheEnabled(true);
+        if (painter && (marked.first >= 0))
+        {
+            QTextLayout::FormatRange range;
+            range.start = marked.first;
+            range.length = marked.second;
+            range.format.setFontUnderline(true);
+            layout.setFormats({range});
+        }
         if (painter)
             painter->setPen(color);
         qreal y = 0;
@@ -149,6 +159,13 @@ namespace
             line.setPosition({0, y});
             ++count;
             const int end = line.textStart() + line.textLength();
+            if (places && (marked.first >= 0))
+            {
+                const int from = std::max(marked.first, line.textStart());
+                const int to = std::min((marked.first + marked.second), end);
+                if (from < to)
+                    places->append(QRectF((area.x() + line.cursorToX(from)), (area.y() + y), (line.cursorToX(to) - line.cursorToX(from)), line.height()));
+            }
             if ((count == most) && (end < plain.size()))
             {
                 if (isCut)
@@ -583,6 +600,7 @@ AboutPanel::AboutPanel(QWidget *parent)
     setMouseTracking(true);
     setMinimumHeight(120);
     m_factsView->viewport()->installEventFilter(this);
+    m_partsView->viewport()->installEventFilter(this);
 
     m_playButton->setText(tr("Play"));
     m_folderButton->setToolTip(tr("Show in Finder"));
@@ -655,6 +673,9 @@ void AboutPanel::setTorrent(BitTorrent::Torrent *torrent)
     {
         m_id = id;
         m_hovered = -1;
+        m_hoveredSpot = -1;
+        m_hoveredPart = -1;
+        m_hoveredPlace = -1;
         m_poster = {};
         m_posterPixmap = {};
         m_logo = {};
@@ -1056,6 +1077,9 @@ void AboutPanel::paintEvent(QPaintEvent *)
     {
         painter.setFont(fontOf(12, QFont::DemiBold));
         painter.setPen(ink().soft);
+        QFont font = painter.font();
+        font.setUnderline(m_hoveredPlace == 1);
+        painter.setFont(font);
         painter.drawText(m_partsTitleRect, (Qt::AlignLeft | Qt::AlignTop), QFontMetrics(painter.font()).elidedText(m_head.partsTitle, Qt::ElideRight, m_partsTitleRect.width()));
     }
 }
@@ -1134,19 +1158,26 @@ void AboutPanel::paintArt(QPainter &painter) const
 }
 
 // The title's own lettering when there is one, else plain words
-int AboutPanel::paintTitle(QPainter *painter, const QRect &area) const
+int AboutPanel::paintTitle(QPainter *painter, const QRect &area, QRect *place) const
 {
     if (!m_logo.isNull() && isOnPicture())
     {
         const QSizeF size = QSizeF(m_logo.size()).scaled(QSizeF(std::min(area.width(), 330), ((area.height() >= 230) ? 70 : 46)), Qt::KeepAspectRatio);
         if (painter)
             painter->drawImage(QRectF(QPointF(area.topLeft()), size), m_logo);
+        if (place)
+            *place = QRectF(QPointF(area.topLeft()), size).toAlignedRect();
         return static_cast<int>(size.height()) + 9;
     }
     qreal points = (area.height() >= 180) ? 26 : 21;
     while ((points > 19) && (QFontMetricsF(fontOf(points, QFont::Bold)).horizontalAdvance(m_head.title) > (area.width() * 1.9)))
         points -= 1;
-    return drawText(painter, area.adjusted(0, -5, 0, 0), m_head.title, fontOf(points, QFont::Bold), ink().strong, 2) - 1;
+    const QFont font = fontOf(points, QFont::Bold);
+    const std::pair<int, int> marked = (m_hoveredPlace == 0) ? std::pair(0, static_cast<int>(m_head.title.size())) : std::pair(-1, 0);
+    const int high = drawText(painter, area.adjusted(0, -5, 0, 0), m_head.title, font, ink().strong, 2, nullptr, marked) - 1;
+    if (place)
+        *place = QRect(area.x(), area.y(), std::min(area.width(), QFontMetrics(font).horizontalAdvance(m_head.title)), std::max(0, (high - 5)));
+    return high;
 }
 
 void AboutPanel::paintHead(QPainter &painter) const
@@ -1158,7 +1189,8 @@ void AboutPanel::paintHead(QPainter &painter) const
     if (area.width() < 40)
         return;
 
-    int y = area.top() + paintTitle(&painter, area);
+    m_titleRect = {};
+    int y = area.top() + paintTitle(&painter, area, (m_head.titleLook.isEmpty() ? nullptr : &m_titleRect));
     const bool hasButtons = !m_playButton->isHidden() || !m_folderButton->isHidden() || !m_sendButton->isHidden();
     const int bottom = area.bottom() + 1 - (hasButtons ? (BUTTON_HEIGHT + 12) : 0);
     const auto line = [&](const QString &text, const QFont &font, const QColor &color, const int gap)
@@ -1168,15 +1200,22 @@ void AboutPanel::paintHead(QPainter &painter) const
         y += drawText(&painter, QRectF(area.x(), y, area.width(), 100), text, font, color, 1) + gap;
     };
 
-    // whoever made it stands out, and a click looks for more
-    m_byRect = {};
-    const bool isByName = !m_head.by.isEmpty();
-    QFont second = fontOf((isByName ? 16 : 14), (isByName ? QFont::Medium : QFont::DemiBold));
-    second.setUnderline(isByName && m_isByHovered);
-    const int top = y;
-    line(m_head.second, second, (isByName ? ink.accent : ink.strong), 3);
-    if (isByName && (y > top))
-        m_byRect = QRect(area.x(), top, std::min(area.width(), QFontMetrics(second).horizontalAdvance(m_head.second)), (y - top));
+    // whoever made it stands out. A click on a name looks for more
+    m_secondRects.clear();
+    const QFont second = fontOf((m_head.isByName ? 16 : 14), (m_head.isByName ? QFont::Medium : QFont::DemiBold));
+    if (const QFontMetricsF metrics {second}; !m_head.second.isEmpty() && ((y + metrics.height()) <= bottom))
+    {
+        const int spot = m_hoveredPlace - 2;
+        const std::pair<int, int> marked = ((spot >= 0) && (spot < m_head.secondSpots.size())) ? std::pair(m_head.secondSpots[spot].from, m_head.secondSpots[spot].length) : std::pair(-1, 0);
+        const int high = drawText(&painter, QRectF(area.x(), y, area.width(), 100), m_head.second, second, (m_head.isByName ? ink.accent : ink.strong), 1, nullptr, marked);
+        for (const AboutFacts::Spot &one : asConst(m_head.secondSpots))
+        {
+            const qreal from = metrics.horizontalAdvance(m_head.second.left(one.from));
+            const qreal to = metrics.horizontalAdvance(m_head.second.left(one.from + one.length));
+            m_secondRects.append(QRectF((area.x() + from), y, (to - from), (high + 3)).toAlignedRect().intersected(area));
+        }
+        y += high + 3;
+    }
 
     QString facts = m_head.facts.join(u" \u00B7 "_s);
     if (!m_head.rating.isEmpty())
@@ -1253,7 +1292,9 @@ void AboutPanel::paintFacts(QPainter &painter, const int) const
             y += drawText(&painter, QRectF(x, y, m_columnWidth, 100), fact.label, fontOf(10.5, QFont::Medium), ink.faint, 1) + 1;
             QFont font = figures(fontOf(12.5));
             font.setUnderline(!fact.link.isEmpty() && (i == m_hovered));
-            y += drawText(&painter, QRectF(x, y, m_columnWidth, 1000), fact.text, font, ink.strong, fact.lines) + FACT_GAP;
+            const bool isMarked = (i == m_hovered) && (m_hoveredSpot >= 0) && (m_hoveredSpot < fact.spots.size());
+            const std::pair<int, int> marked = isMarked ? std::pair(fact.spots[m_hoveredSpot].from, fact.spots[m_hoveredSpot].length) : std::pair(-1, 0);
+            y += drawText(&painter, QRectF(x, y, m_columnWidth, 1000), fact.text, font, ink.strong, fact.lines, nullptr, marked) + FACT_GAP;
         }
         x += m_columnWidth + COLUMN_GAP;
     }
@@ -1264,10 +1305,18 @@ void AboutPanel::paintParts(QPainter &painter, const int width) const
     const Ink ink = this->ink();
     const int right = width - 12;
     int y = 0;
+    int index = -1;
     for (const AboutFacts::Part &part : m_head.parts)
     {
         const QRectF row {0, static_cast<qreal>(y), static_cast<qreal>(width - 4), PART_HEIGHT};
         y += PART_HEIGHT;
+        ++index;
+        if ((index == m_hoveredPart) && !part.look.isEmpty() && !part.isMain)
+        {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(isOnPicture() ? QColor(255, 255, 255, 26) : withAlpha(palette().color(QPalette::WindowText), 0.06));
+            painter.drawRoundedRect(row.adjusted(0, 1, 0, -1), 6, 6);
+        }
         if (part.isHeading)
         {
             painter.setFont(fontOf(11.5, QFont::DemiBold));
@@ -1303,8 +1352,38 @@ void AboutPanel::paintParts(QPainter &painter, const int width) const
 
 // ---- The mouse
 
-int AboutPanel::factAt(const QPoint &pos) const
+int AboutPanel::partAt(const QPoint &pos) const
 {
+    const int index = (pos.y() >= 0) ? (pos.y() / PART_HEIGHT) : -1;
+    return ((index >= 0) && (index < m_head.parts.size())) ? index : -1;
+}
+
+LookFor AboutPanel::lookAt(const QPoint &pos, int *place) const
+{
+    if (place)
+        *place = -1;
+    const auto found = [place](const int index, const LookFor &look)
+    {
+        if (place && !look.isEmpty())
+            *place = index;
+        return look;
+    };
+    if (m_titleRect.contains(pos))
+        return found(0, m_head.titleLook);
+    if (m_partsTitleRect.contains(pos) && (pos.x() <= (m_partsTitleRect.left() + QFontMetrics(fontOf(12, QFont::DemiBold)).horizontalAdvance(m_head.partsTitle))))
+        return found(1, m_head.partsLook);
+    for (qsizetype i = 0; i < std::min(m_secondRects.size(), m_head.secondSpots.size()); ++i)
+    {
+        if (m_secondRects[i].contains(pos))
+            return found((2 + static_cast<int>(i)), m_head.secondSpots[i].look);
+    }
+    return {};
+}
+
+int AboutPanel::factAt(const QPoint &pos, int *spot) const
+{
+    if (spot)
+        *spot = -1;
     int x = 0;
     for (const Column &column : m_columns)
     {
@@ -1315,7 +1394,18 @@ int AboutPanel::factAt(const QPoint &pos) const
                 return -1;
             const int high = factHeight(m_facts[i], m_columnWidth);
             if (QRect(x, y, m_columnWidth, high).contains(pos))
+            {
+                const AboutFacts::Fact &fact = m_facts[i];
+                const int top = y + drawText(nullptr, QRectF(0, 0, m_columnWidth, 100), fact.label, fontOf(10.5, QFont::Medium), {}, 1) + 1;
+                for (int j = 0; spot && (j < fact.spots.size()); ++j)
+                {
+                    QList<QRectF> places;
+                    drawText(nullptr, QRectF(x, top, m_columnWidth, 1000), fact.text, figures(fontOf(12.5)), {}, fact.lines, nullptr, {fact.spots[j].from, fact.spots[j].length}, &places);
+                    if (std::ranges::any_of(places, [&pos](const QRectF &place) { return place.contains(pos); }))
+                        *spot = j;
+                }
                 return i;
+            }
             y += high + FACT_GAP;
         }
         x += m_columnWidth + COLUMN_GAP;
@@ -1325,28 +1415,68 @@ int AboutPanel::factAt(const QPoint &pos) const
 
 bool AboutPanel::eventFilter(QObject *watched, QEvent *event)
 {
+    if (watched == m_partsView->viewport())
+    {
+        const auto lookOf = [this](const int part) { return (part >= 0) ? m_head.parts[part].look : LookFor(); };
+        if ((event->type() == QEvent::MouseMove) || (event->type() == QEvent::Leave))
+        {
+            const int part = (event->type() == QEvent::Leave) ? -1 : partAt(m_partsView->toContent(static_cast<QMouseEvent *>(event)->position().toPoint()));
+            if (part != m_hoveredPart)
+            {
+                m_hoveredPart = part;
+                m_partsView->viewport()->setCursor(lookOf(part).isEmpty() ? Qt::ArrowCursor : Qt::PointingHandCursor);
+                m_partsView->viewport()->update();
+            }
+        }
+        else if (event->type() == QEvent::MouseButtonRelease)
+        {
+            const auto *mouse = static_cast<QMouseEvent *>(event);
+            if (const LookFor look = lookOf(partAt(m_partsView->toContent(mouse->position().toPoint()))); (mouse->button() == Qt::LeftButton) && !look.isEmpty())
+            {
+                emit lookRequested(look);
+                return true;
+            }
+        }
+        else if (event->type() == QEvent::ToolTip)
+        {
+            const auto *help = static_cast<QHelpEvent *>(event);
+            const LookFor look = lookOf(partAt(m_partsView->toContent(help->pos())));
+            QToolTip::showText(help->globalPos(), (look.isEmpty() ? QString() : look.tip()), this);
+            return true;
+        }
+        return QWidget::eventFilter(watched, event);
+    }
     if (watched != m_factsView->viewport())
         return QWidget::eventFilter(watched, event);
 
     if (event->type() == QEvent::MouseMove)
     {
-        const int fact = factAt(m_factsView->toContent(static_cast<QMouseEvent *>(event)->position().toPoint()));
-        if (fact != m_hovered)
+        int spot = -1;
+        const int fact = factAt(m_factsView->toContent(static_cast<QMouseEvent *>(event)->position().toPoint()), &spot);
+        if ((fact != m_hovered) || (spot != m_hoveredSpot))
         {
             m_hovered = fact;
-            m_factsView->viewport()->setCursor(((fact >= 0) && !m_facts[fact].link.isEmpty()) ? Qt::PointingHandCursor : Qt::ArrowCursor);
+            m_hoveredSpot = spot;
+            m_factsView->viewport()->setCursor(((fact >= 0) && (!m_facts[fact].link.isEmpty() || (spot >= 0))) ? Qt::PointingHandCursor : Qt::ArrowCursor);
             m_factsView->viewport()->update();
         }
     }
     else if (event->type() == QEvent::Leave)
     {
         m_hovered = -1;
+        m_hoveredSpot = -1;
         m_factsView->viewport()->update();
     }
     else if (event->type() == QEvent::MouseButtonRelease)
     {
         const auto *mouse = static_cast<QMouseEvent *>(event);
-        const int fact = factAt(m_factsView->toContent(mouse->position().toPoint()));
+        int spot = -1;
+        const int fact = factAt(m_factsView->toContent(mouse->position().toPoint()), &spot);
+        if ((mouse->button() == Qt::LeftButton) && (spot >= 0))
+        {
+            emit lookRequested(m_facts[fact].spots[spot].look);
+            return true;
+        }
         if ((mouse->button() == Qt::LeftButton) && (fact >= 0) && !m_facts[fact].link.isEmpty())
         {
             openLink(m_facts[fact], mouse->globalPosition().toPoint());
@@ -1357,11 +1487,12 @@ bool AboutPanel::eventFilter(QObject *watched, QEvent *event)
     {
         // what didn't fit
         const auto *help = static_cast<QHelpEvent *>(event);
-        const int fact = factAt(m_factsView->toContent(help->pos()));
+        int spot = -1;
+        const int fact = factAt(m_factsView->toContent(help->pos()), &spot);
         bool isCut = false;
         if (fact >= 0)
             drawText(nullptr, QRectF(0, 0, m_columnWidth, 1000), m_facts[fact].text, figures(fontOf(12.5)), {}, m_facts[fact].lines, &isCut);
-        QToolTip::showText(help->globalPos(), (isCut ? m_facts[fact].text : QString()), this);
+        QToolTip::showText(help->globalPos(), (isCut ? m_facts[fact].text : (spot >= 0) ? m_facts[fact].spots[spot].look.tip() : QString()), this);
         return true;
     }
     return QWidget::eventFilter(watched, event);
@@ -1393,7 +1524,13 @@ bool AboutPanel::event(QEvent *event)
         const auto *help = static_cast<QHelpEvent *>(event);
         const bool isTitle = QRect(m_textRect.topLeft(), QSize(m_textRect.width(), 60)).contains(help->pos());
         const BitTorrent::Torrent *torrent = this->torrent();
-        QToolTip::showText(help->globalPos(), ((isTitle && torrent) ? torrent->name() : QString()), this);
+        const LookFor look = lookAt(help->pos());
+        QStringList lines;
+        if (!look.isEmpty())
+            lines.append(look.tip());
+        if (isTitle && torrent)
+            lines.append(torrent->name());
+        QToolTip::showText(help->globalPos(), lines.join(u'\n'), this);
         return true;
     }
     return QWidget::event(event);
@@ -1402,11 +1539,12 @@ bool AboutPanel::event(QEvent *event)
 void AboutPanel::mouseMoveEvent(QMouseEvent *event)
 {
     const QPoint pos = event->position().toPoint();
-    const bool isByHovered = m_byRect.contains(pos);
-    setCursor((isByHovered || (m_isStoryCut && m_storyRect.contains(pos))) ? Qt::PointingHandCursor : Qt::ArrowCursor);
-    if (isByHovered != m_isByHovered)
+    int place = -1;
+    lookAt(pos, &place);
+    setCursor(((place >= 0) || (m_isStoryCut && m_storyRect.contains(pos))) ? Qt::PointingHandCursor : Qt::ArrowCursor);
+    if (place != m_hoveredPlace)
     {
-        m_isByHovered = isByHovered;
+        m_hoveredPlace = place;
         update();
     }
     QWidget::mouseMoveEvent(event);
@@ -1415,7 +1553,7 @@ void AboutPanel::mouseMoveEvent(QMouseEvent *event)
 void AboutPanel::leaveEvent(QEvent *event)
 {
     unsetCursor();
-    if (std::exchange(m_isByHovered, false))
+    if (std::exchange(m_hoveredPlace, -1) >= 0)
         update();
     QWidget::leaveEvent(event);
 }
@@ -1427,9 +1565,9 @@ void AboutPanel::mouseReleaseEvent(QMouseEvent *event)
         const QPoint pos = event->position().toPoint();
         if (m_isStoryCut && m_storyRect.contains(pos))
             return showStory(event->globalPosition().toPoint());
-        if (m_byRect.contains(pos))
+        if (const LookFor look = lookAt(pos); !look.isEmpty())
         {
-            emit moreRequested({.subject = m_head.by, .user = {}, .site = {}});
+            emit lookRequested(look);
             return;
         }
     }

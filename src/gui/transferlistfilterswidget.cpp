@@ -66,6 +66,7 @@ TransferListFiltersWidget::TransferListFiltersWidget(QWidget *parent, TransferLi
 
     {
         auto *statusFilterWidget = new StatusFilterWidget(this, transferList);
+        m_statusFilterWidget = statusFilterWidget;
         auto *item = new TransferListFiltersWidgetItem(tr("Status"), statusFilterWidget, this);
         item->setChecked(pref->getStatusFilterState());
         connect(item, &TransferListFiltersWidgetItem::toggled, statusFilterWidget, &StatusFilterWidget::toggleFilter);
@@ -76,6 +77,7 @@ TransferListFiltersWidget::TransferListFiltersWidget(QWidget *parent, TransferLi
 
     {
         auto *categoryFilterWidget = new CategoryFilterWidget(this);
+        m_categoryFilterWidget = categoryFilterWidget;
         connect(categoryFilterWidget, &CategoryFilterWidget::actionDeleteTorrentsTriggered
                 , transferList, &TransferListWidget::deleteVisibleTorrents);
         connect(categoryFilterWidget, &CategoryFilterWidget::actionStopTorrentsTriggered
@@ -99,6 +101,7 @@ TransferListFiltersWidget::TransferListFiltersWidget(QWidget *parent, TransferLi
 
     {
         auto *tagFilterWidget = new TagFilterWidget(this);
+        m_tagFilterWidget = tagFilterWidget;
         connect(tagFilterWidget, &TagFilterWidget::actionDeleteTorrentsTriggered
                 , transferList, &TransferListWidget::deleteVisibleTorrents);
         connect(tagFilterWidget, &TagFilterWidget::actionStopTorrentsTriggered
@@ -146,6 +149,7 @@ TransferListFiltersWidget::TransferListFiltersWidget(QWidget *parent, TransferLi
     const auto createTrackerStatusItem = [this, mainWidgetLayout, trackerStatusItemPos, pref]
     {
         auto *trackerStatusFilterWidget = new TrackerStatusFilterWidget(this, m_transferList);
+        m_trackerStatusFilterWidget = trackerStatusFilterWidget;
         auto *item = new TransferListFiltersWidgetItem(tr("Tracker status"), trackerStatusFilterWidget, this);
         item->setChecked(pref->getTrackerStatusFilterState());
         connect(item, &TransferListFiltersWidgetItem::toggled, trackerStatusFilterWidget, &TrackerStatusFilterWidget::toggleFilter);
@@ -154,8 +158,9 @@ TransferListFiltersWidget::TransferListFiltersWidget(QWidget *parent, TransferLi
         mainWidgetLayout->insertWidget(trackerStatusItemPos, item);
     };
 
-    const auto removeTrackerStatusItem = [mainWidgetLayout, trackerStatusItemPos]
+    const auto removeTrackerStatusItem = [this, mainWidgetLayout, trackerStatusItemPos]
     {
+        m_trackerStatusFilterWidget = nullptr;
         QLayoutItem *layoutItem = mainWidgetLayout->takeAt(trackerStatusItemPos);
         delete layoutItem->widget();
         delete layoutItem;
@@ -175,7 +180,20 @@ TransferListFiltersWidget::TransferListFiltersWidget(QWidget *parent, TransferLi
             createTrackerStatusItem();
         else
             removeTrackerStatusItem();
+        emit sectionsChanged();
     });
+}
+
+QList<TransferListFiltersWidget::Section> TransferListFiltersWidget::sections() const
+{
+    QList<Section> list {
+        {.key = u"status"_s, .title = tr("Downloads"), .view = m_statusFilterWidget},
+        {.key = u"category"_s, .title = tr("Categories"), .view = m_categoryFilterWidget},
+        {.key = u"tag"_s, .title = tr("Tags"), .view = m_tagFilterWidget}};
+    if (m_trackerStatusFilterWidget)
+        list.append({.key = u"trackerstatus"_s, .title = tr("Tracker Status"), .view = m_trackerStatusFilterWidget});
+    list.append({.key = u"tracker"_s, .title = tr("Trackers"), .view = m_trackersFilterWidget});
+    return list;
 }
 
 void TransferListFiltersWidget::setDownloadTrackerFavicon(bool value)
