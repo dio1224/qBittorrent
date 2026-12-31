@@ -30,6 +30,9 @@
 #include "aboutdialog.h"
 
 #include <QClipboard>
+#include <QCoreApplication>
+#include <QFileIconProvider>
+#include <QFileInfo>
 
 #include "base/path.h"
 #include "base/unicodestrings.h"
@@ -58,7 +61,12 @@ AboutDialog::AboutDialog(QWidget *parent)
     // Title
     m_ui->labelName->setText(QStringLiteral("<b><h2>Sharewright</h2></b>Based on qBittorrent " QBT_VERSION " (%1-bit)").arg(QT_POINTER_SIZE * 8));
 
+#ifdef Q_OS_MACOS
+    setWindowTitle(tr("About Sharewright"));
+    m_ui->logo->setPixmap(QFileIconProvider().icon(QFileInfo(QCoreApplication::applicationDirPath() + u"/../.."_s)).pixmap(QSize(72, 72), devicePixelRatio()));
+#else
     m_ui->logo->setPixmap(UIThemeManager::instance()->getScaledPixmap(u"qbittorrent-tray"_s, 32));
+#endif
 
     // About
     const QString aboutText =
@@ -79,7 +87,11 @@ AboutDialog::AboutDialog(QWidget *parent)
             , tr("Bug Tracker:"));
     m_ui->labelAbout->setText(aboutText);
 
+#ifdef Q_OS_MACOS
+    m_ui->labelMascot->hide();
+#else
     m_ui->labelMascot->setPixmap(Utils::Gui::scaledPixmap(Path(u":/icons/mascot.png"_s)));
+#endif
 
     // Thanks
     if (const auto readResult = Utils::IO::readFile(Path(u":/thanks.html"_s), -1, QIODevice::Text))

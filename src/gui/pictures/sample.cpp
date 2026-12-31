@@ -58,6 +58,7 @@
 #include "base/utils/compare.h"
 #include "base/utils/fs.h"
 #include "base/utils/misc.h"
+#include "contents.h"
 #include "sampleserver.h"
 #include "videoindex.h"
 
@@ -390,6 +391,7 @@ void Sample::readContent()
     m_isRead = true;
     if (m_name.isEmpty())
         m_name = m_info.name();
+    Contents::instance()->learn(m_infoHash, m_info);
 
     // RARs come in parts: name.rar, name.r00, name.r01 or name.part01.rar, name.part02.rar
     static const QRegularExpression rar {u"^(.*?)(?:\\.part(\\d+)\\.rar|\\.rar|\\.([r-z])(\\d\\d))$"_s, QRegularExpression::CaseInsensitiveOption};

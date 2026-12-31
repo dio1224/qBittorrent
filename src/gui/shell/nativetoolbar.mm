@@ -182,7 +182,7 @@ using MakeItem = NSToolbarItem *(^)(NSToolbarItemIdentifier identifier);
     {
         control.stringValue = @"";
         emit self.owner->searchEdited({});
-        [control.window makeFirstResponder:nil];
+        self.owner->leaveSearch();
         return YES;
     }
     return NO;
@@ -612,6 +612,31 @@ void NativeToolbar::setSearchMenu(QMenu *menu)
 {
     d->searchMenu = menu;
     d->search.searchMenuTemplate = menu ? menu->toNSMenu() : nil;
+}
+
+void NativeToolbar::makeRoom(QWidget *window)
+{
+    NSWindow *native = [(__bridge NSView *) reinterpret_cast<void *>(window->winId()) window];
+    if (!native || native.toolbar)
+        return;
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"room"];
+    toolbar.allowsUserCustomization = NO;
+    native.toolbar = toolbar;
+    native.toolbarStyle = NSWindowToolbarStyleUnified;
+    native.titleVisibility = NSWindowTitleHidden;
+    native.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+}
+
+bool NativeToolbar::isSearchFocused() const
+{
+    NSSearchField *field = d->search;
+    return field && field.currentEditor;
+}
+
+void NativeToolbar::leaveSearch()
+{
+    if (isSearchFocused() && d->window)
+        [d->native() makeFirstResponder:(__bridge NSView *) reinterpret_cast<void *>(d->window->winId())];
 }
 
 void NativeToolbar::focusSearch()

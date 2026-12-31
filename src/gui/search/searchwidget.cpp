@@ -519,6 +519,7 @@ SearchWidget::SearchWidget(IGUIApplication *app, QWidget *parent)
     connect(m_ui->selectPlugin, qOverload<int>(&QComboBox::currentIndexChanged)
             , this, &SearchWidget::fillCatCombobox);
 
+#ifndef Q_OS_MACOS     // there they're in the menu bar
     const auto *focusSearchHotkey = new QShortcut(QKeySequence::Find, this);
     connect(focusSearchHotkey, &QShortcut::activated, this, &SearchWidget::toggleFocusBetweenLineEdits);
     const auto *focusSearchHotkeyAlternative = new QShortcut((Qt::CTRL | Qt::Key_E), this);
@@ -526,6 +527,7 @@ SearchWidget::SearchWidget(IGUIApplication *app, QWidget *parent)
 
     const auto *closeTabHotkey = new QShortcut(QKeySequence::Close, this);
     connect(closeTabHotkey, &QShortcut::activated, m_closeAction, &QAction::trigger);
+#endif
 
     m_historyLength = Preferences::instance()->searchHistoryLength();
     m_storeOpenedTabs = Preferences::instance()->storeSearchJobs();
@@ -980,6 +982,11 @@ QList<QAction *> SearchWidget::tabActions() const
     return {m_downloadAction, m_refreshAction, m_closeAction};
 }
 
+QMenu *SearchWidget::createExtrasMenu(QWidget *parent)
+{
+    return DioExtrasMenu::create(parent, [this] { applySearchOptionsToTabs(); });
+}
+
 QMenu *SearchWidget::extrasMenu() const
 {
     return m_extrasMenu;
@@ -1008,6 +1015,14 @@ void SearchWidget::selectMultipleBox([[maybe_unused]] const int index)
     const auto itemText = m_ui->selectPlugin->itemData(m_ui->selectPlugin->currentIndex()).toString();
     if (itemText == u"multi")
         pluginsButtonClicked();
+}
+
+void SearchWidget::focusFilter()
+{
+    if (!m_currentSearchTab)
+        return;
+    m_currentSearchTab->lineEditSearchResultsFilter()->setFocus(Qt::ShortcutFocusReason);
+    m_currentSearchTab->lineEditSearchResultsFilter()->selectAll();
 }
 
 void SearchWidget::toggleFocusBetweenLineEdits()
@@ -1232,6 +1247,8 @@ QJsonObject SearchWidget::answerPhone(const QJsonObject &request)
     if (!tab)
         return {{u"ok"_s, false}, {u"gone"_s, true}, {u"why"_s, tr("That search was closed")}};
 
+    if (what == u"files")
+        return tab->phoneFiles(request[u"row"_s].toInt(-1));
     if (what == u"tab")
         return tab->phoneState(std::clamp(request[u"limit"_s].toInt(50), 1, 1000));
     if (what == u"stop")

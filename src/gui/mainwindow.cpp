@@ -100,6 +100,7 @@
 #include "rss/rsswidget.h"
 #include "search/lookfor.h"
 #include "search/searchwidget.h"
+#include "shell/menus.h"
 #include "shell/windowshell.h"
 #include "speedlimitdialog.h"
 #include "statsdialog.h"
@@ -209,9 +210,13 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     m_ui->actionOpenDestinationFolder->setIcon(UIThemeManager::instance()->getIcon(u"directory"_s, u"folder"_s));
 
     // Dio: control from the phone
-    if (PhoneControl::instance())
     {
         auto *phoneAction = new QAction(tr("Control From Phone..."), this);
+        // that's only made after the window
+        phoneAction->setVisible(false);
+        QTimer::singleShot(0, phoneAction, [phoneAction] { phoneAction->setVisible(PhoneControl::instance()); });
+        phoneAction->setIcon(UIThemeManager::instance()->getIcon(u"preferences-webui"_s));
+        phoneAction->setObjectName(u"actionPhone"_s);
         phoneAction->setMenuRole(QAction::NoRole);
         connect(phoneAction, &QAction::triggered, this, [this]
         {
@@ -369,7 +374,7 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     connect(m_ui->actionOpenDestinationFolder, &QAction::triggered, m_transferListWidget, &TransferListWidget::openSelectedTorrentsFolder);
     if (const ToMediawright *moves = ToMediawright::instance(); moves && moves->isThere())
     {
-        auto *send = new QAction(UIThemeManager::instance()->getIcon(u"upload"_s), tr("Send to Mediawright"), this);
+        auto *send = new QAction(UIThemeManager::instance()->getIcon(u"send-to-mediawright"_s, u"upload"_s), tr("Send to Mediawright"), this);
         send->setObjectName(u"actionSendToMediawright"_s);
         send->setToolTip(tr("Send to Mediawright: it's finished there and copied to the NAS, then the torrent and its files are deleted from this Mac"));
         m_ui->toolBar->insertAction(m_ui->actionTopQueuePos, send);
@@ -398,6 +403,7 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
 #ifdef Q_OS_MACOS
     // Set up native macOS Window menu
     auto *windowMenu = new QMenu(tr("&Window"), this);
+    windowMenu->setObjectName(u"menuWindow"_s);
     m_ui->menubar->insertMenu(m_ui->menuHelp->menuAction(), windowMenu);
     MacUtils::setupWindowMenu(windowMenu);
 #endif
@@ -844,7 +850,8 @@ void MainWindow::createShell()
 
     m_transferListFiltersWidget = new TransferListFiltersWidget(this, m_transferListWidget, isDownloadTrackerFavicon());
     QHash<QString, QAction *> actions;
-    for (QAction *action : asConst(findChildren<QAction *>()))
+    // only the window's own: the pages have some with the same names
+    for (QAction *action : asConst(findChildren<QAction *>(Qt::FindDirectChildrenOnly)))
     {
         if (!action->objectName().isEmpty())
             actions.insert(action->objectName(), action);
@@ -861,11 +868,16 @@ void MainWindow::createShell()
         m_ui->actionTopToolBar->setChecked(isShown);
         Preferences::instance()->setToolbarDisplayed(isShown);
     });
-    m_ui->menuView->insertAction(m_ui->actionShowFiltersSidebar, m_shell->sidebarAction());
-    m_ui->menuView->removeAction(m_ui->actionShowFiltersSidebar);
-    m_ui->menuView->insertAction(m_ui->actionTopToolBar, m_shell->customizeAction());
-    m_ui->menuView->removeAction(m_ui->actionTopToolBar);
-    m_ui->menuView->insertAction(m_shell->customizeAction(), m_ui->actionTopToolBar);
+    auto *menus = new Menus({.window = this, .bar = m_ui->menubar, .windowMenu = findChild<QMenu *>(u"menuWindow"_s)
+#ifdef ENABLE_PLUGINS
+        , .plugins = m_ui->menuPlugins
+#endif
+        , .actions = actions, .views = m_viewBar->menuActions()
+        , .pages = {{tr("Downloads"), [this] { displayTransferTab(); }}, {tr("Search"), [this] { displaySearchTab(); }}, {tr("Feeds"), [this] { displayRSSTab(); }}, {tr("Log"), [this] { displayExecutionLogTab(); }}}
+        , .shell = m_shell});
+    connect(m_shell, &WindowShell::searchReplaced, menus, &Menus::setSearch);
+    connect(m_shell, &WindowShell::updated, menus, &Menus::update);
+    menus->setSearch(m_searchWidget);
 #endif
 }
 
@@ -1017,7 +1029,7 @@ void MainWindow::createPictureViewer()
     auto *inLists = new QAction(tr("&Pictures in Lists"), this);
     inLists->setCheckable(true);
     inLists->setChecked(pictures->isEnabled());
-    auto *large = new QAction(tr("Large Pictures &Next to Downloads"), this);
+    auto *large = new QAction(tr("Preview &Next to Downloads"), this);
     large->setCheckable(true);
     large->setEnabled(pictures->isEnabled());
     auto *artwork = new QAction(tr("&Matching Covers for Downloads"), this);
@@ -1031,6 +1043,10 @@ void MainWindow::createPictureViewer()
     connect(large, &QAction::triggered, m_transferListWidget, &TransferListWidget::showViewer);
     connect(artwork, &QAction::toggled, pictures, &Pictures::setArtworkEnabled);
     auto *stills = new QAction(tr("&Stills from the File in Search Results"), this);
+    inLists->setObjectName(u"actionPicturesInLists"_s);
+    large->setObjectName(u"actionViewer"_s);
+    artwork->setObjectName(u"actionArtwork"_s);
+    stills->setObjectName(u"actionSearchStills"_s);
     stills->setCheckable(true);
     stills->setChecked(pictures->areSearchStillsEnabled());
     stills->setEnabled(pictures->isEnabled());
@@ -1139,10 +1155,12 @@ void MainWindow::createKeyboardShortcuts()
     connect(switchRSSShortcut, &QShortcut::activated, this, qOverload<>(&MainWindow::displayRSSTab));
     const auto *switchExecutionLogShortcut = new QShortcut((Qt::ALT | Qt::Key_4), this);
     connect(switchExecutionLogShortcut, &QShortcut::activated, this, &MainWindow::displayExecutionLogTab);
+#ifndef Q_OS_MACOS
     const auto *switchSearchFilterShortcut = new QShortcut(QKeySequence::Find, m_transferListWidget);
     connect(switchSearchFilterShortcut, &QShortcut::activated, this, &MainWindow::toggleFocusBetweenLineEdits);
     const auto *switchSearchFilterShortcutAlternative = new QShortcut((Qt::CTRL | Qt::Key_E), m_transferListWidget);
     connect(switchSearchFilterShortcutAlternative, &QShortcut::activated, this, &MainWindow::toggleFocusBetweenLineEdits);
+#endif
 
     m_ui->actionDocumentation->setShortcut(QKeySequence::HelpContents);
     m_ui->actionOptions->setShortcut(Qt::ALT | Qt::Key_O);
@@ -1771,7 +1789,12 @@ void MainWindow::on_actionOptions_triggered()
     {
         m_options = new OptionsDialog(app(), this);
         m_options->setAttribute(Qt::WA_DeleteOnClose);
+#ifdef Q_OS_MACOS
+        // a window of its own, as in every other app
+        m_options->show();
+#else
         m_options->open();
+#endif
     }
 }
 

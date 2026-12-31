@@ -58,6 +58,7 @@ namespace
 {
     const int MOST_IMAGES = 18;
     const qint64 LARGEST_ART = 12 * 1024 * 1024;
+    const int RULES = 2;            // raised when names are understood better, so that what wasn't found is looked for once more
     const qint64 ASK_AGAIN = 5 * 24 * 60 * 60;      // seconds: what nobody knew may be known by then
     const QList<Titles::Art> ALL_ART {Titles::Art::Poster, Titles::Art::Backdrop, Titles::Art::Logo};
 
@@ -158,10 +159,12 @@ void Titles::want(const BitTorrent::Torrent *torrent, const bool isShown)
     const auto iter = m_titles.constFind(id);
     if (iter != m_titles.cend())
     {
-        if (!iter->about.isEmpty())
+        // anime is known by its English name now, with all its episodes
+        const bool isOld = (iter->rules < RULES);
+        if (!iter->about.isEmpty() && !(isOld && torrent->name().startsWith(u'[')))
             return;
         // once with the name alone, once more with what's inside, and again when some time has passed
-        const bool isNew = torrent->hasMetadata() && !iter->knewFiles;
+        const bool isNew = isOld || (torrent->hasMetadata() && !iter->knewFiles);
         if (!isNew && ((QDateTime::currentSecsSinceEpoch() - iter->asked) < ASK_AGAIN))
             return;
     }
@@ -181,6 +184,7 @@ void Titles::want(const BitTorrent::Torrent *torrent, const bool isShown)
     Title &title = m_titles[id];
     title.kind = kind;
     title.knewFiles = torrent->hasMetadata();
+    title.rules = RULES;
     title.asked = QDateTime::currentSecsSinceEpoch();
     m_asking.insert(id);
     pictures->askAbout(id.toString(), torrent->name(), kind, files);
@@ -195,7 +199,22 @@ void Titles::know(const QString &key, const QJsonObject &about, const bool isGoo
         return;
     if (!isGood)
         iter->asked = 0;        // it couldn't be asked, which says nothing
-    iter->about = about;
+    if (!about.isEmpty() || iter->about.isEmpty())
+    {
+        // other artwork takes the place of what's there
+        for (const Art art : ALL_ART)
+        {
+            if (!iter->about.isEmpty() && (iter->about[nameOf(art)] != about[nameOf(art)]))
+            {
+                const QString file = fileOf(id, art).data();
+                m_images.remove(file);
+                m_imageOrder.removeOne(file);
+                m_missing.remove(file);
+                QFile::remove(file);
+            }
+        }
+        iter->about = about;
+    }
     saveSoon();
     fetchArt(id);
     emit changed(id);
@@ -316,7 +335,7 @@ void Titles::load()
             if (id.isValid())
             {
                 m_titles.insert(id, {.about = o[u"about"].toObject(), .kind = o[u"kind"].toString(), .asked = o[u"asked"].toInteger()
-                    , .knewFiles = o[u"files"].toBool()});
+                    , .knewFiles = o[u"files"].toBool(), .rules = o[u"rules"].toInt(1)});
             }
         }
     }
@@ -341,7 +360,7 @@ void Titles::save()
     for (auto iter = m_titles.cbegin(); iter != m_titles.cend(); ++iter)
     {
         all[iter.key().toString()] = QJsonObject {{u"about"_s, iter->about}, {u"kind"_s, iter->kind}, {u"asked"_s, iter->asked}
-            , {u"files"_s, iter->knewFiles}};
+            , {u"files"_s, iter->knewFiles}, {u"rules"_s, iter->rules}};
     }
     QSaveFile file {(specialFolderLocation(SpecialFolder::Data) / Path(u"dio-titles.json"_s)).data()};
     if (file.open(QIODevice::WriteOnly))

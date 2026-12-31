@@ -362,20 +362,20 @@ bool ListViews::eventFilter(QObject *watched, QEvent *event)
 
 PictureGrid::Place ListViews::bySize(const qint64 size)
 {
-    const double gib = static_cast<double>(size) / (1024.0 * 1024 * 1024);
+    const double gb = static_cast<double>(size) / 1e9;
     if (size < 0)
         return {9, tr("Unknown size")};
-    if (gib >= 50)
+    if (gb >= 50)
         return {0, tr("50 GB and more")};
-    if (gib >= 20)
+    if (gb >= 20)
         return {1, tr("20 to 50 GB")};
-    if (gib >= 10)
+    if (gb >= 10)
         return {2, tr("10 to 20 GB")};
-    if (gib >= 5)
+    if (gb >= 5)
         return {3, tr("5 to 10 GB")};
-    if (gib >= 1)
+    if (gb >= 1)
         return {4, tr("1 to 5 GB")};
-    if (gib >= 0.1)
+    if (gb >= 0.1)
         return {5, tr("100 MB to 1 GB")};
     return {6, tr("Less than 100 MB")};
 }

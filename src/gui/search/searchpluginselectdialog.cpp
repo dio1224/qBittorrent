@@ -29,6 +29,7 @@
 
 #include "searchpluginselectdialog.h"
 
+#include <QBoxLayout>
 #include <QClipboard>
 #include <QDropEvent>
 #include <QFileDialog>
@@ -37,6 +38,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QSignalBlocker>
 
 #include "base/global.h"
 #include "base/net/downloadmanager.h"
@@ -79,7 +81,35 @@ SearchPluginSelectDialog::SearchPluginSelectDialog(SearchPluginManager *pluginMa
     connect(m_ui->pluginsTree, &QTreeWidget::customContextMenuRequested, this, &SearchPluginSelectDialog::displayContextMenu);
     connect(m_ui->pluginsTree, &QTreeWidget::itemDoubleClicked, this, &SearchPluginSelectDialog::togglePluginState);
 
+#ifdef Q_OS_MACOS
+    connect(m_ui->pluginsTree, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *item, const int column)
+    {
+        const SearchPluginInfo *plugin = m_pluginManager->pluginInfo(item->text(PLUGIN_ID));
+        const bool isOn = (item->checkState(PLUGIN_NAME) == Qt::Checked);
+        if ((column != PLUGIN_NAME) || !plugin || (plugin->enabled == isOn))
+            return;
+        m_pluginManager->enablePlugin(plugin->name, isOn);
+        showState(item, isOn);
+    });
+    m_ui->pluginsTree->hideColumn(PLUGIN_STATE);
+    m_ui->lbl_plugins->hide();
+    m_ui->getNewPlugin_lbl->setFont(font());
+    m_ui->label->setForegroundRole(QPalette::PlaceholderText);
+    m_ui->getNewPlugin_lbl->setForegroundRole(QPalette::PlaceholderText);
+    m_ui->closeButton->setText(tr("Done"));
+    m_ui->closeButton->setDefault(true);
+    // the two that do something on the left, the way out on the right
+    m_ui->layout1->insertStretch(2, 1);
+    for (QPushButton *button : {m_ui->installButton, m_ui->updateButton, m_ui->closeButton})
+        button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    resize(640, 560);
+#endif
+
     loadSupportedSearchPlugins();
+#ifdef Q_OS_MACOS
+    m_ui->pluginsTree->setColumnWidth(PLUGIN_NAME, 270);
+    m_ui->pluginsTree->setColumnWidth(PLUGIN_VERSION, 80);
+#endif
 
     connect(m_pluginManager, &SearchPluginManager::pluginInstalled, this, &SearchPluginSelectDialog::pluginInstalled);
     connect(m_pluginManager, &SearchPluginManager::pluginInstallationFailed, this, &SearchPluginSelectDialog::pluginInstallationFailed);
@@ -157,13 +187,11 @@ void SearchPluginSelectDialog::togglePluginState(QTreeWidgetItem *item, int)
     m_pluginManager->enablePlugin(plugin->name, !plugin->enabled);
     if (plugin->enabled)
     {
-        item->setText(PLUGIN_STATE, tr("Yes"));
-        setRowColor(m_ui->pluginsTree->indexOfTopLevelItem(item), u"green"_s);
+        showState(item, true);
     }
     else
     {
-        item->setText(PLUGIN_STATE, tr("No"));
-        setRowColor(m_ui->pluginsTree->indexOfTopLevelItem(item), u"red"_s);
+        showState(item, false);
     }
 }
 
@@ -207,8 +235,7 @@ void SearchPluginSelectDialog::on_actionUninstall_triggered()
             error = true;
             // Disable it instead
             m_pluginManager->enablePlugin(id, false);
-            item->setText(PLUGIN_STATE, tr("No"));
-            setRowColor(index, u"red"_s);
+            showState(item, false);
         }
     }
 
@@ -228,18 +255,31 @@ void SearchPluginSelectDialog::enableSelection(bool enable)
         m_pluginManager->enablePlugin(id, enable);
         if (enable)
         {
-            item->setText(PLUGIN_STATE, tr("Yes"));
-            setRowColor(index, u"green"_s);
+            showState(item, true);
         }
         else
         {
-            item->setText(PLUGIN_STATE, tr("No"));
-            setRowColor(index, u"red"_s);
+            showState(item, false);
         }
     }
 }
 
 // Set the color of a row in data model
+// A tick in front of the name says it, and the others are paler
+void SearchPluginSelectDialog::showState(QTreeWidgetItem *item, const bool isOn)
+{
+    const QSignalBlocker blocker {m_ui->pluginsTree};
+    item->setText(PLUGIN_STATE, (isOn ? tr("Yes") : tr("No")));
+#ifdef Q_OS_MACOS
+    item->setCheckState(PLUGIN_NAME, (isOn ? Qt::Checked : Qt::Unchecked));
+    const QColor quiet = palette().color(QPalette::Active, QPalette::PlaceholderText);
+    for (int i = 0; i < m_ui->pluginsTree->columnCount(); ++i)
+        item->setData(i, Qt::ForegroundRole, ((isOn && (i == PLUGIN_NAME)) ? QVariant() : QVariant(quiet)));
+#else
+    setRowColor(m_ui->pluginsTree->indexOfTopLevelItem(item), (isOn ? u"green"_s : u"red"_s));
+#endif
+}
+
 void SearchPluginSelectDialog::setRowColor(const int row, const QString &color)
 {
     QTreeWidgetItem *item = m_ui->pluginsTree->topLevelItem(row);
@@ -293,13 +333,11 @@ void SearchPluginSelectDialog::addNewPlugin(const QString &pluginName)
     item->setText(PLUGIN_ID, plugin->name);
     if (plugin->enabled)
     {
-        item->setText(PLUGIN_STATE, tr("Yes"));
-        setRowColor(m_ui->pluginsTree->indexOfTopLevelItem(item), u"green"_s);
+        showState(item, true);
     }
     else
     {
-        item->setText(PLUGIN_STATE, tr("No"));
-        setRowColor(m_ui->pluginsTree->indexOfTopLevelItem(item), u"red"_s);
+        showState(item, false);
     }
     // Handle icon
     if (plugin->iconPath.exists())

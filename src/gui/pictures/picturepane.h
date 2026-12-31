@@ -32,16 +32,18 @@
 #include <QPointer>
 #include <QString>
 
+#include "contents.h"
 #include "pictures.h"
 #include "sample.h"
 
 class QComboBox;
 class QLabel;
-class QPushButton;
 class QSlider;
 class QTimer;
 
+class FileTree;
 class GlyphButton;
+class Pill;
 class PictureStage;
 class PictureStrip;
 
@@ -66,6 +68,10 @@ public:
         bool canMakeStills = false;
         bool canLookUp = false;
         bool canOpenPage = false;
+        bool hasFiles = false;      // there's a list of them, or there can be one
+        Contents::State filesState = Contents::State::Unknown;
+        QString filesNote;
+        QList<Contents::File> files;
     };
 
     explicit PicturePane(QWidget *parent = nullptr);
@@ -96,6 +102,8 @@ signals:
     void stillsRequested();
     void lookUpRequested();
     void pageRequested();
+    void filesRequested();
+    void fileRequested(int file);           // to be played
     void closeRequested();
 
 protected:
@@ -127,8 +135,9 @@ private:
     QSlider *m_slider = nullptr;
     QLabel *m_time = nullptr;
     QComboBox *m_files = nullptr;
-    QPushButton *m_sampleButton = nullptr;
-    QPushButton *m_downloadButton = nullptr;
-    QPushButton *m_moreButton = nullptr;
+    Pill *m_sampleButton = nullptr;
+    Pill *m_downloadButton = nullptr;
+    Pill *m_moreButton = nullptr;
+    FileTree *m_tree = nullptr;
     QTimer *m_timer = nullptr;
 };

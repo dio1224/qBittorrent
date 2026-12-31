@@ -143,6 +143,7 @@ public:
     void cancelSearch();
 
     // The phone page: this tab as it's shown there, and what is changed or picked there
+    QJsonObject phoneFiles(int row);
     QJsonObject phoneState(int limit);
     QJsonObject phoneAct(const QString &what, const QJsonObject &request);
     QString category() const;
@@ -248,6 +249,8 @@ private:
     QList<Picture> picturesOf(int row) const;
     QString pageToRead(int row) const;
     bool hasStills(int row) const;                  // it's a video, so they can come from the file
+    ResultStills::Wish filesOf(int row) const;
+    void findFiles(int row);
     ResultStills::Wish stillsOf(int row) const;     // without a link and a hash there's no way to them yet
     void forgetPictures();
     QString pictureHint(int row) const;
@@ -257,7 +260,7 @@ private:
     void showViewer(bool shown);
     void updateViewer();
     void fillViewer();
-    void playSample();
+    void playSample(int file = -1);
     void makeStills(int row);
     bool canSample(int row) const;
     Sample *openSample(int row);
@@ -314,9 +317,9 @@ private:
     Pill *m_clearButton = nullptr;
     QFrame *m_siteStatusBar = nullptr;
     QLabel *m_siteStatusLabel = nullptr;
-    QPushButton *m_retrySitesButton = nullptr;
-    QPushButton *m_cloudflareButton = nullptr;
-    QPushButton *m_turnOffButton = nullptr;
+    Pill *m_retrySitesButton = nullptr;
+    Pill *m_cloudflareButton = nullptr;
+    Pill *m_turnOffButton = nullptr;
     QStringList m_turnOffCandidates;
     QHash<int, QString> m_columnTitles;
 
@@ -332,6 +335,7 @@ private:
 
     PictureList *m_pictureList = nullptr;
     PicturePane *m_viewer = nullptr;
+    QTimer *m_filesTimer = nullptr;
     ListViews *m_views = nullptr;
     QSplitter *m_splitter = nullptr;
     QTimer *m_pagesTimer = nullptr;

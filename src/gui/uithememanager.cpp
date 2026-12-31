@@ -41,8 +41,12 @@
 #include "base/path.h"
 #include "base/profile.h"
 #include "base/preferences.h"
+#ifdef Q_OS_MACOS
+#include "shell/nativemenus.h"
+#endif
 #include "shell/shellstyle.h"
 #include "shell/symbols.h"
+#include "shell/wording.h"
 #include "uithemecommon.h"
 
 #ifdef Q_OS_WIN
@@ -104,6 +108,8 @@ UIThemeManager::UIThemeManager()
     {
         ShellStyle::install();
     }
+    Wording::install();
+    NativeMenus::install();
 #endif
 
 #ifdef QBT_HAS_COLORSCHEME_OPTION

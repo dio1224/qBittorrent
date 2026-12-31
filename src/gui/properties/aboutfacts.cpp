@@ -823,7 +823,7 @@ QList<Fact> AboutFacts::factsOf(const BitTorrent::Torrent *torrent, const QJsonO
         add(u"availability"_s, tr("Availability"), Utils::String::fromDouble(torrent->distributedCopies(), 3));
     if (isKnown)
     {
-        add(u"pieces"_s, tr("Pieces"), tr("%1 \u00D7 %2 (have %3)").arg(QString::number(torrent->piecesCount()), friendlyUnit(torrent->pieceLength()), QString::number(torrent->piecesHave())));
+        add(u"pieces"_s, tr("Pieces"), tr("%1 \u00D7 %2 (have %3)").arg(QString::number(torrent->piecesCount()), Utils::Misc::friendlyPieceSize(torrent->pieceLength()), QString::number(torrent->piecesHave())));
         add(u"wasted"_s, tr("Wasted"), friendlyUnit(torrent->wastedSize()));
         add(u"createdby"_s, tr("Created By"), torrent->creator());
         add(u"createdon"_s, tr("Created"), momentText(torrent->creationDate()));

@@ -76,6 +76,7 @@
 #include "interfaces/iguiapplication.h"
 #include "ipsubnetwhitelistoptionsdialog.h"
 #include "rss/automatedrssdownloader.h"
+#include "shell/settingslook.h"
 #include "ui_optionsdialog.h"
 #include "uithemedialog.h"
 #include "uithememanager.h"
@@ -236,8 +237,17 @@ OptionsDialog::OptionsDialog(IGUIApplication *app, QWidget *parent)
 
     m_ui->tabSelection->setCurrentRow(m_storeLastViewedPage);
 
+#ifdef Q_OS_MACOS
+    new SettingsLook(this, m_ui->tabSelection, m_ui->tabOption, m_ui->buttonBox, {
+        {u"gearshape.fill"_s, QColor(0x8E, 0x8E, 0x93)}, {u"arrow.down"_s, QColor(0x2F, 0x7B, 0xF6)}, {u"globe"_s, QColor(0x2A, 0xA5, 0xE0)}
+        , {u"gauge.with.dots.needle.67percent"_s, QColor(0xF0, 0x8A, 0x24)}, {u"point.3.filled.connected.trianglepath.dotted"_s, QColor(0x5E, 0x5C, 0xE6)}
+        , {u"magnifyingglass"_s, QColor(0x3D, 0x5F, 0xF0)}, {u"dot.radiowaves.up.forward"_s, QColor(0xE8, 0x5D, 0x3A)}, {u"macbook.and.iphone"_s, QColor(0x30, 0xA4, 0x6C)}
+        , {u"slider.horizontal.3"_s, QColor(0x6E, 0x6E, 0x73)}});
+    resize(880, 680);
+#endif
+
     if (const QSize dialogSize = m_storeDialogSize; dialogSize.isValid())
-        resize(dialogSize);
+        resize(dialogSize.expandedTo(minimumSize()));
 }
 
 OptionsDialog::~OptionsDialog()
@@ -1087,12 +1097,12 @@ void OptionsDialog::loadSpeedTabOptions()
     const auto *session = BitTorrent::Session::instance();
 
     m_ui->labelGlobalRate->setPixmap(UIThemeManager::instance()->getScaledPixmap(u"slow_off"_s, Utils::Gui::mediumIconSize(this).height()));
-    m_ui->spinUploadLimit->setValue(session->globalUploadSpeedLimit() / 1024);
-    m_ui->spinDownloadLimit->setValue(session->globalDownloadSpeedLimit() / 1024);
+    m_ui->spinUploadLimit->setValue(session->globalUploadSpeedLimit() / 1000);
+    m_ui->spinDownloadLimit->setValue(session->globalDownloadSpeedLimit() / 1000);
 
     m_ui->labelAltRate->setPixmap(UIThemeManager::instance()->getScaledPixmap(u"slow"_s, Utils::Gui::mediumIconSize(this).height()));
-    m_ui->spinUploadLimitAlt->setValue(session->altGlobalUploadSpeedLimit() / 1024);
-    m_ui->spinDownloadLimitAlt->setValue(session->altGlobalDownloadSpeedLimit() / 1024);
+    m_ui->spinUploadLimitAlt->setValue(session->altGlobalUploadSpeedLimit() / 1000);
+    m_ui->spinDownloadLimitAlt->setValue(session->altGlobalDownloadSpeedLimit() / 1000);
 
     m_ui->comboBoxScheduleDays->addItems(translatedWeekdayNames());
 
@@ -1139,11 +1149,11 @@ void OptionsDialog::saveSpeedTabOptions() const
     auto *pref = Preferences::instance();
     auto *session = BitTorrent::Session::instance();
 
-    session->setGlobalUploadSpeedLimit(m_ui->spinUploadLimit->value() * 1024);
-    session->setGlobalDownloadSpeedLimit(m_ui->spinDownloadLimit->value() * 1024);
+    session->setGlobalUploadSpeedLimit(m_ui->spinUploadLimit->value() * 1000);
+    session->setGlobalDownloadSpeedLimit(m_ui->spinDownloadLimit->value() * 1000);
 
-    session->setAltGlobalUploadSpeedLimit(m_ui->spinUploadLimitAlt->value() * 1024);
-    session->setAltGlobalDownloadSpeedLimit(m_ui->spinDownloadLimitAlt->value() * 1024);
+    session->setAltGlobalUploadSpeedLimit(m_ui->spinUploadLimitAlt->value() * 1000);
+    session->setAltGlobalDownloadSpeedLimit(m_ui->spinDownloadLimitAlt->value() * 1000);
 
     session->setBandwidthSchedulerEnabled(m_ui->groupBoxSchedule->isChecked());
     pref->setSchedulerStartTime(m_ui->timeEditScheduleFrom->time());

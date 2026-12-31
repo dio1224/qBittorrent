@@ -126,7 +126,7 @@ TorrentCreatorDialog::TorrentCreatorDialog(QWidget *parent, const Path &defaultP
     for (int i = 4; i <= 17; ++i)
     {
         const int size = 1024 << i;
-        const QString displaySize = Utils::Misc::friendlyUnit(size, false, 0);
+        const QString displaySize = Utils::Misc::friendlyPieceSize(size);
         m_ui->comboPieceSize->addItem(displaySize, size);
     }
 

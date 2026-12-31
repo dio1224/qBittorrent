@@ -75,6 +75,7 @@ namespace Utils::Misc
     // value must be given in bytes
     QString friendlyUnit(qint64 bytes, bool isSpeed = false, int precision = -1);
     QString friendlyUnitCompact(qint64 bytes);
+    QString friendlyPieceSize(qint64 bytes);
     int friendlyUnitPrecision(SizeUnit unit);
     qint64 sizeInBytes(qreal size, SizeUnit unit);
 

@@ -93,7 +93,9 @@ public:
     QStringList recent() const;
     QList<QAction *> tabActions() const;    // download, again or stop, close: for the menu bar and the toolbar
     QMenu *extrasMenu() const;
+    QMenu *createExtrasMenu(QWidget *parent);   // another one, for the menu bar
     void pluginsButtonClicked();
+    void focusFilter();                     // the field over the results
     // How the results of the tab that's open are shown; none when there's no tab
     ListViews *currentViews() const;
 

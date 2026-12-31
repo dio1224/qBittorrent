@@ -68,7 +68,7 @@ namespace
     bool isTechnical(const QString &word)
     {
         static const QRegularExpression pattern {u"^(?:"
-            u"m?\\d{3,4}[pi]|[48]k|u?hd|fhd|qhd|sd|u?hdr?rip|blu|ray|blu-?ray|bluray|bdrip|brrip|bdremux|bdmv|bd(?:25|50|66|100)?|remux|web|web-?dl|dl|web-?rip|webhd|webcap|rip|hdtv|pdtv|dsr|dsnp|tvrip|satrip|"
+            u"m?\\d{3,4}[pi]|[48]k|u?hd|fhd|qhd|sd|u?hdr?rip|blu|ray|blu-?ray|bluray|bdrip|brrip|bdremux|bdmv|bd(?:25|50|66|100)?|(?:jp|us|it|fr|de|ger|uk|hk|kr|br|au)bd|remux|web|web-?dl|dl|web-?rip|webhd|webcap|rip|hdtv|pdtv|dsr|dsnp|tvrip|satrip|"
             u"dvd\\d?|dvd-?rip|dvdr|dvdscr|hdcam|cam|camrip|hdts|hdtc|ts|tc|scr|screener|telesync|telecine|"
             u"x ?26[4-6]|h ?26[4-6]|26[4-6]|[xh]|hevc|avc|xvid|divx|av1|vp9|vc-?1|mpeg-?\\d?|(?:8|10|12)-?bits?|bits?|hi10p?|main10|sdr|hdr(?:10)?(?:\\+|plus|p)?|dv|dovi|p[578]|dolby|vision|hlg|hybrid|"
             u"atmos|true-?hd|dts(?:-?(?:hd|x|es|ma|hra))?|hdma|ma|hra|ddp?[ax]?\\+?(?:\\d(?:\\.\\d)?)?|eac3|ac3|aac(?:\\d(?:\\.\\d)?)?|he-?aac|flac(?:\\d(?:\\.\\d)?)?|l?pcm|opus|mp[234]|ogg|\\d{2,4}kbps|\\d+ch|\\d\\.\\d|\\d{1,3}|stereo|mono|audio|kbps|fps|\\d+fps|"
@@ -152,7 +152,7 @@ namespace
         static const QRegularExpression numberOnly {u"\\b(?:ep(?:isode)?|e)[ .]?(\\d{1,4})\\b"_s, option};
         static const QRegularExpression anime {u"^\\[([^\\]]+)\\]\\s*(.+?)(?:\\s+-\\s+(\\d{1,4})(?: ?(?:-|~) ?(\\d{1,4}))?(?:v\\d)?)?(?=\\s*[\\[(]|\\s*$)"_s};
         static const QRegularExpression scene {u"^\\[?([\\w' ]{3,40}?)\\]?[ -]+\\(?(?:20)?\\d\\d[ .-]\\d\\d[ .-]\\d\\d\\)?[ -]+(.+)$"_s};
-        static const QRegularExpression editions {u"\\s*\\b(?:proper|repack|extended|unrated|uncut|directors? cut|remastered|theatrical|criterion|internal|limited|complete|multi|dual(?: audio)?|dubbed|subbed|edition|anniversary|mini ?series|the complete series)\\b.*$"_s, option};
+        static const QRegularExpression editions {u"\\s*\\b(?:\\d{1,3}(?:st|nd|rd|th) )?(?:proper|repack|extended|unrated|uncut|directors? cut|remastered|theatrical|criterion|internal|limited|complete|multi|dual(?: audio)?|dubbed|subbed|edition|anniversary|mini ?series|the complete series)\\b.*$"_s, option};
         static const QRegularExpression years {u"\\b(19[1-9]\\d|20[0-4]\\d)(?: ?- ?(?:19[1-9]\\d|20[0-4]\\d))?\\b"_s};
         static const QRegularExpression adult {u"\\bxxx\\b"_s, option};
 
@@ -230,6 +230,16 @@ namespace
             if (its.hasMatch() && (its.capturedStart() > 0))
                 title.truncate(its.capturedStart());
             title = withoutYear(title);
+            // "Dragon Ball Kai - COMPLETE (01-98)"
+            static const QRegularExpression every {u"\\s*(?:-\\s*)?\\b(?:(?:the )?complete|batch)\\b.*$"_s, option};
+            static const QRegularExpression range {u"[\\[(]\\s*(\\d{1,4}) ?(?:-|~) ?(\\d{1,4})(?:v\\d)?\\s*[\\])]"_s};
+            if (const QString shorter = trimmed(QString(title).remove(every)); !shorter.isEmpty())
+                title = shorter;
+            if (const auto all = range.match(full); (names.episode < 0) && all.hasMatch() && !isYear(all.captured(1)))
+            {
+                names.episode = number(all, 1);
+                names.lastEpisode = number(all, 2);
+            }
         }
         else if (end > 0)
         {
@@ -266,7 +276,9 @@ namespace
             }
             else if ((words > 0) && (words < text.size()))
                 title = text.left(words);
-            if (const QString shorter = QString(title).remove(editions); !trimmed(shorter).isEmpty())
+            // but not "A Complete Unknown"
+            static const QRegularExpression article {u"^(?:a|an|the)?$"_s, option};
+            if (const QString shorter = trimmed(QString(title).remove(editions)); !article.match(shorter).hasMatch())
                 title = shorter;
         }
         // "Название / Title"
@@ -527,7 +539,8 @@ QStringList ReleaseInfo::warnings(const qint64 size) const
     if ((size > 0) && (isMovie() || singleEpisode))
     {
         const double gib = static_cast<double>(size) / (1024.0 * 1024.0 * 1024.0);
-        const QString sizeText = QString::number(gib, 'f', (gib < 10) ? 1 : 0) + u" GB"_s;
+        const double gb = static_cast<double>(size) / 1e9;
+        const QString sizeText = QString::number(gb, 'f', (gb < 10) ? 1 : 0) + u" GB"_s;
         if (source == 6)
         {
             double minimum = 0;
@@ -695,7 +708,7 @@ ReleaseInfo parseRelease(const QString &name)
     static const QRegularExpression fullDisc = re(u"(?<![a-z0-9])(bdmv|bd(25|50|66|100))(?![a-z0-9])|complete[ ._-]?(uhd[ ._-]?)?blu[ ._-]?ray"_s);
     static const QRegularExpression camStrong = re(u"(?<![a-z0-9])(cam|camrip|hdcam|hdts|telesync|telecine|hdtc|dvdscr|screener)(?![a-z0-9])"_s);
     static const QRegularExpression camWeak = re(u"(?<![a-z0-9])(ts|tc|scr)(?![a-z0-9])"_s);
-    static const QRegularExpression bluray = re(u"(?<![a-z0-9])(blu[ ._-]?ray|bdrip|brrip)(?![a-z0-9])"_s);
+    static const QRegularExpression bluray = re(u"(?<![a-z0-9])(blu[ ._-]?ray|bdrip|brrip|(?:jp|us|it|fr|de|ger|uk|hk|kr|br|au)bd)(?![a-z0-9])"_s);
     static const QRegularExpression webdl = re(u"(?<![a-z0-9])web[ ._-]?dl(?![a-z0-9])"_s);
     static const QRegularExpression webrip = re(u"(?<![a-z0-9])web[ ._-]?rip(?![a-z0-9])"_s);
     static const QRegularExpression web = re(u"(?<![a-z0-9])web(?![a-z0-9])"_s);

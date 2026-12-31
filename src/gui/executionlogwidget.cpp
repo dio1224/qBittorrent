@@ -68,6 +68,17 @@ ExecutionLogWidget::ExecutionLogWidget(const Log::MsgTypes types, QWidget *paren
     m_ui->tabGeneral->layout()->addWidget(messageView);
     m_ui->tabBan->layout()->addWidget(peerView);
 
+#ifdef Q_OS_MACOS
+    for (QLayout *layout : {this->layout(), m_ui->tabGeneral->layout(), m_ui->tabBan->layout()})
+    {
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(0);
+    }
+    m_ui->tabConsole->setTabPosition(QTabWidget::North);
+    m_ui->tabConsole->setTabText(1, tr("Blocked Addresses"));
+    for (QLayout *layout : {m_ui->tabGeneral->layout(), m_ui->tabBan->layout()})
+        layout->setContentsMargins(14, 0, 0, 0);
+#endif
 #ifndef Q_OS_MACOS
     m_ui->tabConsole->setTabIcon(0, UIThemeManager::instance()->getIcon(u"help-contents"_s, u"view-calendar-journal"_s));
     m_ui->tabConsole->setTabIcon(1, UIThemeManager::instance()->getIcon(u"ip-blocked"_s, u"view-filter"_s));

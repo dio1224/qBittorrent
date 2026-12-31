@@ -173,6 +173,12 @@ AutomatedRssDownloader::AutomatedRssDownloader(QWidget *parent)
 
     if (RSS::AutoDownloader::instance()->isProcessingEnabled())
         m_ui->labelWarn->hide();
+#ifdef Q_OS_MACOS
+    m_ui->labelWarn->setText(tr("Nothing is downloaded by itself: that\u2019s switched off in Settings."));
+    m_ui->labelWarn->setFont(font());
+    m_ui->labelWarn->setForegroundRole(QPalette::PlaceholderText);
+    resize(1060, 660);
+#endif
 
     connect(RSS::AutoDownloader::instance(), &RSS::AutoDownloader::processingStateChanged
             , this, &AutomatedRssDownloader::handleProcessingStateChanged);

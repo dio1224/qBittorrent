@@ -38,6 +38,7 @@
 #include <QContextMenuEvent>
 #include <QEventLoop>
 #include <QFile>
+#include <QGroupBox>
 #include <QHash>
 #include <QHelpEvent>
 #include <QJsonArray>
@@ -45,15 +46,19 @@
 #include <QJsonObject>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMainWindow>
 #include <QMenu>
+#include <QMenuBar>
 #include <QMouseEvent>
 #include <QPixmap>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QScrollBar>
 #include <QStyleHints>
 #include <QTabWidget>
+#include <QTextEdit>
 #include <QTimer>
 #include <QToolTip>
 #include <QWheelEvent>
@@ -63,6 +68,10 @@ using namespace Qt::Literals::StringLiterals;
 
 namespace
 {
+    // What opens a window that waits for an answer mustn't keep the next steps waiting, too
+    void later(QAction *action) { QMetaObject::invokeMethod(action, &QAction::trigger, Qt::QueuedConnection); }
+    void later(QAbstractButton *button) { QMetaObject::invokeMethod(button, &QAbstractButton::click, Qt::QueuedConnection); }
+
     QJsonArray toArray(const QRect &rect)
     {
         return {rect.x(), rect.y(), rect.width(), rect.height()};
@@ -107,7 +116,7 @@ namespace
                 return action->menu() && pick(action->menu(), path);
             if (!action->isEnabled())
                 return false;
-            action->trigger();
+            later(action);
             return true;
         }
         return false;
@@ -120,6 +129,8 @@ TestHook::TestHook(QObject *parent)
 {
     if (m_folder.isEmpty())
         return;
+    // the system's own alerts would stand on the screen and wait for somebody
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     auto *timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, [this] { look(); });
     timer->start(40);
@@ -210,7 +221,7 @@ QJsonObject TestHook::perform(const QJsonObject &step)
             {
                 if (plain(action->text()) == text)
                 {
-                    action->trigger();
+                    later(action);
                     return yes;
                 }
             }
@@ -232,15 +243,49 @@ QJsonObject TestHook::perform(const QJsonObject &step)
                 for (QAction *action : menu->actions())
                 {
                     items.append(QString(plain(action->text()) + (action->isChecked() ? u" *"_s : QString())));
-                    if (plain(action->text()) == step[u"item"_s].toString())
+                    if (!action->isSeparator() && (plain(action->text()) == step[u"item"_s].toString()))
                     {
-                        action->trigger();
+                        later(action);
                         return yes;
                     }
                 }
             }
         }
         return {{u"ok"_s, step[u"item"_s].toString().isEmpty()}, {u"items"_s, items}};
+    }
+
+    if (what == u"native")
+    {
+        // what the system's own menu would have in it
+        for (QWidget *top : QApplication::topLevelWidgets())
+        {
+            // the ones that are in the menu bar first: older ones may still be around
+            QList<QMenu *> menus;
+            if (const auto *window = qobject_cast<QMainWindow *>(top))
+            {
+                for (const QAction *action : window->menuBar()->actions())
+                    menus.append(action->menu());
+            }
+            for (QMenu *menu : menus + top->findChildren<QMenu *>())
+            {
+                if (!menu || (plain(menu->title()) != step[u"title"_s].toString()))
+                    continue;
+                NSMenu *native = menu->toNSMenu();
+                if ([native.delegate respondsToSelector:@selector(menuNeedsUpdate:)])
+                    [native.delegate menuNeedsUpdate:native];
+                QJsonArray items;
+                for (NSMenuItem *item in native.itemArray)
+                {
+                    if (item.separatorItem)
+                        items.append(u"-"_s);
+                    else if (!item.hidden)
+                        items.append(QString(QString::fromNSString(item.title) + (item.image ? (item.image.isTemplate ? u" [i]"_s : u" [color]"_s) : QString()) + ((item.keyEquivalent.length > 0) ? (u" key:"_s + QString::fromNSString(item.keyEquivalent)) : QString())
+                            + (item.submenu ? u" >"_s : QString()) + ((item.state == NSControlStateValueOn) ? u" *"_s : QString()) + (item.enabled ? QString() : u" (off)"_s)));
+                }
+                return {{u"ok"_s, true}, {u"items"_s, items}};
+            }
+        }
+        return no(u"no such menu"_s);
     }
 
     QWidget *widget = find(step);
@@ -303,7 +348,12 @@ QJsonObject TestHook::perform(const QJsonObject &step)
             [window becomeMainWindow];
             [window becomeKeyWindow];
         }
-        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:(step.contains(u"ms"_s) ? (step[u"ms"_s].toInt() / 1000.0) : 0.7)]];
+        // a window that has never been seen paints itself now
+        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+        widget->window()->repaint();
+        QEventLoop loop;
+        QTimer::singleShot((step.contains(u"ms"_s) ? step[u"ms"_s].toInt() : 700), &loop, &QEventLoop::quit);
+        loop.exec(QEventLoop::ExcludeUserInputEvents);
         CGImageRef image = create(CGRectNull, 8 /* including window */, static_cast<uint32_t>(window.windowNumber), 1 /* no frame */);
         const int occlusion = static_cast<int>(window.occlusionState);
         if (isActive)
@@ -357,7 +407,7 @@ QJsonObject TestHook::perform(const QJsonObject &step)
             {
                 if (!button->isEnabled())
                     return no(u"it's switched off"_s);
-                button->click();
+                later(button);
                 return yes;
             }
         }
@@ -377,7 +427,7 @@ QJsonObject TestHook::perform(const QJsonObject &step)
                 items.append(plain(action->text()));
                 if (plain(action->text()) == step[u"item"_s].toString())
                 {
-                    action->trigger();
+                    later(action);
                     return yes;
                 }
             }
@@ -393,6 +443,14 @@ QJsonObject TestHook::perform(const QJsonObject &step)
         const QModelIndex index = view->model()->index(step[u"row"_s].toInt(), step[u"column"_s].toInt());
         return {{u"ok"_s, index.isValid()}, {u"rect"_s, toArray(view->visualRect(index))}, {u"text"_s, index.data().toString()}
             , {u"rows"_s, view->model()->rowCount()}, {u"tip"_s, index.data(Qt::ToolTipRole).toString()}, {u"current"_s, view->currentIndex().row()}};
+    }
+    if (what == u"select")
+    {
+        auto *view = qobject_cast<QAbstractItemView *>(widget);
+        if (!view)
+            return no(u"no list"_s);
+        view->setCurrentIndex(view->model()->index(step[u"row"_s].toInt(), 0));
+        return {{u"ok"_s, true}, {u"text"_s, view->currentIndex().data().toString()}};
     }
     if (what == u"scroll")
     {
@@ -476,6 +534,39 @@ QJsonObject TestHook::perform(const QJsonObject &step)
             , Qt::MouseEventSynthesizedBySystem};
         QCoreApplication::sendEvent(target, &event);
         return {{u"ok"_s, true}, {u"taken"_s, event.isAccepted()}};
+    }
+    if (what == u"check")
+    {
+        const bool isOn = step[u"on"_s].toBool(true);
+        if (auto *box = qobject_cast<QGroupBox *>(widget))
+            box->setChecked(isOn);
+        else if (auto *button = qobject_cast<QAbstractButton *>(widget))
+            button->setChecked(isOn);
+        else
+            return no(u"nothing to check"_s);
+        return yes;
+    }
+    if (what == u"text")
+    {
+        // as if somebody typed it
+        if (auto *many = qobject_cast<QPlainTextEdit *>(widget))
+        {
+            many->setPlainText(step[u"text"_s].toString());
+            return yes;
+        }
+        if (auto *many = qobject_cast<QTextEdit *>(widget))
+        {
+            many->setPlainText(step[u"text"_s].toString());
+            return yes;
+        }
+        auto *field = qobject_cast<QLineEdit *>(widget);
+        if (!field)
+            return no(u"nothing to type in"_s);
+        field->setText(step[u"text"_s].toString());
+        emit field->textEdited(field->text());
+        if (step[u"enter"_s].toBool())
+            emit field->returnPressed();
+        return yes;
     }
     if (what == u"key")
     {

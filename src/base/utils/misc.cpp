@@ -28,6 +28,7 @@
 
 #include "misc.h"
 
+#include <cmath>
 #include <optional>
 
 #include <boost/version.hpp>
@@ -58,17 +59,18 @@ namespace
     const struct { const char *source; const char *comment; } units[] =
     {
         QT_TRANSLATE_NOOP3("misc", "B", "bytes"),
-        QT_TRANSLATE_NOOP3("misc", "KiB", "kibibytes (1024 bytes)"),
-        QT_TRANSLATE_NOOP3("misc", "MiB", "mebibytes (1024 kibibytes)"),
-        QT_TRANSLATE_NOOP3("misc", "GiB", "gibibytes (1024 mibibytes)"),
-        QT_TRANSLATE_NOOP3("misc", "TiB", "tebibytes (1024 gibibytes)"),
-        QT_TRANSLATE_NOOP3("misc", "PiB", "pebibytes (1024 tebibytes)"),
-        QT_TRANSLATE_NOOP3("misc", "EiB", "exbibytes (1024 pebibytes)")
+        {"KB", "kilobytes (1000 bytes)"},
+        {"MB", "megabytes (1000 kilobytes)"},
+        {"GB", "gigabytes (1000 megabytes)"},
+        {"TB", "terabytes (1000 gigabytes)"},
+        {"PB", "petabytes (1000 terabytes)"},
+        {"EB", "exabytes (1000 petabytes)"}
     };
 
-    // return best user-friendly storage unit (B, KiB, MiB, GiB, TiB, ...)
-    // use Binary prefix standards from IEC 60027-2
-    // see http://en.wikipedia.org/wiki/Kilobyte
+    // Dio: sizes are counted the way the Finder does it, so a file has the same size here and there
+    const int UNIT = 1000;
+
+    // return best user-friendly storage unit (B, KB, MB, GB, TB, ...)
     // value must be given in bytes
     // to send numbers instead of strings with suffixes
     struct SplitToFriendlyUnitResult
@@ -77,7 +79,7 @@ namespace
         Utils::Misc::SizeUnit unit;
     };
 
-    std::optional<SplitToFriendlyUnitResult> splitToFriendlyUnit(const qint64 bytes, const int unitThreshold = 1024)
+    std::optional<SplitToFriendlyUnitResult> splitToFriendlyUnit(const qint64 bytes)
     {
         if (bytes < 0)
             return std::nullopt;
@@ -85,9 +87,9 @@ namespace
         int i = 0;
         auto value = static_cast<qreal>(bytes);
 
-        while ((value >= unitThreshold) && (i < static_cast<int>(Utils::Misc::SizeUnit::ExbiByte)))
+        while ((value >= UNIT) && (i < static_cast<int>(Utils::Misc::SizeUnit::ExbiByte)))
         {
-            value /= 1024;
+            value /= UNIT;
             ++i;
         }
         return {{value, static_cast<Utils::Misc::SizeUnit>(i)}};
@@ -114,10 +116,20 @@ QString Utils::Misc::friendlyUnit(const qint64 bytes, const bool isSpeed, const 
            + QChar::Nbsp + unitString(result->unit, isSpeed);
 }
 
+// Pieces are powers of two, and nobody would know them by any other number
+QString Utils::Misc::friendlyPieceSize(const qint64 bytes)
+{
+    const QStringList names {u"B"_s, u"KB"_s, u"MB"_s, u"GB"_s};
+    auto value = static_cast<qreal>(bytes);
+    qsizetype i = 0;
+    for (; (value >= 1024) && (i < (names.size() - 1)); ++i)
+        value /= 1024;
+    return Utils::String::fromDouble(value, ((value == std::floor(value)) ? 0 : 1)) + QChar::Nbsp + names[i];
+}
+
 QString Utils::Misc::friendlyUnitCompact(const qint64 bytes)
 {
-    // avoid 1000-1023 values, use next larger unit instead
-    const std::optional<SplitToFriendlyUnitResult> result = splitToFriendlyUnit(bytes, 1000);
+    const std::optional<SplitToFriendlyUnitResult> result = splitToFriendlyUnit(bytes);
     if (!result)
         return QCoreApplication::translate("misc", "Unknown", "Unknown (size)");
 
@@ -152,7 +164,7 @@ int Utils::Misc::friendlyUnitPrecision(const SizeUnit unit)
 qlonglong Utils::Misc::sizeInBytes(qreal size, const Utils::Misc::SizeUnit unit)
 {
     for (int i = 0; i < static_cast<int>(unit); ++i)
-        size *= 1024;
+        size *= UNIT;
     return size;
 }
 

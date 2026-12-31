@@ -46,6 +46,8 @@ namespace Shell
     QColor faded(QColor color, double alpha);
     bool isDark(const QPalette &palette);
 
+    // The sheet a sidebar lies on, over the window
+    void paintPanel(QPainter *painter, const QRectF &rect, const QPalette &palette);
     QColor ink(const QPalette &palette);
     QColor quiet(const QPalette &palette);      // what's less important
     QColor faint(const QPalette &palette);

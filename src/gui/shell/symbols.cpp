@@ -204,7 +204,7 @@ namespace
             {u"tracker-warning"_s, {u"exclamationmark.icloud"_s, Orange}},
             {u"trackerless"_s, {u"icloud.slash"_s}},
             {u"trackers"_s, {u"antenna.radiowaves.left.and.right"_s}},
-            {u"upload"_s, {u"arrow.up.circle.fill"_s, Green}},
+            {u"upload"_s, {u"arrow.up.circle.fill"_s, Green}}, {u"send-to-mediawright"_s, {u"arrow.up.forward.app"_s, Label}},
             {u"view-categories"_s, {u"square.grid.2x2"_s}},
             {u"view-preview"_s, {u"eye"_s}},
             {u"view-refresh"_s, {u"arrow.clockwise"_s}},

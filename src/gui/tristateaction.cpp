@@ -31,6 +31,8 @@
 #include <QString>
 #include <QWidget>
 
+#include "base/global.h"
+#include "shell/symbols.h"
 #include "tristatewidget.h"
 
 TriStateAction::TriStateAction(const QString &text, QWidget *parent)
@@ -38,6 +40,12 @@ TriStateAction::TriStateAction(const QString &text, QWidget *parent)
     , m_triStateWidget {new TriStateWidget {text, parent}}
 {
     setCheckable(true);
+#ifdef Q_OS_MACOS
+    // the system's menus don't take widgets
+    setText(text);
+    m_triStateWidget->hide();
+    return;
+#endif
 
     // required for QAction::setChecked(bool) to work
     connect(this, &QAction::toggled, this, [this](const bool checked)
@@ -53,6 +61,9 @@ void TriStateAction::setCheckState(const Qt::CheckState checkState)
 {
     QWidgetAction::setChecked((checkState == Qt::Checked) ? true : false);
     m_triStateWidget->setCheckState(checkState);
+#ifdef Q_OS_MACOS
+    setIcon((checkState == Qt::PartiallyChecked) ? Symbols::icon(u"minus"_s) : QIcon());
+#endif
 }
 
 void TriStateAction::setCloseOnInteraction(const bool enabled)

@@ -51,6 +51,7 @@
 #include "gui/autoexpandabledialog.h"
 #include "gui/interfaces/iguiapplication.h"
 #include "gui/lineedit.h"
+#include "gui/shell/controls.h"
 #include "gui/uithememanager.h"
 #include "gui/utils/keysequence.h"
 #include "articlelistwidget.h"
@@ -135,6 +136,28 @@ RSSWidget::RSSWidget(IGUIApplication *app, QWidget *parent)
 
     m_rssFilter->setMaximumWidth(200);
     m_rssFilter->setPlaceholderText(tr("Filter feed items..."));
+#ifdef Q_OS_MACOS
+    Pill::insteadOf(m_ui->newFeedButton, tr("Subscribe\u2026"), u"plus"_s);
+    Pill::insteadOf(m_ui->markReadButton, tr("Mark as Read"), u"checkmark.circle"_s);
+    Pill::insteadOf(m_ui->updateAllButton, tr("Update All"), u"arrow.clockwise"_s);
+    Pill::insteadOf(m_ui->rssDownloaderBtn, tr("Automatic Downloads\u2026"), u"arrow.down.circle"_s);
+    m_rssFilter->setProperty("capsule", true);
+    m_rssFilter->setFixedSize(200, 28);
+    m_ui->horizontalLayout->setContentsMargins(14, 6, 14, 8);
+    m_ui->horizontalLayout->setSpacing(8);
+    m_ui->verticalLayout_2->setContentsMargins(0, 0, 0, 0);
+    m_ui->verticalLayout_2->setSpacing(0);
+    m_ui->verticalLayout->setContentsMargins(0, 0, 0, 0);
+    m_ui->news_lbl->hide();
+    m_ui->articleListWidget->setToolTip(tr("Double-click to download"));
+    m_ui->labelWarn->setText(tr("Feeds aren\u2019t being updated. %1").arg(u"<a href=\"#\">%1</a>"_s.arg(tr("Turn That On in Settings"))));
+    m_ui->labelWarn->setContentsMargins(18, 0, 14, 8);
+    QFont font = m_ui->labelWarn->font();
+    font.setItalic(false);
+    m_ui->labelWarn->setFont(font);
+    m_ui->labelWarn->setForegroundRole(QPalette::PlaceholderText);
+    m_ui->textBrowser->setFrameShape(QFrame::NoFrame);
+#endif
 
     const int spacerIndex = m_ui->horizontalLayout->indexOf(m_ui->spacer1);
     m_ui->horizontalLayout->insertWidget((spacerIndex + 1), m_rssFilter);

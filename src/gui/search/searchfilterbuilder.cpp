@@ -154,9 +154,9 @@ namespace
     // size units offered next to the number box
     const QList<std::pair<QString, double>> SIZE_UNITS
     {
-        {u"MB"_s, 1024.0 * 1024},
-        {u"GB"_s, 1024.0 * 1024 * 1024},
-        {u"TB"_s, 1024.0 * 1024 * 1024 * 1024}
+        {u"MB"_s, 1e6},
+        {u"GB"_s, 1e9},
+        {u"TB"_s, 1e12}
     };
 }
 

@@ -83,12 +83,16 @@ public:
     QAction *customizeAction() const;
     void showToolbar(bool isShown);
     void focusSearch();
+    void newSearch();
+    bool isSearchShown() const;
     void setListFilter(const QString &text);
     void pageChanged();
 
 signals:
     void listFilterChanged(const QString &text);
     void toolbarShown(bool isShown);
+    void searchReplaced(SearchWidget *search);
+    void updated();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;

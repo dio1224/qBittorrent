@@ -73,6 +73,8 @@ add_library(qbt_gui STATIC
     optionsdialog.h
     phonedialog.h
     pictures/chromereader.h
+    pictures/contents.h
+    pictures/filetree.h
     pictures/listviews.h
     pictures/look.h
     pictures/phonepictures.h
@@ -135,9 +137,11 @@ add_library(qbt_gui STATIC
     search/startpage.h
     shell/controls.h
     shell/motion.h
+    shell/settingslook.h
     shell/shellstyle.h
     shell/sidebar.h
     shell/symbols.h
+    shell/wording.h
     shutdownconfirmdialog.h
     speedlimitdialog.h
     statsdialog.h
@@ -220,6 +224,8 @@ add_library(qbt_gui STATIC
     optionsdialog.cpp
     phonedialog.cpp
     pictures/chromereader.cpp
+    pictures/contents.cpp
+    pictures/filetree.cpp
     pictures/listviews.cpp
     pictures/look.cpp
     pictures/phonepictures.cpp
@@ -281,9 +287,11 @@ add_library(qbt_gui STATIC
     search/startpage.cpp
     shell/controls.cpp
     shell/motion.cpp
+    shell/settingslook.cpp
     shell/shellstyle.cpp
     shell/sidebar.cpp
     shell/symbols.cpp
+    shell/wording.cpp
     shutdownconfirmdialog.cpp
     speedlimitdialog.cpp
     statsdialog.cpp
@@ -400,12 +408,16 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
         pictures/sampleview_mac.mm
         powermanagement/inhibitormacos.cpp
         powermanagement/inhibitormacos.h
+        shell/menus.cpp
+        shell/menus.h
+        shell/nativemenus.h
+        shell/nativemenus.mm
         shell/nativetoolbar.h
         shell/nativetoolbar.mm
         shell/windowshell.cpp
         shell/windowshell.h
     )
-    set_source_files_properties(shell/nativetoolbar.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    set_source_files_properties(shell/nativemenus.mm shell/nativetoolbar.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_link_libraries(qbt_gui PRIVATE
         objc
         "-framework UserNotifications"

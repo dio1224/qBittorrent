@@ -1,4 +1,4 @@
-# VERSION: 1.02
+# VERSION: 1.03
 # Dio's build: artwork for a download that has no pictures of its own: the album's cover, the show's or film's poster, or
 # the episode's own still. Only services that are open to everyone: iTunes and Deezer (albums), TVmaze (shows), AniList
 # (anime), Cinemeta and Wikipedia (films). Nothing comes back unless the title, and the year when there is one, fit.
@@ -48,6 +48,8 @@ def video_name(name):
     anime = re.match(r"^\[(?P<group>[^\]]+)\]\s*(?P<title>.+?)(?:\s+-\s+(?P<episode>\d{1,4})(?:v\d)?)?(?=\s*[\[(]|\s*$)", n)
     if anime and not re.search(r"\bs\d{1,2} ?e\d{1,3}\b", n, re.I):
         title = re.sub(r"\s*(?:\bS(?:eason)? ?\d+\b|\d+(?:st|nd|rd|th) Season).*$", "", anime.group("title"), flags=re.I).strip(" -")
+        # "Dragon Ball Kai - COMPLETE (01-98)"
+        title = re.sub(r"\s*(?:-\s*)?\b(?:(?:the )?complete|batch)\b.*$|\s+0?1 ?[-~] ?\d{2,4}$", "", title, flags=re.I).strip(" -") or title
         year = re.search(r"\((19\d\d|20\d\d)\)", n)
         return {"title": title, "year": int(year.group(1)) if year else 0, "season": 1, "episode": int(anime.group("episode") or 0), "anime": True}
     n = re.sub(r"^\s*\[[^\]]*\]\s*-?\s*", "", n)
@@ -78,10 +80,14 @@ def video_name(name):
     words = re.search(r"\b(?:%s)\b" % VIDEO, n, re.I)
     years = [m for m in re.finditer(r"\b(19[1-9]\d|20[0-4]\d)\b", n) if 0 < m.start() and (not words or m.start() < words.start() or n[m.start() - 1] == "(")]
     if not years:
-        return None
+        # "Dragon Ball Z 30th Anniversary Complete 1080p"
+        every = re.search(r"\b(?:\d{1,3}(?:st|nd|rd|th) anniversary )?(?:complete|batch)\b", n, re.I)
+        title = n[:every.start()].strip(" -.([") if every and words and 0 < every.start() < words.start() else ""
+        return {"title": title, "year": 0, "season": 1, "episode": 0, "anime": False} if fold(title) else None
     year = next((m for m in years if n[m.start() - 1] == "(" and n[m.end():m.end() + 1] == ")"), years[-1])
     title = n[:year.start()].strip(" -([")
-    title = re.sub(r"\s*\b(?:%s)\b.*$" % EDITION, "", title, flags=re.I).strip(" -([") or title
+    shorter = re.sub(r"\s*\b(?:%s)\b.*$" % EDITION, "", title, flags=re.I).strip(" -([")
+    title = shorter if fold(shorter) not in ("", "a", "an", "the") else title        # "A Complete Unknown"
     title = re.split(r"\s+(?:/|\|)\s+", title)[-1] if re.search(r"[\u0400-\u04ff]", title) else title      # "Название / Title"
     return {"title": title, "year": int(year.group(1)), "season": -1, "episode": 0, "anime": False} if fold(title) else None
 

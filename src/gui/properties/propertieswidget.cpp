@@ -309,9 +309,9 @@ void PropertiesWidget::readSettings()
     const int currentTab = pref->getPropCurTab();
     const bool visible = pref->getPropVisible();
     m_ui->filesList->header()->restoreState(pref->getPropFileListState());
-    m_tabBar->setCurrentIndex(currentTab);
+    m_tabBar->setCurrentIndex(std::max(currentTab, 0));
     if (!visible)
-        setVisibility(false);
+        m_tabBar->setCurrentIndex(-1);
 }
 
 void PropertiesWidget::saveSettings()

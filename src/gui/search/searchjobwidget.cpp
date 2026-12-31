@@ -52,6 +52,7 @@
 #include <QPainter>
 #include <QPalette>
 #include <QScrollBar>
+#include <QSpacerItem>
 #include <QSplitter>
 #include <QStandardItemModel>
 #include <QStyledItemDelegate>
@@ -84,8 +85,10 @@
 #include "gui/pictures/picturepane.h"
 #include "gui/pictures/picturerow.h"
 #include "gui/pictures/pictures.h"
+#include "gui/pictures/contents.h"
 #include "gui/pictures/sample.h"
 #include "gui/shell/controls.h"
+#include "gui/shell/symbols.h"
 #include "gui/uithememanager.h"
 #include "dioextrasmenu.h"
 #include "listing.h"
@@ -99,6 +102,12 @@
 
 namespace
 {
+    // Sites that don't say are left open
+    QString peers(const int count)
+    {
+        return (count < 0) ? u"\u2013"_s : QString::number(count);
+    }
+
 
     // The last multi-column sort used, so new tabs open sorted the same way
     const QString SORT_KEYS_KEY = u"Search/Dio/SortKeys"_s;
@@ -550,7 +559,7 @@ SearchJobWidget::SearchJobWidget(const QString &id, IGUIApplication *app, QWidge
     }
 
     m_lineEditSearchResultsFilter = new LineEdit(this);
-    m_lineEditSearchResultsFilter->setPlaceholderText(tr("Filter search results..."));
+    m_lineEditSearchResultsFilter->setPlaceholderText(tr("Filter Results"));
     m_lineEditSearchResultsFilter->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(m_lineEditSearchResultsFilter, &QWidget::customContextMenuRequested, this, &SearchJobWidget::showFilterContextMenu);
     connect(m_lineEditSearchResultsFilter, &LineEdit::textUpdated, this, &SearchJobWidget::filterSearchResults);
@@ -572,6 +581,9 @@ SearchJobWidget::SearchJobWidget(const QString &id, IGUIApplication *app, QWidge
     m_ui->verticalLayout->setContentsMargins(0, 0, 0, 0);
     m_ui->verticalLayout->setSpacing(0);
     m_ui->verticalLayout->insertWidget(0, head);
+    for (QSpacerItem *spacer : {m_ui->horizontalSpacer, m_ui->horizontalSpacer_2, m_ui->horizontalSpacer_3})
+        spacer->changeSize(0, 0);
+    m_ui->horizontalLayout->invalidate();
     connect(m_resultsFilterBuilder, &SearchFilterBuilder::rulesChanged, this, [this]()
     {
         m_proxyModel->setLocalFilterRules(m_resultsFilterBuilder->rules(), m_resultsFilterBuilder->matchAll());
@@ -583,18 +595,19 @@ SearchJobWidget::SearchJobWidget(const QString &id, IGUIApplication *app, QWidge
     // Sites that failed in this tab's searches, with fixes
     m_siteStatusBar = new Banner(this);
     auto *statusLayout = new QHBoxLayout(m_siteStatusBar);
-    statusLayout->setContentsMargins(12, 8, 10, 8);
+    statusLayout->setContentsMargins(12, 7, 7, 7);
+    statusLayout->setSpacing(8);
     auto *statusIcon = new QLabel(m_siteStatusBar);
-    statusIcon->setPixmap(UIThemeManager::instance()->getIcon(u"dialog-warning"_s).pixmap(16, 16));
+    statusIcon->setPixmap(Symbols::icon(u"exclamationmark.triangle.fill"_s, Symbols::Tint::Orange).pixmap(QSize(16, 16), devicePixelRatio()));
     statusLayout->addWidget(statusIcon);
     m_siteStatusLabel = new QLabel(m_siteStatusBar);
     m_siteStatusLabel->setWordWrap(true);
     statusLayout->addWidget(m_siteStatusLabel, 1);
-    m_retrySitesButton = new QPushButton(tr("Retry these sites"), m_siteStatusBar);
-    connect(m_retrySitesButton, &QPushButton::clicked, this, &SearchJobWidget::retryFailedSites);
+    m_retrySitesButton = new Pill(tr("Try Again"), {}, m_siteStatusBar);
+    connect(m_retrySitesButton, &QAbstractButton::clicked, this, &SearchJobWidget::retryFailedSites);
     statusLayout->addWidget(m_retrySitesButton);
-    m_cloudflareButton = new QPushButton(m_siteStatusBar);
-    connect(m_cloudflareButton, &QPushButton::clicked, this, [this]()
+    m_cloudflareButton = new Pill({}, {}, m_siteStatusBar);
+    connect(m_cloudflareButton, &QAbstractButton::clicked, this, [this]()
     {
         if (!DioExtras::isHelperInstalled())
         {
@@ -614,13 +627,13 @@ SearchJobWidget::SearchJobWidget(const QString &id, IGUIApplication *app, QWidge
             retryFailedSites();
     });
     statusLayout->addWidget(m_cloudflareButton);
-    m_turnOffButton = new QPushButton(m_siteStatusBar);
-    connect(m_turnOffButton, &QPushButton::clicked, this, [this]()
+    m_turnOffButton = new Pill({}, {}, m_siteStatusBar);
+    connect(m_turnOffButton, &QAbstractButton::clicked, this, [this]()
     {
         for (const QString &plugin : asConst(m_turnOffCandidates))
             SearchPluginManager::instance()->enablePlugin(plugin, false);
         m_turnOffButton->hide();
-        m_siteStatusLabel->setText(tr("Turned off %1. You can turn sites back on under Search plugins.")
+        m_siteStatusLabel->setText(tr("%1 is off. You can turn it back on in Search Sites.")
             .arg(m_turnOffButton->property("names").toString()));
     });
     statusLayout->addWidget(m_turnOffButton);
@@ -1310,9 +1323,16 @@ void SearchJobWidget::contextMenuEvent(QContextMenuEvent *event)
     detailsAction->setEnabled(!m_detailsProcess && m_ui->resultsBrowser->selectionModel()->hasSelection());
     const bool canPlay = Sample::isPossible() && (currentRow() >= 0);
     QAction *sampleAction = menu->addAction(UIThemeManager::instance()->getIcon(u"torrent-start-forced"_s), tr("Play a sample")
-        , this, &SearchJobWidget::playSample);
+        , this, [this] { playSample(); });
     sampleAction->setToolTip(tr("Loads and plays up to a minute of it, without downloading the rest"));
     sampleAction->setEnabled(canPlay);
+    QAction *filesAction = menu->addAction(Symbols::icon(u"list.bullet.indent"_s), tr("Show Files"), this, [this]
+    {
+        showViewer(true);
+        findFiles(currentRow());
+    });
+    filesAction->setToolTip(tr("What's in it, before it's downloaded"));
+    filesAction->setEnabled(currentRow() >= 0);
     QAction *stillsAction = menu->addAction(UIThemeManager::instance()->getIcon(u"view-preview"_s), tr("Get stills from the file")
         , this, [this] { makeStills(currentRow()); });
     stillsAction->setToolTip(tr("Loads just enough of the video for six pictures of it"));
@@ -1625,8 +1645,8 @@ void SearchJobWidget::addResultRow(const SearchResult &result, const QString &no
     setModelData(SearchSortModel::ENGINE_URL, result.siteUrl, result.siteUrl);
     setModelData(SearchSortModel::DESC_LINK, result.descrLink, result.descrLink);
     setModelData(SearchSortModel::SIZE, Utils::Misc::friendlyUnit(result.fileSize), result.fileSize, (Qt::AlignRight | Qt::AlignVCenter));
-    setModelData(SearchSortModel::SEEDS, QString::number(result.nbSeeders), result.nbSeeders, (Qt::AlignRight | Qt::AlignVCenter));
-    setModelData(SearchSortModel::LEECHES, QString::number(result.nbLeechers), result.nbLeechers, (Qt::AlignRight | Qt::AlignVCenter));
+    setModelData(SearchSortModel::SEEDS, peers(result.nbSeeders), result.nbSeeders, (Qt::AlignRight | Qt::AlignVCenter));
+    setModelData(SearchSortModel::LEECHES, peers(result.nbLeechers), result.nbLeechers, (Qt::AlignRight | Qt::AlignVCenter));
     setModelData(SearchSortModel::PUB_DATE, QLocale().toString(result.pubDate.toLocalTime(), QLocale::ShortFormat), result.pubDate);
 
     RowInfo info;
@@ -1748,8 +1768,8 @@ void SearchJobWidget::mergeIntoRow(const int row, const SearchResult &result, co
         setData(SearchSortModel::DL_LINK, result.fileUrl, result.fileUrl);
         setData(SearchSortModel::ENGINE_URL, result.siteUrl, result.siteUrl);
         setData(SearchSortModel::DESC_LINK, result.descrLink, result.descrLink);
-        setData(SearchSortModel::SEEDS, QString::number(result.nbSeeders), result.nbSeeders);
-        setData(SearchSortModel::LEECHES, QString::number(result.nbLeechers), result.nbLeechers);
+        setData(SearchSortModel::SEEDS, peers(result.nbSeeders), result.nbSeeders);
+        setData(SearchSortModel::LEECHES, peers(result.nbLeechers), result.nbLeechers);
         if (result.fileSize > 0)
         {
             info.size = result.fileSize;
@@ -2349,15 +2369,19 @@ void SearchJobWidget::updateSiteStatus(const bool searchFinished)
         return;
     }
 
-    QString text = tr("%1 of the sites didn't return results: %2.").arg(failedNames.size()).arg(details.join(u", "_s));
-    if (!turnOffNames.isEmpty())
-        text += u' ' + tr("%1 has failed 5 or more searches in a row.").arg(turnOffNames.join(u", "_s));
+    QString text = (failedNames.size() == 1) ? tr("%1 didn\u2019t answer.").arg(failedNames.first())
+        : tr("%1 sites didn\u2019t answer: %2.").arg(failedNames.size()).arg(failedNames.join(u", "_s));
+    if (turnOffNames.size() == failedNames.size())
+        text = tr("%1 hasn\u2019t answered for a while.").arg(turnOffNames.join(u", "_s));
+    else if (!turnOffNames.isEmpty())
+        text += u' ' + tr("%1 hasn\u2019t for a while.").arg(turnOffNames.join(u", "_s));
     m_siteStatusLabel->setText(text);
+    m_siteStatusBar->setToolTip(details.join(u'\n'));
     m_retrySitesButton->setVisible(!m_retrying);
     m_cloudflareButton->setVisible(anyBlocked);
-    m_cloudflareButton->setText(DioExtras::isHelperInstalled() ? tr("Get past Cloudflare and retry") : tr("Set up Cloudflare helper..."));
+    m_cloudflareButton->setText(DioExtras::isHelperInstalled() ? tr("Get Past Cloudflare and Try Again") : tr("Set Up Cloudflare Helper\u2026"));
     m_turnOffButton->setVisible(!turnOffNames.isEmpty());
-    m_turnOffButton->setText(tr("Turn off %1").arg(turnOffNames.join(u", "_s)));
+    m_turnOffButton->setText(tr("Turn Off %1").arg(turnOffNames.join(u", "_s)));
     m_turnOffButton->setProperty("names", turnOffNames.join(u", "_s));
     m_siteStatusBar->show();
 
@@ -2401,6 +2425,23 @@ QString SearchJobWidget::category() const
 QStringList SearchJobWidget::plugins() const
 {
     return m_askedPlugins;
+}
+
+// What's in one of the results, for the phone
+QJsonObject SearchJobWidget::phoneFiles(const int row)
+{
+    if ((row < 0) || (row >= m_rowInfo.size()))
+        return {{u"ok"_s, false}, {u"why"_s, tr("That changed. Try again")}};
+    const ResultStills::Wish wish = filesOf(row);
+    auto *contents = Contents::instance();
+    if (contents->state(wish) == Contents::State::Unknown)
+        contents->want(wish);
+    const Contents::State state = contents->state(wish);
+    QJsonArray files;
+    for (const Contents::File &file : contents->files(wish))
+        files.append(QJsonArray {file.path, file.size});
+    return {{u"ok"_s, true}, {u"state"_s, ((state == Contents::State::Known) ? u"known"_s : (state == Contents::State::Failed) ? u"failed"_s : u"looking"_s)}
+        , {u"text"_s, contents->message(wish)}, {u"files"_s, files}};
 }
 
 QJsonObject SearchJobWidget::phoneState(const int limit)
@@ -2724,10 +2765,25 @@ void SearchJobWidget::createPictures()
     });
 
     connect(m_viewer, &PicturePane::currentChanged, m_pictureList, &PictureList::setCurrent);
-    connect(m_viewer, &PicturePane::sampleRequested, this, &SearchJobWidget::playSample);
+    connect(m_viewer, &PicturePane::sampleRequested, this, [this] { playSample(); });
     connect(m_viewer, &PicturePane::stillsRequested, this, [this] { makeStills(currentRow()); });
     connect(m_viewer, &PicturePane::lookUpRequested, this, &SearchJobWidget::lookUpDetails);
     connect(m_viewer, &PicturePane::downloadRequested, this, [this] { downloadTorrent(m_ui->resultsBrowser->currentIndex()); });
+    connect(m_viewer, &PicturePane::filesRequested, this, [this] { findFiles(currentRow()); });
+    connect(m_viewer, &PicturePane::fileRequested, this, &SearchJobWidget::playSample);
+    m_filesTimer = new QTimer(this);
+    m_filesTimer->setSingleShot(true);
+    m_filesTimer->setInterval(600);
+    connect(m_filesTimer, &QTimer::timeout, this, [this]
+    {
+        if (!m_viewer->isHidden())
+            findFiles(currentRow());
+    });
+    connect(Contents::instance(), &Contents::changed, this, [this]
+    {
+        if (isVisible())
+            updateViewer();
+    });
     connect(m_viewer, &PicturePane::pageRequested, this, [this]
     {
         const int row = currentRow();
@@ -3177,7 +3233,7 @@ void SearchJobWidget::fillViewer()
     const int seeds = m_searchListModel->index(row, SearchSortModel::SEEDS).data(SearchSortModel::UnderlyingDataRole).toInt();
     QStringList detail {cell(SearchSortModel::SIZE)};
     if (seeds >= 0)
-        detail.append((seeds == 1) ? tr("1 seeder") : tr("%1 seeders").arg(seeds));
+        detail.append((seeds == 1) ? tr("1 seed") : tr("%1 seeds").arg(seeds));
     detail.append(cell(SearchSortModel::ENGINE_NAME));
     subject.detail = detail.join(u" \u00B7 "_s);
     QStringList quality;
@@ -3199,19 +3255,48 @@ void SearchJobWidget::fillViewer()
     subject.canDownload = true;
     subject.canOpenPage = isWebPage(cell(SearchSortModel::DESC_LINK));
     subject.canLookUp = subject.canOpenPage && !m_detailsProcess;
+    const ResultStills::Wish wish = filesOf(row);
+    const auto *contents = Contents::instance();
+    subject.hasFiles = true;
+    subject.filesState = contents->state(wish);
+    subject.filesNote = contents->message(wish);
+    subject.files = contents->files(wish);
     m_viewer->show(subject);
+    // by itself once somebody stays on it, like the stills
+    if ((subject.filesState == Contents::State::Unknown) && Pictures::instance()->areSearchStillsEnabled())
+        m_filesTimer->start();
+    else
+        m_filesTimer->stop();
     if (stills->state(page) == ResultStills::State::Working)
         m_viewer->setBusy(stills->message(page));
 }
 
-void SearchJobWidget::playSample()
+// Where the list of its files can come from
+ResultStills::Wish SearchJobWidget::filesOf(const int row) const
+{
+    ResultStills::Wish wish = stillsOf(row);
+    // it's for the one that somebody looks at, so the site's plugin may get the torrent
+    if (wish.link.isEmpty())
+        wish.link = m_searchListModel->index(row, SearchSortModel::DL_LINK).data().toString();
+    if (wish.page.isEmpty())
+        wish.page = wish.link;
+    return wish;
+}
+
+void SearchJobWidget::findFiles(const int row)
+{
+    if ((row >= 0) && (row < m_rowInfo.size()))
+        Contents::instance()->want(filesOf(row));
+}
+
+void SearchJobWidget::playSample(const int file)
 {
     const int row = currentRow();
     if (row < 0)
         return;
     showViewer(true);
     Sample *sample = openSample(row);
-    sample->play();
+    sample->play(file);
     m_viewer->play(sample);
 }
 
@@ -3224,6 +3309,7 @@ bool SearchJobWidget::canSample(const int row) const
 Sample *SearchJobWidget::openSample(const int row)
 {
     auto *sample = new Sample(this);
+    Contents::instance()->letGo(filesOf(row));
     ResultStills::instance()->hold(m_rowInfo.at(row).pages.value(0), sample);
     sample->openResult(m_searchListModel->index(row, SearchSortModel::ENGINE_NAME).data(SearchSortModel::UnderlyingDataRole).toString()
         , m_searchListModel->index(row, SearchSortModel::DL_LINK).data().toString());

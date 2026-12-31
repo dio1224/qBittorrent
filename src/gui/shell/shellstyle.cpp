@@ -32,9 +32,11 @@
 
 #include <QAbstractItemView>
 #include <QAbstractScrollArea>
+#include <QAbstractSpinBox>
 #include <QApplication>
 #include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QFontDatabase>
 #include <QGroupBox>
 #include <QHeaderView>
@@ -44,6 +46,7 @@
 #include <QPainterPath>
 #include <QPlainTextEdit>
 #include <QProgressBar>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSplitter>
 #include <QStyleFactory>
@@ -56,6 +59,7 @@
 
 #include "base/global.h"
 #include "symbols.h"
+#include "wording.h"
 
 #ifdef Q_OS_MACOS
 #include "gui/macutilities.h"
@@ -70,6 +74,21 @@ QColor Shell::faded(QColor color, const double alpha)
 bool Shell::isDark(const QPalette &palette)
 {
     return palette.color(QPalette::Window).lightness() < 128;
+}
+
+void Shell::paintPanel(QPainter *painter, const QRectF &rect, const QPalette &palette)
+{
+    const bool isNight = isDark(palette);
+    const QRectF paper = rect.adjusted(0.5, 0.5, -0.5, -0.5);
+    painter->setPen(Qt::NoPen);
+    for (int i = 6; i >= 1; --i)
+    {
+        painter->setBrush(QColor(0, 0, 0, (isNight ? 12 : 4)));
+        painter->drawRoundedRect(paper.adjusted((-0.6 * i), ((-0.4 * i) + 1), (0.6 * i), ((0.7 * i) + 1)), (18 + (0.6 * i)), (18 + (0.6 * i)));
+    }
+    painter->setBrush(sidebar(palette));
+    painter->setPen(QPen((isNight ? QColor(255, 255, 255, 24) : QColor(0, 0, 0, 18)), 1));
+    painter->drawRoundedRect(paper, 18, 18);
 }
 
 QColor Shell::ink(const QPalette &palette)
@@ -180,6 +199,23 @@ namespace
     }
 
     const int INSET = 6;
+
+    bool isInBox(const QWidget *widget)
+    {
+        for (const QWidget *w = widget ? widget->parentWidget() : nullptr; w && !w->isWindow(); w = w->parentWidget())
+        {
+            if (qobject_cast<const QGroupBox *>(w))
+                return true;
+        }
+        return false;
+    }
+
+    // Text and lists in a dialog lie in a frame with round corners, so what's in them keeps away from the edge
+    bool isFramed(const QWidget *widget)
+    {
+        const auto *area = qobject_cast<const QAbstractScrollArea *>(widget);
+        return area && !qobject_cast<const QScrollArea *>(area) && (area->frameShape() == QFrame::StyledPanel) && (!isInPage(area) || area->property("framed").toBool());
+    }
 }
 
 ShellStyle::ShellStyle()
@@ -215,12 +251,31 @@ void ShellStyle::polish(QWidget *widget)
 {
     QProxyStyle::polish(widget);
     // the ring is drawn as a part of the field
-    if (qobject_cast<QLineEdit *>(widget) || qobject_cast<QTextEdit *>(widget) || qobject_cast<QPlainTextEdit *>(widget) || qobject_cast<QAbstractItemView *>(widget))
+    if (qobject_cast<QLineEdit *>(widget) || qobject_cast<QAbstractSpinBox *>(widget) || qobject_cast<QTextEdit *>(widget) || qobject_cast<QPlainTextEdit *>(widget) || qobject_cast<QAbstractItemView *>(widget))
         widget->setAttribute(Qt::WA_MacShowFocusRect, false);
     if (qobject_cast<QToolButton *>(widget) || qobject_cast<QTabBar *>(widget) || qobject_cast<QScrollBar *>(widget) || qobject_cast<QSplitterHandle *>(widget))
         widget->setAttribute(Qt::WA_Hover);
     if (auto *view = qobject_cast<QAbstractItemView *>(widget); view && isInPage(view) && !view->property("framed").toBool())
         view->setFrameShape(QFrame::NoFrame);
+    if (isFramed(widget))
+    {
+        // the frame has the background already, up into its corners
+        QWidget *inside = static_cast<QAbstractScrollArea *>(widget)->viewport();
+        inside->setAutoFillBackground(false);
+        QPalette palette = inside->palette();
+        palette.setColor(QPalette::Base, Qt::transparent);
+        inside->setPalette(palette);
+    }
+    // the page of a dialog is the dialog itself
+    if (auto *page = qobject_cast<QScrollArea *>(widget); page && !page->property("framed").toBool())
+    {
+        page->setFrameShape(QFrame::NoFrame);
+        page->viewport()->setAutoFillBackground(false);
+        if (page->widget())
+            page->widget()->setAutoFillBackground(false);
+    }
+    if (auto *buttons = qobject_cast<QDialogButtonBox *>(widget))
+        buttons->setCenterButtons(false);
 }
 
 void ShellStyle::unpolish(QWidget *widget)
@@ -234,6 +289,10 @@ int ShellStyle::pixelMetric(const PixelMetric metric, const QStyleOption *option
     {
     case PM_SplitterWidth:
         return 1;
+    case PM_DefaultFrameWidth:
+        if (isFramed(widget))
+            return 5;
+        break;
     case PM_ScrollBarExtent:
         if (!styleHint(SH_ScrollBar_Transient, option, widget))
             return 12;
@@ -285,6 +344,9 @@ QSize ShellStyle::sizeFromContents(const ContentsType type, const QStyleOption *
     case CT_LineEdit:
         result.setHeight(std::max(result.height(), 26));
         break;
+    case CT_SpinBox:
+        result.setWidth(result.width() + 10);
+        break;
     default:
         break;
     }
@@ -296,6 +358,8 @@ QRect ShellStyle::subElementRect(const SubElement element, const QStyleOption *o
     switch (element)
     {
     case SE_LineEditContents:
+        if (widget && qobject_cast<const QAbstractSpinBox *>(widget->parentWidget()))
+            return option->rect.adjusted(4, 1, -2, -1);
         return option->rect.adjusted(((widget && widget->property("capsule").toBool()) ? 10 : 6), 1, -6, -1);
     case SE_HeaderLabel:
         {
@@ -304,6 +368,8 @@ QRect ShellStyle::subElementRect(const SubElement element, const QStyleOption *o
             const bool isFirst = header && ((header->position == QStyleOptionHeader::Beginning) || (header->position == QStyleOptionHeader::OnlyOneSection));
             return option->rect.adjusted((isFirst ? 14 : 8), 0, -8, 0);
         }
+    case SE_HeaderArrow:
+        return {(option->rect.right() - 19), option->rect.top(), 12, option->rect.height()};
     case SE_TabWidgetTabPane:
     case SE_TabWidgetTabContents:
         if (const auto *tabs = qstyleoption_cast<const QStyleOptionTabWidgetFrame *>(option))
@@ -321,12 +387,30 @@ QRect ShellStyle::subElementRect(const SubElement element, const QStyleOption *o
 
 QRect ShellStyle::subControlRect(const ComplexControl control, const QStyleOptionComplex *option, const SubControl part, const QWidget *widget) const
 {
+    if (control == CC_ComboBox)
+    {
+        if (const auto *combo = qstyleoption_cast<const QStyleOptionComboBox *>(option); combo && combo->editable)
+        {
+            switch (part)
+            {
+            case SC_ComboBoxFrame:
+                return combo->rect;
+            case SC_ComboBoxEditField:
+                return combo->rect.adjusted(4, 2, -26, -2);
+            case SC_ComboBoxArrow:
+                return {(combo->rect.right() - 25), combo->rect.top(), 26, combo->rect.height()};
+            default:
+                break;
+            }
+        }
+    }
     if (control == CC_GroupBox)
     {
         if (const auto *box = qstyleoption_cast<const QStyleOptionGroupBox *>(option))
         {
             const bool hasTitle = !box->text.isEmpty() || box->subControls.testFlag(SC_GroupBoxCheckBox);
-            const int top = hasTitle ? 24 : 0;
+            const bool isIn = isInBox(widget);
+            const int top = hasTitle ? (isIn ? 22 : 24) : 0;
             const QFontMetrics metrics {Shell::font(13, QFont::DemiBold)};
             const int indicator = box->subControls.testFlag(SC_GroupBoxCheckBox) ? 20 : 0;
             switch (part)
@@ -334,7 +418,9 @@ QRect ShellStyle::subControlRect(const ComplexControl control, const QStyleOptio
             case SC_GroupBoxFrame:
                 return option->rect.adjusted(0, top, 0, 0);
             case SC_GroupBoxContents:
-                return option->rect.adjusted(10, (top + 8), -10, -8);
+                if (isIn)
+                    return option->rect.adjusted((indicator ? 14 : 0), (top - 4), 0, 0);
+                return option->rect.adjusted(4, (top + 4), -4, -4);
             case SC_GroupBoxCheckBox:
                 return {(option->rect.left() + 2), (option->rect.top() + 3), 16, 16};
             case SC_GroupBoxLabel:
@@ -505,9 +591,18 @@ void ShellStyle::drawPrimitive(const PrimitiveElement element, const QStyleOptio
         {
             painter->save();
             painter->setRenderHint(QPainter::Antialiasing);
-            painter->setBrush(Qt::NoBrush);
-            painter->setPen(QPen(faded(ink(option->palette), (isDark(option->palette) ? 0.14 : 0.14)), 1));
-            painter->drawRoundedRect(QRectF(option->rect).adjusted(0.5, 0.5, -0.5, -0.5), 7, 7);
+            if (qobject_cast<const QAbstractItemView *>(widget))
+                painter->setBrush(isDark(option->palette) ? QColor(0, 0, 0, 40) : QColor(255, 255, 255));
+            else
+                painter->setBrush(isDark(option->palette) ? QColor(255, 255, 255, 14) : QColor(255, 255, 255));
+            painter->setPen(QPen(faded(ink(option->palette), 0.14), 1));
+            painter->drawRoundedRect(QRectF(option->rect).adjusted(0.5, 0.5, -0.5, -0.5), 8, 8);
+            if (widget->hasFocus() && isActive(option) && !qobject_cast<const QAbstractItemView *>(widget))
+            {
+                painter->setBrush(Qt::NoBrush);
+                painter->setPen(QPen(faded(accent(option->palette), 0.65), 2.5));
+                painter->drawRoundedRect(QRectF(option->rect).adjusted(1.25, 1.25, -1.25, -1.25), 7.5, 7.5);
+            }
             painter->restore();
             return;
         }
@@ -567,7 +662,7 @@ void ShellStyle::drawControl(const ControlElement element, const QStyleOption *o
             QRect rect = header->rect;
             if (isSorted)
                 rect.setRight(rect.right() - 14);
-            painter->drawText(rect, (header->textAlignment | Qt::AlignVCenter), QFontMetrics(font).elidedText(header->text, Qt::ElideRight, rect.width()));
+            painter->drawText(rect, (header->textAlignment | Qt::AlignVCenter), QFontMetrics(font).elidedText(Wording::titleOfOurs(header->text), Qt::ElideRight, rect.width()));
             painter->restore();
             return;
         }
@@ -576,6 +671,15 @@ void ShellStyle::drawControl(const ControlElement element, const QStyleOption *o
         if (const auto *tab = qstyleoption_cast<const QStyleOptionTab *>(option))
             return drawTab(*tab, painter, widget);
         break;
+    case CE_ItemViewItem:
+        // numbers stand at the same height as the words next to them
+        if (const auto *item = qstyleoption_cast<const QStyleOptionViewItem *>(option); item && !(item->displayAlignment & Qt::AlignVertical_Mask))
+        {
+            QStyleOptionViewItem centered = *item;
+            centered.displayAlignment |= Qt::AlignVCenter;
+            return QProxyStyle::drawControl(element, &centered, painter, widget);
+        }
+        break;
     case CE_TabBarTabLabel:
         if (const auto *tab = qstyleoption_cast<const QStyleOptionTab *>(option))
         {
@@ -583,7 +687,7 @@ void ShellStyle::drawControl(const ControlElement element, const QStyleOption *o
             const bool isOn = tab->state.testFlag(State_Selected);
             painter->setFont(Shell::font(13, (isOn ? QFont::Medium : QFont::Normal)));
             painter->setPen(tab->state.testFlag(State_Enabled) ? faded(ink(tab->palette), (isOn ? 1.0 : 0.78)) : faint(tab->palette));
-            QString text = tab->text;
+            QString text = Wording::titleOfOurs(tab->text);
             text.replace(u"&&"_s, u"\u0001"_s).remove(u'&').replace(u'\u0001', u'&');
             painter->drawText(tab->rect.adjusted(8, 0, -8, 0), Qt::AlignCenter, painter->fontMetrics().elidedText(text, Qt::ElideRight, (tab->rect.width() - 16)));
             painter->restore();
@@ -654,7 +758,7 @@ void ShellStyle::drawComplexControl(const ComplexControl control, const QStyleOp
         {
             painter->save();
             painter->setRenderHint(QPainter::Antialiasing);
-            if (!box->features.testFlag(QStyleOptionFrame::Flat))
+            if (!box->features.testFlag(QStyleOptionFrame::Flat) && !isInBox(widget))
             {
                 painter->setPen(QPen(line(box->palette), 1));
                 painter->setBrush(Shell::box(box->palette));
@@ -671,13 +775,36 @@ void ShellStyle::drawComplexControl(const ComplexControl control, const QStyleOp
             if (!box->text.isEmpty())
             {
                 painter->save();
-                painter->setFont(Shell::font(13, QFont::DemiBold));
+                painter->setFont(Shell::font(13, ((isInBox(widget) && box->subControls.testFlag(SC_GroupBoxCheckBox)) ? QFont::Normal : QFont::DemiBold)));
                 painter->setPen(box->state.testFlag(State_Enabled) ? ink(box->palette) : faint(box->palette));
                 QString text = box->text;
                 text.remove(u'&');
                 painter->drawText(subControlRect(CC_GroupBox, option, SC_GroupBoxLabel, widget), (Qt::AlignLeft | Qt::AlignVCenter), text);
                 painter->restore();
             }
+            return;
+        }
+    }
+    if (control == CC_ComboBox)
+    {
+        // one that can be typed in: a field with an arrow at its end
+        if (const auto *combo = qstyleoption_cast<const QStyleOptionComboBox *>(option); combo && combo->editable && !combo->rect.isEmpty())
+        {
+            painter->save();
+            painter->setRenderHint(QPainter::Antialiasing);
+            const QRectF rect = QRectF(combo->rect).adjusted(0.5, 0.5, -0.5, -0.5);
+            painter->setBrush(isDark(combo->palette) ? QColor(255, 255, 255, 14) : QColor(255, 255, 255));
+            painter->setPen(QPen(faded(ink(combo->palette), 0.14), 1));
+            painter->drawRoundedRect(rect, 8, 8);
+            if (combo->state.testFlag(State_HasFocus) && isActive(combo))
+            {
+                painter->setBrush(Qt::NoBrush);
+                painter->setPen(QPen(faded(accent(combo->palette), 0.65), 2.5));
+                painter->drawRoundedRect(rect.adjusted(0.75, 0.75, -0.75, -0.75), 7.5, 7.5);
+            }
+            painter->restore();
+            Symbols::paint(painter, QRectF((rect.right() - 24), rect.top(), 20, rect.height()), u"chevron.down"_s, 10.5
+                , (combo->state.testFlag(State_Enabled) ? quiet(combo->palette) : faint(combo->palette)), 700);
             return;
         }
     }

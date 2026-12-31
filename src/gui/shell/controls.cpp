@@ -33,6 +33,7 @@
 
 #include <QEnterEvent>
 #include <QKeyEvent>
+#include <QLayout>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -74,6 +75,18 @@ void Pill::setSymbol(const QString &symbol)
     m_symbol = symbol;
     updateGeometry();
     update();
+}
+
+Pill *Pill::insteadOf(QAbstractButton *button, const QString &text, const QString &symbol)
+{
+    auto *pill = new Pill(text, symbol, button->parentWidget());
+    pill->setToolTip(button->toolTip());
+    pill->setEnabled(button->isEnabled());
+    if (QLayout *layout = button->parentWidget() ? button->parentWidget()->layout() : nullptr)
+        delete layout->replaceWidget(button, pill, Qt::FindChildrenRecursively);
+    button->hide();
+    connect(pill, &QAbstractButton::clicked, button, [button] { button->click(); });
+    return pill;
 }
 
 void Pill::setMenu(QMenu *menu)

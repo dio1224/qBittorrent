@@ -1,4 +1,4 @@
-# VERSION: 1.05
+# VERSION: 1.06
 # Dio's build: what a download is. The film or the show with its cast, the album with its tracks, the audiobook with its
 # narrator, the book, the game. Only services that are open to everyone: Cinemeta and TVmaze (films and shows), AniList
 # (anime), iTunes and Deezer (music), Audible's catalog (audiobooks), Open Library (books), Steam's shop (games). Nothing
@@ -142,10 +142,11 @@ def film(v):
 
 
 def on_tvmaze(v):
-    found = tried("https://api.tvmaze.com/search/shows?q=" + quote(v["title"])) or []
+    found = [r.get("show") or {} for r in tried("https://api.tvmaze.com/search/shows?q=" + quote(v["title"])) or []]
     want = fold(v["title"])
-    for r in found:
-        s = r.get("show") or {}
+    if v["anime"]:                  # not the one with actors
+        found.sort(key=lambda s: s.get("type") != "Animation")
+    for s in found:
         name, began = fold(s.get("name") or ""), number(s.get("premiered"))
         country = fold(((s.get("network") or s.get("webChannel") or {}).get("country") or {}).get("code") or "")
         if name == want or (country and want == name + " " + country) or (began and want == "%s %d" % (name, began)):
@@ -155,16 +156,22 @@ def on_tvmaze(v):
     return None
 
 
+def nearly(want, name):
+    """The same but for one tiny word: "Dragon Ball Kai" is "Dragon Ball Z Kai"."""
+    a, b = want.split(), name.split()
+    more = [w for w in b if w not in a]
+    return len(a) >= 3 and len(b) == len(a) + 1 and len(more) == 1 and len(more[0]) <= 2 and [w for w in b if w != more[0]] == a
+
+
 def show(v):
     s = on_tvmaze(v)
     imdb = ((s or {}).get("externals") or {}).get("imdb") or ""
     if not imdb:
         found = tried("https://v3-cinemeta.strem.io/catalog/series/top/search=%s.json" % quote(v["title"], safe="")) or {}
-        for m in found.get("metas") or []:
-            if fold(m.get("name") or "") == fold(v["title"]) and not (v["year"] and abs(number(m.get("releaseInfo")) - v["year"]) > 1):
-                imdb = m.get("imdb_id") or ""
-                break
+        listed = [m for m in found.get("metas") or [] if m.get("imdb_id") and not (v["year"] and abs(number(m.get("releaseInfo")) - v["year"]) > 1)]
+        imdb = next((m["imdb_id"] for m in listed if fold(m.get("name") or "") == fold(v["title"])), "")
         imdb = imdb or suggested(v["title"], v["year"], ("tvSeries", "tvMiniSeries"))[0]
+        imdb = imdb or next((m["imdb_id"] for m in listed if nearly(fold(v["title"]), fold(m.get("name") or ""))), "")
     if not s and not imdb:
         return None
     with ThreadPoolExecutor(3) as pool:
@@ -209,6 +216,12 @@ def show(v):
         if not known["plot"]:
             known["plot"] = clean(e.get("overview") or e.get("description"))
     season = v["season"]
+    if v["anime"] and v["episode"] > 0 and (season, v["episode"]) not in episodes:
+        # counted through all the seasons, as anime often is
+        through = sorted(k for k in episodes if isinstance(k[0], int) and k[0] > 0 and k[1])
+        if v["episode"] <= len(through):
+            season = through[v["episode"] - 1][0]
+            episodes[(season, v["episode"])] = episodes[through[v["episode"] - 1]]
     if v["episode"] > 0 and (season, v["episode"]) in episodes:
         out["episode"] = episodes[(season, v["episode"])]
     first, last = (1, 99) if v.get("whole") else (season, max(season, v.get("last") or 0))
@@ -227,10 +240,13 @@ def anime(v):
             "variables": {"s": v["title"]}}
     found = tried("https://graphql.anilist.co", body) or {}
     want = fold(v["title"])
+    listed = []
     for m in (((found.get("data") or {}).get("Page") or {}).get("media")) or []:
-        titles = [t for t in list((m.get("title") or {}).values()) + (m.get("synonyms") or []) if t]
-        if not any(fold(t) == want or alike(t, v["title"]) >= .75 for t in titles):
-            continue
+        titles = [t for t in (m.get("title") or {}).values() if t]
+        how = 0 if any(fold(t) == want for t in titles) else 1 if any(fold(t) == want for t in m.get("synonyms") or []) else 2 if any(alike(t, v["title"]) >= .75 for t in titles) else 9
+        if how < 9:
+            listed.append((how, len(listed), m))
+    for _, _, m in sorted(listed, key=lambda i: i[:2]):
         if v["year"] and m.get("seasonYear") and abs(m["seasonYear"] - v["year"]) > 1:
             continue
         start = m.get("startDate") or {}
@@ -244,6 +260,7 @@ def anime(v):
             "poster": (m.get("coverImage") or {}).get("extraLarge") or "", "backdrop": m.get("bannerImage") or "", "language": ["Japanese"],
             "released": "%04d-%02d-%02d" % (start["year"], start["month"], start["day"]) if start.get("day") else "",
         }
+        out["titles"] = list(dict.fromkeys(t for t in (m.get("title") or {}).values() if t and re.search(r"[A-Za-z]", t)))
         if v["episode"] > 0:
             out["episode"] = {"season": 0, "number": v["episode"], "name": ""}
         if out["original"] == out["title"]:
@@ -263,9 +280,31 @@ def video(name, files):
     several = re.search(r"\bs(?:easons?)?\s*0?(\d{1,2})\s*(?:-|\u2013|to|thru|through)\s*(?:s(?:eason)?)?\s*0?(\d{1,2})\b", spaced(name), re.I)
     if several and v["episode"] == 0 and int(several.group(2)) > int(several.group(1)):
         v.update(season=int(several.group(1)), last=int(several.group(2)), whole=False)
-    if v["anime"]:
-        return anime(v) or show(v)
-    return show(v) or anime(v) if v["season"] >= 0 else film(v)
+    if v["season"] < 0:
+        return film(v)
+    if not v["anime"]:
+        found = show(v) or anime(v)
+    else:
+        # one knows who made it, the other the episodes, the cast and the artwork, though often under its English name
+        with ThreadPoolExecutor(2) as pool:
+            by_name = pool.submit(show, v)
+            drawn = anime(v) or {}
+            found = by_name.result()
+        if drawn.get("kind") != "movie":
+            found = found or next((s for s in (show(dict(v, title=t)) for t in drawn.get("titles") or [] if fold(t) != fold(v["title"])) if s), None)
+            if found and drawn:
+                # it knows every season by itself, and this may be another one
+                isSame = abs((found.get("year") or 0) - (drawn.get("year") or 0)) <= 1
+                found = dict({k: x for k, x in drawn.items() if isSame or k in ("studio", "language")}, **found)
+            found = found or drawn
+        else:
+            acted = next((f for f in (film(dict(v, title=t, year=drawn.get("year") or v["year"])) for t in drawn.get("titles") or [] if drawn.get("year") or v["year"]) if f), None)
+            found = dict({k: x for k, x in drawn.items() if not acted or k in ("studio", "original", "language")}, **(acted or {}))
+        if found and found.get("original") == found.get("title"):
+            found.pop("original", None)
+    if found:
+        found.pop("titles", None)
+    return found or None
 
 
 # ---- Music

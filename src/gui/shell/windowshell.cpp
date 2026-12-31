@@ -199,17 +199,8 @@ protected:
         const int x = qRound(edge());
         if (x <= 0)
             return;
-        const bool isDark = Shell::isDark(palette());
-        const QRectF paper {(x - m_width + EDGE + 0.5), (EDGE + 0.5), (m_width - EDGE - 1.0), (height() - (2.0 * EDGE) - 1)};
-        painter.setPen(Qt::NoPen);
-        for (int i = 6; i >= 1; --i)
-        {
-            painter.setBrush(QColor(0, 0, 0, (isDark ? 12 : 4)));
-            painter.drawRoundedRect(paper.adjusted((-0.6 * i), ((-0.4 * i) + 1), (0.6 * i), ((0.7 * i) + 1)), (18 + (0.6 * i)), (18 + (0.6 * i)));
-        }
-        painter.setBrush(Shell::sidebar(palette()));
-        painter.setPen(QPen((isDark ? QColor(255, 255, 255, 24) : QColor(0, 0, 0, 18)), 1));
-        painter.drawRoundedRect(paper, 18, 18);
+        const QRectF paper {static_cast<double>(x - m_width + EDGE), static_cast<double>(EDGE), static_cast<double>(m_width - EDGE), (height() - (2.0 * EDGE))};
+        Shell::paintPanel(&painter, paper, palette());
     }
 
     bool eventFilter(QObject *watched, QEvent *event) override
@@ -392,6 +383,7 @@ void WindowShell::buildToolbar()
             m_search->search(text.trimmed());
         else if (page() == Page::Downloads)
             m_parts.list->setFocus();
+        m_toolbar->leaveSearch();
     });
     connect(m_toolbar, &NativeToolbar::visibilityChanged, this, &WindowShell::toolbarShown);
 
@@ -441,12 +433,34 @@ void WindowShell::showToolbar(const bool isShown)
         m_toolbar->setVisible(isShown);
 }
 
+// Asked again while it's there already, what's found so far is searched
 void WindowShell::focusSearch()
 {
-    if ((page() == Page::Search) && m_search && m_search->currentTab().isEmpty())
+    const bool isSearch = (page() == Page::Search) && m_search;
+    if (isSearch && m_search->currentTab().isEmpty())
         m_search->showTab({});
+    else if (isSearch && m_toolbar->isSearchFocused())
+    {
+        m_toolbar->leaveSearch();
+        m_search->focusFilter();
+    }
     else
         m_toolbar->focusSearch();
+}
+
+void WindowShell::newSearch()
+{
+    if (!m_search)
+        return;
+    m_toolbar->leaveSearch();
+    m_parts.pages->setCurrentWidget(m_search);
+    m_search->showTab({});
+    update();
+}
+
+bool WindowShell::isSearchShown() const
+{
+    return page() == Page::Search;
 }
 
 void WindowShell::setListFilter(const QString &text)
@@ -620,6 +634,7 @@ void WindowShell::setSearch(SearchWidget *search)
         follow(m_downloadAction, actions[0]);
         follow(m_againAction, actions[1]);
     }
+    emit searchReplaced(search);
     updateSoon();
 }
 
@@ -686,6 +701,7 @@ void WindowShell::update()
     m_sidebar->setRows(rows);
     updateToolbar();
     updateTitle();
+    emit updated();
 }
 
 bool WindowShell::isFolded(const QString &key) const

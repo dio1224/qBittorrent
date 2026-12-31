@@ -54,6 +54,7 @@ LineEdit::LineEdit(QWidget *parent)
     addAction(action, QLineEdit::LeadingPosition);
 
     setClearButtonEnabled(true);
+    setTextMargins(-8, 0, 0, 0);    // close to the magnifying glass
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
 
 #ifdef Q_OS_MACOS

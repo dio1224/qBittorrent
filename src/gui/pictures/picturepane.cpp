@@ -43,7 +43,6 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
-#include <QPushButton>
 #include <QSlider>
 #include <QThreadPool>
 #include <QTimer>
@@ -51,7 +50,11 @@
 #include <QVBoxLayout>
 
 #include "base/global.h"
+#include "gui/shell/controls.h"
+#include "gui/shell/shellstyle.h"
+#include "gui/shell/symbols.h"
 #include "gui/uithememanager.h"
+#include "filetree.h"
 #include "picturerow.h"
 #include "pictureswipe.h"
 #include "sampleview.h"
@@ -109,54 +112,16 @@ protected:
     {
         QPainter painter {this};
         painter.setRenderHint(QPainter::Antialiasing);
-        QColor ink = palette().color(QPalette::WindowText);
+        const QColor ink = Shell::ink(palette());
         if (underMouse())
         {
-            QColor back = ink;
-            back.setAlphaF(isDown() ? 0.18f : 0.10f);
             painter.setPen(Qt::NoPen);
-            painter.setBrush(back);
-            painter.drawRoundedRect(rect().adjusted(1, 1, -1, -1), 6, 6);
+            painter.setBrush(isDown() ? Shell::faded(ink, 0.18) : Shell::fill(palette()));
+            painter.drawEllipse(rect().adjusted(1, 1, -1, -1));
         }
-        ink.setAlphaF(0.82f);
-        painter.translate((width() / 2.0), (height() / 2.0));
-        const QPen pen {ink, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin};
-        switch (m_glyph)
-        {
-        case Glyph::Close:
-            painter.setPen(pen);
-            painter.drawLine(QPointF(-4.5, -4.5), QPointF(4.5, 4.5));
-            painter.drawLine(QPointF(4.5, -4.5), QPointF(-4.5, 4.5));
-            break;
-        case Glyph::Play:
-            painter.setPen(QPen(ink, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            painter.setBrush(ink);
-            painter.drawPolygon(QPolygonF {{-4.0, -6.0}, {6.5, 0.0}, {-4.0, 6.0}});
-            break;
-        case Glyph::Pause:
-            painter.setPen(Qt::NoPen);
-            painter.setBrush(ink);
-            painter.drawRoundedRect(QRectF(-5.5, -6.5, 4, 13), 1, 1);
-            painter.drawRoundedRect(QRectF(1.5, -6.5, 4, 13), 1, 1);
-            break;
-        case Glyph::Sound:
-            painter.setPen(QPen(ink, 1.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            painter.setBrush(ink);
-            painter.drawPolygon(QPolygonF {{-8.0, -2.5}, {-5.0, -2.5}, {-1.0, -6.0}, {-1.0, 6.0}, {-5.0, 2.5}, {-8.0, 2.5}});
-            painter.setPen(pen);
-            painter.setBrush(Qt::NoBrush);
-            if (isChecked())
-            {
-                painter.drawLine(QPointF(2.5, -3), QPointF(8.5, 3));
-                painter.drawLine(QPointF(8.5, -3), QPointF(2.5, 3));
-            }
-            else
-            {
-                painter.drawArc(QRectF(-3.5, -3.5, 7, 7), (-50 * 16), (100 * 16));
-                painter.drawArc(QRectF(-7, -7, 14, 14), (-50 * 16), (100 * 16));
-            }
-            break;
-        }
+        const QString symbol = (m_glyph == Glyph::Close) ? u"xmark"_s : (m_glyph == Glyph::Play) ? u"play.fill"_s : (m_glyph == Glyph::Pause) ? u"pause.fill"_s
+            : isChecked() ? u"speaker.slash.fill"_s : u"speaker.wave.2.fill"_s;
+        Symbols::paint(&painter, rect(), symbol, ((m_glyph == Glyph::Close) ? 12 : 14), ((m_glyph == Glyph::Close) ? Shell::quiet(palette()) : ink), 600);
     }
 
 private:
@@ -555,9 +520,10 @@ PicturePane::PicturePane(QWidget *parent)
     , m_slider {new QSlider(Qt::Horizontal, m_playBar)}
     , m_time {new QLabel(m_playBar)}
     , m_files {new QComboBox(this)}
-    , m_sampleButton {new QPushButton(tr("Play a sample"), this)}
-    , m_downloadButton {new QPushButton(tr("Download"), this)}
-    , m_moreButton {new QPushButton(tr("More"), this)}
+    , m_sampleButton {new Pill(tr("Play a Sample"), u"play.fill"_s, this)}
+    , m_downloadButton {new Pill(tr("Download"), u"arrow.down"_s, this)}
+    , m_moreButton {new Pill({}, u"ellipsis"_s, this)}
+    , m_tree {new FileTree(this)}
     , m_timer {new QTimer(this)}
 {
     setMinimumWidth(260);
@@ -593,33 +559,35 @@ PicturePane::PicturePane(QWidget *parent)
     m_files->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     m_files->hide();
 
-    m_moreButton->setMenu(new QMenu(m_moreButton));
-    connect(m_moreButton->menu(), &QMenu::aboutToShow, this, [this]
+    m_moreButton->setToolTip(tr("More"));
+    auto *menu = new QMenu(m_moreButton);
+    m_moreButton->setMenu(menu);
+    m_moreButton->setArrow(false);
+    connect(menu, &QMenu::aboutToShow, this, [this, menu]
     {
-        QMenu *menu = m_moreButton->menu();
         menu->clear();
         if (m_subject.canMakeStills)
-            menu->addAction(tr("Get stills from the file"), this, &PicturePane::stillsRequested);
+            menu->addAction(tr("Get Stills from the File"), this, &PicturePane::stillsRequested);
         if (m_subject.canLookUp)
-            menu->addAction(tr("Look up details"), this, &PicturePane::lookUpRequested);
+            menu->addAction(tr("Look Up Details"), this, &PicturePane::lookUpRequested);
         if (m_subject.canOpenPage)
-            menu->addAction(tr("Open page"), this, &PicturePane::pageRequested);
+            menu->addAction(tr("Open Page"), this, &PicturePane::pageRequested);
         if (m_current < m_subject.pictures.size())
         {
             if (const Path file = Pictures::instance()->bigFile(m_subject.pictures[m_current]); !file.isEmpty())
-                menu->addAction(tr("Open this picture"), this, [file] { QDesktopServices::openUrl(QUrl::fromLocalFile(file.data())); });
+                menu->addAction(tr("Open This Picture"), this, [file] { QDesktopServices::openUrl(QUrl::fromLocalFile(file.data())); });
         }
     });
     arrange();
 
-    connect(m_sampleButton, &QPushButton::clicked, this, [this]
+    connect(m_sampleButton, &QAbstractButton::clicked, this, [this]
     {
         if (m_sample)
             stopSample();
         else
             emit sampleRequested();
     });
-    connect(m_downloadButton, &QPushButton::clicked, this, &PicturePane::downloadRequested);
+    connect(m_downloadButton, &QAbstractButton::clicked, this, &PicturePane::downloadRequested);
     connect(m_playButton, &QAbstractButton::clicked, this, &PicturePane::togglePlaying);
     connect(m_muteButton, &QAbstractButton::toggled, this, [this](const bool on) { m_stage->view()->setMuted(on); });
     connect(m_slider, &QSlider::sliderPressed, this, [this] { m_isSliding = true; });
@@ -644,6 +612,9 @@ PicturePane::PicturePane(QWidget *parent)
         updateSample();
     });
     connect(m_timer, &QTimer::timeout, this, &PicturePane::updateSample);
+    connect(m_tree, &FileTree::askRequested, this, &PicturePane::filesRequested);
+    connect(m_tree, &FileTree::playRequested, this, &PicturePane::fileRequested);
+    m_tree->hide();
     updateButtons();
 }
 
@@ -688,7 +659,8 @@ void PicturePane::arrange()
         all->addWidget(m_files);
         all->addWidget(m_strip);
         all->addLayout(buttons);
-        all->addStretch(1);
+        all->addWidget(m_tree, 1);
+        all->addStretch(0);
         return;
     }
 
@@ -699,8 +671,9 @@ void PicturePane::arrange()
     side->addWidget(m_files);
     side->addSpacing(6);
     side->addLayout(buttons);
-    side->addStretch(1);
-    side->addStrut(250);
+    side->addWidget(m_tree, 1);
+    side->addStretch(0);
+    side->addStrut(290);
     auto *main = new QVBoxLayout;
     main->setSpacing(8);
     main->addWidget(m_stage, 1);
@@ -744,6 +717,10 @@ void PicturePane::show(const Subject &subject)
     m_detail->setVisible(!subject.detail.isEmpty());
     updatePicture();
     updateButtons();
+    if (subject.hasFiles)
+        m_tree->show(subject.key, subject.filesState, subject.filesNote, subject.files);
+    else
+        m_tree->hide();
     QFrame::show();
 }
 
@@ -789,7 +766,8 @@ void PicturePane::updatePicture()
 void PicturePane::updateButtons()
 {
     m_sampleButton->setVisible(m_subject.canSample || m_sample);
-    m_sampleButton->setText(m_sample ? tr("Stop") : tr("Play a sample"));
+    m_sampleButton->setText(m_sample ? tr("Stop") : tr("Play a Sample"));
+    m_sampleButton->setSymbol(m_sample ? u"stop.fill"_s : u"play.fill"_s);
     m_downloadButton->setVisible(m_subject.canDownload);
     m_moreButton->setVisible(m_subject.canMakeStills || m_subject.canLookUp || m_subject.canOpenPage || !m_subject.pictures.isEmpty());
 }
@@ -910,7 +888,7 @@ void PicturePane::updateSample()
     else if (state != Sample::State::Ready)
         m_stage->setText(m_sample->message());
     else if (view->time() <= 0)
-        m_stage->setText(tr("Starting..."));
+        m_stage->setText(tr("Starting\u2026"));
     else
         m_stage->setText({});
     m_stage->showView(m_wasOpened && m_sample->hasVideo() && (view->time() > 0) && !isOver && problem.isEmpty() && (state != Sample::State::Failed));

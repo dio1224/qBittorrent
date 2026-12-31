@@ -86,6 +86,7 @@ private:
         QString kind;               // it was taken for
         qint64 asked = 0;           // when
         bool knewFiles = false;     // what's inside was known then
+        int rules = 1;              // names were understood by
     };
 
     void know(const QString &key, const QJsonObject &about, bool isGood);

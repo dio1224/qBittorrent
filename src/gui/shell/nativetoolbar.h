@@ -83,7 +83,12 @@ public:
     void setSearchText(const QString &text);
     void setSearchHint(const QString &hint);
     void setSearchMenu(QMenu *menu);
+    // For a window without one: its buttons stand as far from the corner as in the main window, and its name isn't written there
+    static void makeRoom(QWidget *window);
+
     void focusSearch();
+    bool isSearchFocused() const;
+    void leaveSearch();             // the keyboard goes back to the page
 
 signals:
     void sliderMoved(double value);

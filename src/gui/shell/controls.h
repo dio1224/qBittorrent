@@ -60,6 +60,8 @@ public:
     void setClosable(bool isClosable);      // with a cross at its end
     void setOn(bool isOn);                  // in the accent color
     void setProminent(bool isProminent);    // the one thing to do here
+    // Takes the place of a button of the app's own and does what that one does
+    static Pill *insteadOf(QAbstractButton *button, const QString &text, const QString &symbol = {});
 
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;

@@ -109,6 +109,7 @@
 #include "gui/pictures/phonepictures.h"
 #include "gui/pictures/pictures.h"
 #include "gui/pictures/titles.h"
+#include "gui/shell/wording.h"
 #include "gui/tomediawright.h"
 #ifdef DIO_TEST_HOOK
 #include "../../dio-extras/tests/testhook.h"
@@ -150,6 +151,11 @@ namespace
 
         QString translate(const char *context, const char *sourceText, const char *disambiguation, const int n) const override
         {
+#ifndef DISABLE_GUI
+            // in English the texts are the ones in the code, and some have a plainer version
+            if (Wording::isOn())
+                return Wording::of(context, sourceText);
+#endif
             if (!sourceText || !std::strstr(sourceText, "qBittorrent") || (context && (std::strcmp(context, "AboutDialog") == 0)))
                 return {};
             QString text = m_texts->translate(context, sourceText, disambiguation, n);
@@ -1374,6 +1380,7 @@ void Application::initializeTranslation()
 
     loadTranslation(localeStr);
 #ifndef DISABLE_GUI
+    Wording::setOn(localeStr.startsWith(u"en"));
     if (localeStr.startsWith(u"ar") || localeStr.startsWith(u"he"))
     {
         qDebug("Right to Left mode");
