@@ -193,6 +193,54 @@ namespace
         return (most - least) < 10;
     }
 
+    // The black bars of a wide film in an ordinary frame are cut off its stills. A dark scene has more black than its bars, but not as
+    // much above as below
+    QRect withoutBars(const QImage &image)
+    {
+        const QImage gray = image.convertToFormat(QImage::Format_Grayscale8);
+        const int width = gray.width();
+        const int height = gray.height();
+        const auto isRowBlack = [&gray, width](const int y)
+        {
+            const uchar *line = gray.constScanLine(y);
+            for (int x = 0; x < width; x += 3)
+            {
+                if (line[x] > 25)
+                    return false;
+            }
+            return true;
+        };
+        const auto isColumnBlack = [&gray, height](const int x)
+        {
+            for (int y = 0; y < height; y += 3)
+            {
+                if (gray.constScanLine(y)[x] > 25)
+                    return false;
+            }
+            return true;
+        };
+        // how wide they are on both sides, when there are some
+        const auto bars = [](const int length, const int most, const auto &isBlack)
+        {
+            int first = 0;
+            while ((first < most) && isBlack(first))
+                ++first;
+            int last = 0;
+            while ((last < most) && isBlack(length - 1 - last))
+                ++last;
+            const int both = std::min(first, last);
+            return ((first < most) && (last < most) && (std::abs(first - last) <= (length / 60)) && (both > (length / 80))) ? (both + 1 + (length / 320)) : 0;
+        };
+        const int y = bars(height, (height / 3), isRowBlack);
+        const int x = bars(width, (width / 4), isColumnBlack);
+        return image.rect().adjusted(x, y, -x, -y);
+    }
+
+    bool isStill(const QString &name)
+    {
+        return name.startsWith(u"auto-") || name.contains(u"-still");
+    }
+
     void deleteAllBut(const Path &folder, const QSet<QString> &needed)
     {
         for (const QString &name : asConst(QDir(folder.data()).entryList(QDir::Files)))
@@ -212,6 +260,17 @@ namespace
             if (!file.open(QIODevice::ReadOnly) || (file.size() > (4 * LARGEST_PICTURE)))
                 return false;
             bytes = file.readAll();
+            file.close();
+            if (isStill(original.filename()))
+            {
+                const QImage still = QImage::fromData(bytes);
+                if (const QRect part = withoutBars(still); part != still.rect())
+                {
+                    QSaveFile cut {original.data()};
+                    if (cut.open(QIODevice::WriteOnly) && still.copy(part).save(&cut, "JPG", 90) && cut.commit() && file.open(QIODevice::ReadOnly))
+                        bytes = file.readAll();
+                }
+            }
         }
 
         QBuffer buffer {&bytes};
@@ -284,8 +343,19 @@ Pictures::Pictures(AddTorrentManager *addTorrentManager, QObject *parent)
     m_pool.setMaxThreadCount(3);
     Utils::Fs::mkpath(m_folder);
     load();
+    QSet<QString> needed = neededFiles();
+    if (SettingValue<bool> isCut {u"Dio/StillsWithoutBars"_s}; !isCut.get(false))
+    {
+        // the ones from before are looked at once more, when they're needed
+        for (const auto &entry : asConst(m_torrents))
+        {
+            for (const QString &still : entry.stills)
+                needed.remove(fileName(QUrl::fromLocalFile((m_folder / Path(still)).data()).toString()) + u".s.jpg");
+        }
+        isCut = true;
+    }
     // what a search left behind, should it not have ended the usual way
-    deleteAllBut(m_folder, neededFiles());
+    deleteAllBut(m_folder, needed);
 
     m_restTimer->setSingleShot(true);
     connect(m_restTimer, &QTimer::timeout, this, &Pictures::readNext);

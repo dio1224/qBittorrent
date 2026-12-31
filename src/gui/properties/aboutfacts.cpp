@@ -328,13 +328,13 @@ namespace
             static const QRegularExpression rate {u"\\b(\\d{2,3}) ?kbps\\b|\\b(320|256|192|128)\\b(?! ?(?:tracks|songs))"_s, QRegularExpression::CaseInsensitiveOption};
             if (lossless.match(name).hasMatch())
             {
-                badges.append(fine.match(name).hasMatch() ? tr("HI-RES LOSSLESS") : tr("LOSSLESS"));
+                badges.append(fine.match(name).hasMatch() ? tr("Hi-Res Lossless") : tr("Lossless"));
             }
             else if (const QRegularExpressionMatch match = lossy.match(name); match.hasMatch())
             {
                 badges.append(match.captured(1).toUpper());
                 if (const QRegularExpressionMatch speed = rate.match(name); speed.hasMatch())
-                    badges.append(tr("%1 KBPS").arg(speed.captured(1).isEmpty() ? speed.captured(2) : speed.captured(1)));
+                    badges.append(tr("%1 kbps").arg(speed.captured(1).isEmpty() ? speed.captured(2) : speed.captured(1)));
             }
             return badges;
         }
@@ -347,13 +347,13 @@ namespace
             badges.append(u"4K"_s);
         else if (release.resolution > 0)
             badges.append(QString::number(release.resolution) + u'p');
-        static const QHash<QString, QString> spelled {{u"DV"_s, u"DOLBY VISION"_s}, {u"Atmos"_s, u"DOLBY ATMOS"_s}};
+        static const QHash<QString, QString> spelled {{u"DV"_s, u"Dolby Vision"_s}, {u"Atmos"_s, u"Dolby Atmos"_s}};
         if (!release.hdrText.isEmpty() && (release.hdrText != u"SDR"))
             badges.append(spelled.value(release.hdrText, release.hdrText));
         if (!release.audioText.isEmpty())
-            badges.append(spelled.value(release.audioText, release.audioText.toUpper()));
+            badges.append(spelled.value(release.audioText, release.audioText));
         if (!release.sourceText.isEmpty())
-            badges.append(release.sourceText.toUpper());
+            badges.append(release.sourceText);
         return badges;
     }
 }

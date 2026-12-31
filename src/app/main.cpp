@@ -51,11 +51,13 @@
 
 #ifndef DISABLE_GUI
 // GUI-only includes
+#include <QColorSpace>
 #include <QFont>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPen>
 #include <QSplashScreen>
+#include <QSurfaceFormat>
 #include <QTimer>
 
 #ifdef QBT_STATIC_QT
@@ -192,6 +194,12 @@ int main(int argc, char *argv[])
 
 #if defined(Q_OS_MACOS) && !defined(DISABLE_GUI)
     MacUtils::wearOwnAccentColor();
+    {
+        // colors are what they say they are on every screen. By itself Qt hands them over as they are, and one with more colors makes them loud
+        QSurfaceFormat format = QSurfaceFormat::defaultFormat();
+        format.setColorSpace(QColorSpace(QColorSpace::SRgb));
+        QSurfaceFormat::setDefaultFormat(format);
+    }
 #endif
 
     // `app` must be declared out of try block to allow display message box in case of exception

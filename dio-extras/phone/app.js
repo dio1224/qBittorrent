@@ -96,7 +96,7 @@ function put(html) {
   const d = $("dialog");
   if (d && !d.open) { d.showModal(); place(d); }
   if (V?.jump) { V.jump = false; slideTo(V.at, true); }
-  keepStrips(); watch(); remember();
+  keepStrips(); watch(); remember(); $$(".sheet").forEach(grip);
   $(".sheet.last")?.classList.toggle("up", $(".sheet.last").scrollTop > 130);
 }
 // A menu grows out of the button it belongs to
@@ -144,7 +144,7 @@ function closeTop(now) {
 }
 
 function draw() {
-  if (still) return;
+  if (still || drag?.isConnected) return;
   if (!paired) return put(pairing());
   if (!S) return put(`<div class="pairing" data-key="wait"><img src="/icon.png" alt=""><h1>${APP}</h1><p>${lost > 2 ? "Your Mac isn't answering. It has to be on, awake and on the same network." : "Connecting to your Mac…"}</p>${lost > 2 ? "" : SPIN}</div>`);
   const over = !!(open || V || W || panel), n = S.downloads.filter((d) => d.phase === "working" || d.phase === "saving").length + S.lookups.length, page = { downloads, nas, torrents, history: past, search }[tab]();
@@ -297,6 +297,13 @@ let V = null;
 const clock = (s) => { s = Math.max(0, Math.floor(s || 0)); const m = Math.floor(s / 60), two = (n) => String(n).padStart(2, "0"); return (m >= 60 ? Math.floor(m / 60) + ":" + two(m % 60) : m) + ":" + two(s % 60); };
 const byId = (l, id) => l?.find((x) => x.id === id), rowOf = (r) => R?.rows.find((x) => x.row === +r) || (V?.from === "s" && V.id === +r ? V.last : null);
 const shown = () => ({ s: () => R?.rows.find((x) => x.row === V.id && x.name === V.name), t: () => T?.list?.find((x) => x.hash === V.id), j: () => byId(S.downloads, V.id), m: () => byId(S.items, V.id), h: () => byId(H, V.id) })[V.from]() || V.last;
+const shape = {}, odd = (p) => shape[p] && Math.abs(shape[p] - 16 / 9) > .16;           // one of another shape than its frame lies on a soft copy of itself
+// what a torrent holds: films first, the folder they all share left out
+function inside(l) {
+  const rank = (n) => { const i = FILES.findIndex((f) => f[0].test(n)); return i < 0 ? 2 : i > 1 ? 3 : i; }, dirs = l.map((f) => f[0].split("/").slice(0, -1)), all = dirs[0] || []; let n = 0;
+  while (n < all.length && dirs.every((d) => d[n] === all[n])) n++;
+  return l.map((f) => ({ at: f[0], name: f[0].split("/").pop(), dir: f[0].split("/").slice(n, -1).join("/"), size: f[1], done: f[2] })).sort((a, b) => rank(a.at) - rank(b.at) || a.at.localeCompare(b.at, undefined, { numeric: true, sensitivity: "base" }));
+}
 const good = (t) => (t.quality || []).filter((q) => q !== "SDR");
 const slides = () => { const t = V.last, A = V.about?.art || {}, P = V.from === "s" || V.from === "t" ? t.pics || [] : own(V.from + V.id, t.picture), more = [A.wide, P.length || A.wide ? "" : A.poster].filter((p) => p && !bad[p]); return V.about?.square || t.music ? P.length ? P : [A.poster].filter((p) => p && !bad[p]) : [...more, ...P]; };
 const FILES = [[/\.(mkv|mp4|avi|m4v|ts|m2ts|mov|wmv|webm|mpe?g)$/i, "film"], [/\.(mp3|flac|m4a|m4b|ogg|opus|aac|wav|wma|alac|aiff?)$/i, "note"], [/\.(jpe?g|png|gif|webp|bmp)$/i, "photo"]], fileIcon = (n) => FILES.find((f) => f[0].test(n))?.[1] || "file";
@@ -314,14 +321,14 @@ function viewer() {
   const second = !t.play || !"st".includes(from) ? "" : live ? '<button class="plain" data-act="sampleEnd">Stop Sample</button>' : `<button class="${first ? "plain" : "main"}" data-act="sample">${svg("play")}${X ? "Try Again" : "Sample"}</button>`;
   const facts = from === "s" ? [t.size, t.seeds < 0 ? "" : count(t.seeds, "seeder"), t.site, t.user, ago(t.date)] : A.facts?.length ? A.facts : from === "t" ? [torLine(t)] : [t.line || t.detail || t.size];
   const badges = A.badges?.length || A.rating ? `<div class="badges">${A.rating ? `<b aria-label="Rated ${esc(A.rating)} of 10">${svg("star")}${esc(A.rating)}</b>` : ""}${(A.badges || []).map((b) => `<span>${esc(b)}</span>`).join("")}</div>` : good(t).length ? `<div class="badges">${good(t).map((b) => `<span>${esc(b)}</span>`).join("")}</div>` : "";
-  const notes = [...(from === "t" ? [[A.facts?.length ? torLine(t) : "", "", ended(t) ? "good" : "plain", ended(t) ? null : t.progress], [t.nas, "externaldrive", /needs you/.test(t.nas || "") ? "bad" : "plain"]] : from === "s" ? [[t.have, "checkmark.circle.fill", "good"], [t.warning?.replace(/\n/g, ". "), "exclamationmark.triangle.fill", "warn"], [t.added && !/^add(ed|ing)$/.test(t.added) ? t.added : "", "exclamationmark.triangle.fill", "bad"]] : t.notes || []), [hint, X?.why ? "exclamationmark.triangle.fill" : "", X?.why ? "bad" : "plain", null, busy]].filter((n) => n[0]);
+  const notes = [...(from === "t" ? [[A.facts?.length ? torLine(t) : "", ended(t) ? "checkmark.circle.fill" : "", ended(t) ? "good" : "plain", ended(t) ? null : t.progress], [t.nas, "externaldrive", /needs you/.test(t.nas || "") ? "bad" : "plain"]] : from === "s" ? [[t.have, "checkmark.circle.fill", "good"], [t.warning?.replace(/\n/g, ". "), "exclamationmark.triangle.fill", "warn"], [t.added && !/^add(ed|ing)$/.test(t.added) ? t.added : "", "exclamationmark.triangle.fill", "bad"]] : t.notes || []), [hint, X?.why ? "exclamationmark.triangle.fill" : "", X?.why ? "bad" : "plain", null, busy]].filter((n) => n[0]);
   const who = (A.rows || []).filter((r) => r.who), rest = (A.rows || []).filter((r) => !r.who), Pa = A.parts || [], few = V.all || Pa.length < 11 ? Pa : Pa.slice(0, 8), Fi = from === "s" ? V.files : A.files?.length ? { state: "known", files: A.files } : null;
   return `<section class="sheet view ${cover ? "" : "pictured"}" data-key="view" role="dialog" aria-modal="true" aria-label="${esc(t.name || t.title)}"><header>${round("x", "Close", "viewEnd")}<b></b><div>${round("more", "More", { s: "rowMenu", t: "torMenu", j: "jobMenu", m: "itemMenu", h: "pastMenu" }[from], V.id)}</div></header>
-  <div class="stage ${cover ? "cover" : ""}" data-key="stage">${P.length ? `<div class="swipe" data-key="swipe" tabindex="0" role="group" aria-roledescription="carousel" aria-label="Pictures" ${film ? "inert" : ""}>${P.map((p, i) => `<div data-key="${esc(p)}" role="group" aria-roledescription="slide" aria-label="${i + 1} of ${P.length}" ${mine(p) ? `style="background-image:url(${src(p)})"` : ""}><img src="${esc(src(p, true))}" alt="" loading="lazy" referrerpolicy="no-referrer"></div>`).join("")}</div>` : `<div class="empty" data-key="empty">${PX[key]?.b || busy ? SPIN : svg(t.music || A.square ? "note" : t.play === false ? "file" : "film")}</div>`}<video data-key="clip" playsinline controls ${film ? `src="${X.src}"` : "hidden"}></video>${P.length > 1 && !film ? `<span class="count" data-key="count" aria-live="polite">${V.at + 1} of ${P.length}</span>` : ""}<div class="wait" data-key="wait" ${wait ? "" : "hidden"}>${SPIN}</div></div>
+  <div class="stage ${cover ? "cover" : ""}" data-key="stage">${P.length ? `<div class="swipe" data-key="swipe" tabindex="0" role="group" aria-roledescription="carousel" aria-label="Pictures" ${film ? "inert" : ""}>${P.map((p, i) => `<div data-key="${esc(p)}" role="group" aria-roledescription="slide" aria-label="${i + 1} of ${P.length}" ${odd(p) ? 'class="odd"' : ""} style="background-image:url(${esc(src(p))})"><img data-of="${esc(p)}" src="${esc(src(p, true))}" alt="" loading="lazy" referrerpolicy="no-referrer"></div>`).join("")}</div>` : `<div class="empty" data-key="empty">${PX[key]?.b || busy ? SPIN : svg(t.music || A.square ? "note" : t.play === false ? "file" : "film")}</div>`}<video data-key="clip" playsinline controls ${film ? `src="${X.src}"` : "hidden"}></video>${P.length > 1 && !film ? `<span class="count" data-key="count" aria-live="polite">${V.at + 1} of ${P.length}</span>` : ""}<div class="wait" data-key="wait" ${wait ? "" : "hidden"}>${SPIN}</div></div>
   <div class="body"><audio data-key="sound" controls ${live && !X.video && X.src ? `src="${X.src}"` : "hidden"}></audio>
   ${X && X.length > 12 ? `<label class="spot"><input type="range" data-act="spot" min="0" max="${Math.floor(X.length - 6)}" step="1" value="${Math.floor(X.drag ?? X.at)}" style="--p:${100 * part((X.drag ?? X.at) / Math.max(1, X.length - 6))}%" aria-label="Part to play"><span class="d">From ${clock(X.drag ?? X.at)} of ${clock(X.length)}</span></label>` : ""}
   ${X?.files?.length > 1 ? group([choose("File", "clipFile", X.files, X.file)]) : ""}
-  ${!live && P.length > 1 ? `<div class="thumbs" data-key="thumbs">${P.map((p, i) => `<button data-key="${esc(p)}" data-act="viewAt" data-id="${i}" ${i === V.at ? 'aria-current="true"' : ""} aria-label="Picture ${i + 1}"><img src="${esc(src(p))}" alt="" loading="lazy" referrerpolicy="no-referrer"></button>`).join("")}</div>` : ""}
+  ${!live && P.length > 1 ? `<div class="thumbs" data-key="thumbs">${P.map((p, i) => `<button data-key="${esc(p)}" data-act="viewAt" data-id="${i}" ${i === V.at ? 'aria-current="true"' : ""} aria-label="Picture ${i + 1}"><img data-of="${esc(p)}" src="${esc(src(p))}" alt="" loading="lazy" referrerpolicy="no-referrer"></button>`).join("")}</div>` : ""}
   <div class="what" data-key="what"><h2>${A.title ? leads(A.title) + (A.title[1] ? svg("next", "go-on") : "") : tidy(t.name || t.title)}</h2>${A.second?.length ? `<p class="${A.byName ? "by" : ""}">${A.second.map((x) => leads(x)).join("")}</p>` : ""}<p>${esc(facts.filter(Boolean).join(" · "))}</p>${badges}</div>
   <div class="buttons" data-key="buttons">${first}${second}</div>
   ${notes.length ? `<div class="notes" data-key="notes" role="status">${notes.map((n) => `<p class="${n[2] === "plain" ? "" : n[2]}">${n[4] ? SPIN : svg(SF[n[1]] || (n[3] != null ? "down" : "info"))}<span>${esc(n[0])}</span>${n[3] != null ? meter(n[3]) : ""}</p>`).join("")}</div>` : ""}
@@ -329,7 +336,7 @@ function viewer() {
   ${who.map((r) => `<section data-key="w${esc(r.k)}"><div class="head"><h2>${esc(r.k)}</h2></div><div class="who">${r.v.map((x) => `<button ${x[1] ? `data-act="find" data-id="${V.looks.push(x[1]) - 1}"` : "disabled"}><i aria-hidden="true">${esc(x[0].split(/\s+/).filter(Boolean).map((w) => w[0]).filter((_, i, l) => !i || i === l.length - 1).join("").toUpperCase())}</i>${esc(x[0])}</button>`).join("")}</div></section>`).join("")}
   ${Pa.length ? section(leads(A.partsTitle || ["What's in It"]), group([...few.map((p) => p[5] ? `<div class="cell part title">${leads([p[1], p[6]])}</div>` : `<${p[6] ? "button" : "div"} class="cell part ${p[4] ? "now" : ""}" style="--in:50px" ${p[6] ? `data-act="find" data-id="${V.looks.push(p[6]) - 1}"` : ""}><i>${esc(p[0])}</i><div>${esc(p[1])}${p[3] ? `<p>${esc(p[3])}</p>` : ""}</div><span class="v whole">${esc(p[2])}</span></${p[6] ? "button" : "div"}>`), few.length < Pa.length && `<button class="cell act" data-act="allParts">Show All ${Pa.length}</button>`])) : ""}
   ${rest.length ? section("Information", `<dl class="group">${rest.map((r) => `<div class="said" data-key="${esc(r.k)}"><dt>${esc(r.k)}</dt><dd class="names">${r.link ? `<button data-act="page" data-id="${esc(r.link)}">${esc(r.v[0][0])}</button>` : names(r.v)}</dd></div>`).join("")}</dl>`) : ""}
-  ${Fi ? section(Fi.files?.length ? count(Fi.files.length, "File") : "Files", Fi.state === "looking" ? group([`<div class="cell">${SPIN}<div>${esc(Fi.text || "Asking what's inside…")}</div></div>`]) : Fi.state === "failed" ? group([cell(esc(Fi.text || "Nobody answered"), "", { icon: "info" }), '<button class="cell act" data-act="files">Try Again</button>']) : group([...(V.allFiles ? Fi.files : Fi.files.slice(0, 8)).map(([n, b, p]) => { const at = n.lastIndexOf("/"); return `<div class="cell" style="--in:52px">${svg(fileIcon(n))}<div>${tidy(n.slice(at + 1))}${at > 0 ? `<p>${esc(n.slice(0, at))}</p>` : ""}</div><span class="v whole">${size(b)}${p >= 0 && p < 1 ? ` · ${Math.floor(p * 100)}%` : ""}</span></div>`; }), !V.allFiles && Fi.files.length > 8 && `<button class="cell act" data-act="allFiles">Show All ${Fi.files.length}</button>`])) : from === "s" ? `<section>${group(['<button class="cell act" data-act="files">Show What\'s Inside</button>'])}<p class="foot">The list of files is asked for before anything is downloaded.</p></section>` : ""}
+  ${Fi ? section(Fi.files?.length ? count(Fi.files.length, "File") : "Files", Fi.state === "looking" ? group([`<div class="cell">${SPIN}<div>${esc(Fi.text || "Asking what's inside…")}</div></div>`]) : Fi.state === "failed" ? group([cell(esc(Fi.text || "Nobody answered"), "", { icon: "info" }), '<button class="cell act" data-act="files">Try Again</button>']) : group([...inside(Fi.files).slice(0, V.allFiles ? 1e4 : 8).map((f) => `<div class="cell" style="--in:52px">${svg(fileIcon(f.name))}<div>${tidy(f.name)}${f.dir ? `<p>${tidy(f.dir)}</p>` : ""}</div><span class="v whole">${size(f.size)}${f.done >= 0 && f.done < 1 ? ` · ${Math.floor(f.done * 100)}%` : ""}</span></div>`), !V.allFiles && Fi.files.length > 8 && `<button class="cell act" data-act="allFiles">Show All ${Fi.files.length}</button>`])) : from === "s" ? `<section>${group(['<button class="cell act" data-act="files">Show What\'s Inside</button>'])}<p class="foot">The list of files is asked for before anything is downloaded.</p></section>` : ""}
   </div></section>`;
 }
 // far away it's there at once, next to it it slides over
@@ -681,22 +688,40 @@ document.addEventListener("click", (e) => {
 }, true);
 // holding a row opens what its button with the dots does
 document.addEventListener("pointerdown", (e) => {
-  const r = e.target.closest?.("[data-hold]"), h = e.target.closest?.(".sheet.last > header");
+  const r = e.target.closest?.("[data-hold]");
   // the next pictures are fetched as soon as a finger is on them
   const s = e.target.closest?.(".strip"); if (s) for (const i of $$("img[loading=lazy]", s)) i.loading = "eager";
   if (r && e.pointerType !== "mouse") { holdAt = [e.clientX, e.clientY]; clearTimeout(hold); hold = setTimeout(() => { swallow = true; anchor = { left: e.clientX, right: e.clientX, top: e.clientY - 12, bottom: e.clientY + 12 }; does[r.dataset.hold]?.(r.dataset.id); setTimeout(() => swallow = false, 900); }, 430); }
-  if (h && !e.target.closest("button")) { const sheet = h.parentNode; drag = { y: e.clientY, at: Date.now(), sheet, by: 0 }; h.setPointerCapture?.(e.pointerId); sheet.classList.remove("back"); }
 }, { passive: true });
 document.addEventListener("pointermove", (e) => {
   if (holdAt && Math.hypot(e.clientX - holdAt[0], e.clientY - holdAt[1]) > 9) { clearTimeout(hold); holdAt = null; }
-  if (drag) { drag.by = Math.max(0, e.clientY - drag.y); drag.sheet.style.setProperty("--pull", drag.by + "px"); }
 }, { passive: true });
 for (const on of ["pointerup", "pointercancel"]) document.addEventListener(on, () => {
   clearTimeout(hold); holdAt = null;
-  if (!drag) return;
-  const d = drag, fast = d.by / Math.max(1, Date.now() - d.at) > .55; drag = null;
-  if (d.by > 130 || d.by > 24 && fast) closeTop(); else { d.sheet.classList.add("back"); d.sheet.style.setProperty("--pull", "0px"); }
 });
+// A finger that goes down from the top of a sheet takes it along, wherever on it that is
+function grip(s) {
+  if (s.gripped) return; s.gripped = true; let g = null;
+  s.addEventListener("touchstart", (e) => { const t = e.touches[0]; g = e.touches.length > 1 || e.target.closest("input, select, video, audio") ? null : { x: t.clientX, y: t.clientY, by: 0, way: [] }; }, { passive: true });
+  s.addEventListener("touchmove", (e) => {
+    if (!g) return;
+    const t = e.touches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
+    if (!drag) {
+      if (Math.hypot(dx, dy) < 4) return;
+      if (s.scrollTop > 0 || dy <= Math.abs(dx) || !e.cancelable || !s.classList.contains("last") || menu) return void (g = null);
+      drag = s; clearTimeout(hold); holdAt = null; g.way.push([e.timeStamp - 16, g.y]);
+    }
+    e.preventDefault(); g.by = Math.max(0, t.clientY - g.y); g.way.push([e.timeStamp, t.clientY]); if (g.way.length > 5) g.way.shift();
+    s.style.translate = `0 ${g.by}px`; const v = $(".shade"); if (v) v.style.opacity = 1 - .8 * g.by / innerHeight;
+  }, { passive: false });
+  for (const on of ["touchend", "touchcancel"]) s.addEventListener(on, (e) => {
+    const d = g; g = null; if (!d || drag !== s) return; drag = null;
+    const [t0, y0] = d.way[0], [t1, y1] = d.way.at(-1), speed = e.timeStamp - t1 > 90 ? 0 : (y1 - y0) / Math.max(1, t1 - t0);
+    if (on === "touchend" && (speed > .5 && d.by > 16 || d.by > Math.min(220, s.offsetHeight * .4) && speed > -.2)) return closeTop();
+    const back = { duration: calm.matches ? 1 : 380, easing: "cubic-bezier(.2, .85, .25, 1)" }, v = $(".shade");
+    s.animate([{ translate: `0 ${d.by}px` }, { translate: "0 0" }], back); s.style.translate = ""; if (v) { v.animate([{ opacity: v.style.opacity }, { opacity: 1 }], back); v.style.opacity = ""; }
+  });
+}
 document.addEventListener("cancel", (e) => { e.preventDefault(); does.shut(); }, true);         // Esc, or the phone's own way back
 document.addEventListener("contextmenu", (e) => { const r = e.target.closest("[data-hold]"); if (r) { e.preventDefault(); if (e.pointerType === "mouse" || !("ontouchstart" in window)) { anchor = { left: e.clientX, right: e.clientX, top: e.clientY, bottom: e.clientY }; does[r.dataset.hold]?.(r.dataset.id); } } });
 document.addEventListener("submit", async (e) => {
@@ -781,7 +806,10 @@ for (const on of ["ended", "playing", "error"]) document.addEventListener(on, (e
   draw();
 }, true);
 document.addEventListener("keydown", (e) => { if (menu || /^(INPUT|SELECT|VIDEO|AUDIO)$/.test(e.target.nodeName)) return; if (e.key === "Escape") return closeTop(); const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (V && by && !V.sample) { e.preventDefault(); does.viewAt(V.at + by); } });
-document.addEventListener("load", (e) => { if (e.target.nodeName === "IMG") e.target.removeAttribute("data-bad"); }, true);
+document.addEventListener("load", (e) => {
+  const i = e.target; if (i.nodeName !== "IMG") return;
+  i.removeAttribute("data-bad"); const p = i.dataset.of; if (p) { shape[p] = i.naturalWidth / i.naturalHeight; $$(".swipe > div").find((d) => d.dataset.key === p)?.classList.toggle("odd", !!odd(p)); }
+}, true);
 document.addEventListener("error", (e) => {
   const i = e.target, u = i.nodeName === "IMG" && i.getAttribute("src");
   if (!u) return;

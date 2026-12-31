@@ -339,6 +339,7 @@ namespace MacUtils
             NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
             NSMutableDictionary<NSString *, id> *arguments = [NSMutableDictionary dictionaryWithDictionary:[defaults volatileDomainForName:NSArgumentDomain]];
             arguments[@"AppleAccentColor"] = @(-2);
+            arguments[@"AppleHighlightColor"] = @"0.698039 0.843137 1.000000 Blue";
             [defaults setVolatileDomain:arguments forName:NSArgumentDomain];
         }
     }

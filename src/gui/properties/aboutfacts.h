@@ -104,7 +104,7 @@ namespace AboutFacts
         bool isByName = false;      // the second line is whoever made it, and stands out
         QStringList facts;          // "Drama, Fantasy", "2011", "58 min"
         QString rating;
-        QStringList badges;         // "4K", "DOLBY VISION"
+        QStringList badges;         // "4K", "Dolby Vision"
         QString story;
         QString symbol;             // for when there's no picture
         bool isSquare = false;      // a cover, not a poster
