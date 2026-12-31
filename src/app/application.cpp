@@ -914,10 +914,6 @@ void Application::checkAvailability(const QList<BitTorrent::Torrent *> &torrents
 }
 #endif
 
-#ifndef DISABLE_GUI
-// Dio: offers, once, the settings that stop half-downloaded movies from being mistaken for finished ones.
-#endif
-
 void Application::allTorrentsFinished()
 {
     Preferences *const pref = Preferences::instance();
