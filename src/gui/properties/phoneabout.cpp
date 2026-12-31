@@ -35,6 +35,8 @@
 
 #include "base/bittorrent/torrent.h"
 #include "base/global.h"
+#include "gui/pictures/phonepictures.h"
+#include "gui/pictures/pictures.h"
 #include "gui/pictures/titles.h"
 #include "gui/search/releaseinfo.h"
 #include "aboutfacts.h"
@@ -108,7 +110,15 @@ QJsonObject PhoneAbout::of(const BitTorrent::Torrent *torrent)
     QJsonArray rows;
     for (const AboutFacts::Fact &fact : asConst(AboutFacts::factsOf(torrent, about, release)))
     {
-        QJsonObject row {{u"k"_s, fact.label}, {u"v"_s, names(fact.text, fact.spots)}, {u"who"_s, (fact.key == u"cast")}};
+        QJsonArray who = names(fact.text, fact.spots);
+        // and what they look like
+        for (qsizetype i = 0; (who.size() == fact.faces.size()) && (i < who.size()); ++i)
+        {
+            QJsonArray one = who[i].toArray();
+            one.append(fact.faces[i].isEmpty() ? QJsonValue() : PhonePictures::instance()->list({Picture {.small = fact.faces[i], .big = {}, .via = {}}}).at(0));
+            who[i] = one;
+        }
+        QJsonObject row {{u"k"_s, fact.label}, {u"v"_s, who}, {u"who"_s, (fact.key == u"cast")}};
         if (fact.link.startsWith(u"http"))
             row[u"link"_s] = fact.link;
         rows.append(row);

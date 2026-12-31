@@ -58,7 +58,7 @@ namespace
 {
     const int MOST_IMAGES = 18;
     const qint64 LARGEST_ART = 12 * 1024 * 1024;
-    const int RULES = 2;            // raised when names are understood better, so that what wasn't found is looked for once more
+    const int RULES = 3;            // raised when names are understood better, so that what wasn't found is looked for once more
     const qint64 ASK_AGAIN = 5 * 24 * 60 * 60;      // seconds: what nobody knew may be known by then
     const QList<Titles::Art> ALL_ART {Titles::Art::Poster, Titles::Art::Backdrop, Titles::Art::Logo};
 
@@ -146,9 +146,11 @@ void Titles::want(const BitTorrent::Torrent *torrent, const bool isShown)
     const auto iter = m_titles.constFind(id);
     if (iter != m_titles.cend())
     {
-        // anime is known by its English name now, with all its episodes
+        // anime is known by its English name now, with all its episodes (2), and who's in something by their faces (3)
         const bool isOld = (iter->rules < RULES);
-        if (!iter->about.isEmpty() && !(isOld && torrent->name().startsWith(u'[')))
+        const bool isBetterNow = ((iter->rules < 2) && torrent->name().startsWith(u'['))
+            || (isOld && iter->about.contains(u"cast") && !iter->about.contains(u"faces"));
+        if (!iter->about.isEmpty() && !isBetterNow)
             return;
         // once with the name alone, once more with what's inside, and again when some time has passed
         const bool isNew = isOld || (torrent->hasMetadata() && !iter->knewFiles);

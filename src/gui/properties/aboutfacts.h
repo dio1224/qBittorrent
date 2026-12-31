@@ -80,6 +80,7 @@ namespace AboutFacts
         QString link;               // a web address, "folder:" or "user:"
         int lines = 2;              // at most
         QList<Spot> spots;
+        QStringList faces;          // of the ones in the spots, as web addresses. Empty: there are none
     };
 
     // An episode, a track or a chapter

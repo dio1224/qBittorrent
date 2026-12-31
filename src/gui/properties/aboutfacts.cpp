@@ -716,7 +716,13 @@ QList<Fact> AboutFacts::factsOf(const BitTorrent::Torrent *torrent, const QJsonO
     // ---- about it. What's in the lines at the top isn't said twice
     addNames(u"director"_s, tr("Director"), about[u"director"], 3, true);
     addNames(u"creator"_s, tr("Created By"), about[u"creator"], 3, true);
+    const qsizetype beforeCast = facts.size();
     addNames(u"cast"_s, tr("Starring"), about[u"cast"], 5, true, 4);
+    if (const QJsonObject faces = about[u"faces"].toObject(); !faces.isEmpty() && (facts.size() > beforeCast))
+    {
+        for (const Spot &spot : asConst(facts.last().spots))
+            facts.last().faces.append(faces[facts.last().text.mid(spot.from, spot.length)].toString());
+    }
     addNames(u"narrator"_s, tr("Narrated By"), about[u"narrator"], 3, false);
     if (const QString series = text(u"series"_s); !series.isEmpty())
     {

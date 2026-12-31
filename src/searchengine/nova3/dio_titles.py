@@ -1,7 +1,7 @@
-# VERSION: 1.06
+# VERSION: 1.07
 # Dio's build: what a download is. The film or the show with its cast, the album with its tracks, the audiobook with its
 # narrator, the book, the game. Only services that are open to everyone: Cinemeta and TVmaze (films and shows), AniList
-# (anime), iTunes and Deezer (music), Audible's catalog (audiobooks), Open Library (books), Steam's shop (games). Nothing
+# (anime), Wikidata and IMDb's search box (who is in a film, and their faces), iTunes and Deezer (music), Audible's catalog (audiobooks), Open Library (books), Steam's shop (games). Nothing
 # comes back unless the title, and the year when there is one, fit.
 #
 #   about(name, files, kind) -> {"kind": "movie", "title": ..., "year": ..., "cast": [...], "poster": ..., ...} or None
@@ -11,7 +11,9 @@
 
 import html
 import re
+import threading
 import time
+import urllib.error
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
@@ -110,6 +112,93 @@ def suggested(title, year, kinds):
     return "", {}
 
 
+# ---- Who is in it, and what they look like
+
+def portrait(address, width=360):
+    """As large as a face needs to be."""
+    return re.sub(r"\._V1_.*(?=\.\w+$)", "._V1_UX%d_" % width, address or "")
+
+
+ONE_AT_A_TIME = threading.Lock()
+
+
+def wiki(question):
+    """Wikidata only takes a few questions a minute. When it wants a pause, it gets one."""
+    with ONE_AT_A_TIME:
+        for _ in range(3):
+            try:
+                return ask("https://www.wikidata.org/w/api.php?format=json&" + question) or {}
+            except urllib.error.HTTPError as e:
+                if e.code != 429:
+                    return {}
+                time.sleep(min(60, number(e.headers.get("Retry-After")) or 20) + 1)
+            except Exception:  # noqa: BLE001
+                return {}
+    return {}
+
+
+def on_wikidata(imdb):
+    """The cast of a film, in the order it's listed there: [(name, IMDb's number, a picture)]."""
+    found = ((wiki("action=query&list=search&srlimit=1&srsearch=" + quote("haswbstatement:P345=" + imdb)).get("query") or {}).get("search")) or []
+    if not found:
+        return []
+
+    def values(claims, what):
+        return [v for v in (((c.get("mainsnak") or {}).get("datavalue") or {}).get("value") for c in (claims or {}).get(what) or [] if c.get("rank") != "deprecated") if v]
+
+    film_ = (wiki("action=wbgetentities&props=claims&ids=" + found[0]["title"]).get("entities") or {}).get(found[0]["title"]) or {}
+    people = [v["id"] for v in values(film_.get("claims"), "P161") if isinstance(v, dict) and v.get("id")][:16]
+    if not people:
+        return []
+    known = wiki("action=wbgetentities&props=labels%7Cclaims&languages=en&ids=" + "%7C".join(people)).get("entities") or {}
+    out = []
+    for q in people:
+        e = known.get(q) or {}
+        name = ((e.get("labels") or {}).get("en") or {}).get("value") or ""
+        picture = next((v for v in values(e.get("claims"), "P18") if isinstance(v, str)), "")
+        if name:
+            out.append((name, next((v for v in values(e.get("claims"), "P345") if isinstance(v, str)), ""),
+                        "https://commons.wikimedia.org/wiki/Special:FilePath/%s?width=360" % quote(picture) if picture else ""))
+    return out
+
+
+def face_of(name, ident="", title=""):
+    """By IMDb's number it's that person. By name alone, only when there's no doubt who is meant."""
+    found = tried("https://v2.sg.media-imdb.com/suggestion/x/%s.json" % quote(ident or fold(name) or name, safe="")) or {}
+    people = [d for d in found.get("d") or [] if str(d.get("id", "")).startswith("nm")]
+    if ident:
+        d = next((d for d in people if d["id"] == ident), None)
+    else:
+        same = [d for d in people if fold(d.get("l") or "") == fold(name)]
+        acts = [d for d in same if re.match(r"act(?:or|ress)\b", d.get("s") or "", re.I)]
+        rank = lambda d: d.get("rank") or 10 ** 9
+        d = next((d for d in acts if title and fold(title) in fold(d.get("s") or "")), None)
+        if not d and same and (same[0] in acts or len(same) == 1 and rank(same[0]) < 300000) and all(rank(o) > 20 * rank(same[0]) for o in same[1:]):
+            d = same[0]
+    return portrait(((d or {}).get("i") or {}).get("imageUrl"))
+
+
+def lacks_faces(out):
+    return bool(out) and out.get("kind") in ("movie", "show") and "faces" not in out and bool(out.get("imdb") or out.get("cast"))
+
+
+def with_faces(out):
+    """Who is in it, ten at most, and "faces": {name: picture}. This takes longer than all the rest, so it's a step of its own.
+    The ones who come first stay first, the others in it follow."""
+    cast = out.get("cast") or []
+    listed = on_wikidata(out["imdb"]) if out.get("imdb") else []
+    known = {fold(n): (n, i, p) for n, i, p in reversed(listed)}
+    everyone = [(n, *(known.get(fold(n)) or ("", "", ""))[1:]) for n in cast]
+    everyone += [w for w in listed if fold(w[0]) not in {fold(n) for n in cast}]
+    everyone = everyone[:10]
+    with ThreadPoolExecutor(5) as pool:
+        faces = list(pool.map(lambda w: face_of(w[0], w[1], out.get("title") or ""), everyone))
+    out = dict(out, faces={w[0]: f or w[2] for w, f in zip(everyone, faces) if f or w[2]})
+    if everyone:
+        out["cast"] = [n for n, _, _ in everyone]
+    return out
+
+
 def film(v):
     want = fold(v["title"])
     found = tried("https://v3-cinemeta.strem.io/catalog/movie/top/search=%s.json" % quote(v["title"], safe="")) or {}
@@ -136,7 +225,7 @@ def film(v):
         if d.get("s"):
             out.setdefault("cast", [n.strip() for n in d["s"].split(",")])
         if (d.get("i") or {}).get("imageUrl"):
-            out.setdefault("poster", re.sub(r"\._V1_.*(?=\.\w+$)", "._V1_UX600_", d["i"]["imageUrl"]))
+            out.setdefault("poster", portrait(d["i"]["imageUrl"], 600))
         return dict(out, kind="movie")
     return None
 
@@ -198,6 +287,8 @@ def show(v):
         people = list(dict.fromkeys((c.get("person") or {}).get("name") or "" for c in cast))
         if [p for p in people if p]:
             out["cast"] = [p for p in people if p][:10]
+            out["faces"] = {(c.get("person") or {}).get("name"): ((c.get("person") or {}).get("image") or {}).get("medium") for c in cast
+                            if (c.get("person") or {}).get("name") in out["cast"] and ((c.get("person") or {}).get("image") or {}).get("medium")}
     out.pop("director", None)
     if out.get("writer"):
         out["creator"] = out.pop("writer")
@@ -629,6 +720,7 @@ def works(name):
 
 
 def about(name, files=(), kind=""):
+    """What's quick to have. When lacks_faces() says so, with_faces() has the rest."""
     if art.private(name):
         return None
     files = [f for f in files if isinstance(f, str)]
@@ -644,4 +736,5 @@ def about(name, files=(), kind=""):
 if __name__ == "__main__":
     import json
     import sys
-    print(json.dumps(about(sys.argv[1], sys.argv[3:], sys.argv[2] if len(sys.argv) > 2 else ""), ensure_ascii=False, indent=1))
+    it = about(sys.argv[1], sys.argv[3:], sys.argv[2] if len(sys.argv) > 2 else "")
+    print(json.dumps(with_faces(it) if lacks_faces(it) else it, ensure_ascii=False, indent=1))

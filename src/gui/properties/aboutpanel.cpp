@@ -80,6 +80,8 @@ namespace
     const int BUTTON_HEIGHT = 30;
     const int FACT_GAP = 11;
     const int PART_HEIGHT = 26;
+    const int FACE = 26;            // how large somebody is
+    const int FACE_ROW = 31;
     const QColor DARK {24, 25, 29};
 
     QFont fontOf(const qreal points, const QFont::Weight weight = QFont::Normal)
@@ -119,6 +121,40 @@ namespace
 #else
         return false;
 #endif
+    }
+
+    // Somebody, in a circle. Until the picture is there, and when there's none, by their initials
+    void drawFace(QPainter &painter, const QRectF &circle, const QString &name, const QString &address, const bool isDark)
+    {
+        painter.save();
+        QLinearGradient ground {circle.topLeft(), circle.bottomLeft()};
+        ground.setColorAt(0, (isDark ? QColor(150, 154, 166) : QColor(168, 172, 184)));
+        ground.setColorAt(1, (isDark ? QColor(112, 116, 128) : QColor(132, 136, 148)));
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(ground);
+        painter.drawEllipse(circle);
+        const QPixmap picture = address.isEmpty() ? QPixmap() : Pictures::instance()->pixmap(address, QSize(qRound(circle.width()), (2 * qRound(circle.width()))), painter.device()->devicePixelRatioF());
+        if (picture.isNull())
+        {
+            const QStringList words = name.split(u' ', Qt::SkipEmptyParts);
+            const QString initials = words.isEmpty() ? QString() : (words.first().left(1) + ((words.size() > 1) ? words.last().left(1) : QString())).toUpper();
+            painter.setFont(fontOf((circle.width() * 0.36), QFont::DemiBold));
+            painter.setPen(Qt::white);
+            painter.drawText(circle, Qt::AlignCenter, initials);
+        }
+        else
+        {
+            QPainterPath path;
+            path.addEllipse(circle);
+            painter.setClipPath(path);
+            // heads are in the upper part
+            const QSizeF size = picture.deviceIndependentSize();
+            const qreal scale = circle.width() / std::min(size.width(), size.height());
+            const QSizeF whole = size * scale;
+            painter.drawPixmap(QRectF((circle.x() - ((whole.width() - circle.width()) / 2)), (circle.y() - ((whole.height() - circle.height()) * 0.16)), whole.width(), whole.height())
+                , picture, QRectF(QPointF(), (size * picture.devicePixelRatio())));
+        }
+        painter.restore();
     }
 
     // Up to so many lines, the last one cut when there's more. Tells how high it is; without a painter that's all it does
@@ -671,6 +707,11 @@ AboutPanel::AboutPanel(QWidget *parent)
             readContent();
             readPictures();
         }
+    });
+    connect(Pictures::instance(), &Pictures::pictureReady, this, [this](const QString &address)
+    {
+        if (std::ranges::any_of(m_facts, [&address](const AboutFacts::Fact &fact) { return fact.faces.contains(address); }))
+            m_factsView->viewport()->update();
     });
     arrange();
 }
@@ -1297,8 +1338,9 @@ void AboutPanel::paintHead(QPainter &painter) const
 
 int AboutPanel::factHeight(const AboutFacts::Fact &fact, const int width) const
 {
-    return drawText(nullptr, QRectF(0, 0, width, 100), fact.label, fontOf(10.5, QFont::Medium), {}, 1) + 1
-        + drawText(nullptr, QRectF(0, 0, width, 1000), fact.text, figures(fontOf(12.5)), {}, fact.lines);
+    const int label = drawText(nullptr, QRectF(0, 0, width, 100), fact.label, fontOf(10.5, QFont::Medium), {}, 1) + 1;
+    return label + (fact.faces.isEmpty() ? drawText(nullptr, QRectF(0, 0, width, 1000), fact.text, figures(fontOf(12.5)), {}, fact.lines)
+        : ((static_cast<int>(fact.faces.size()) * FACE_ROW) + 1));
 }
 
 void AboutPanel::paintFacts(QPainter &painter, const int) const
@@ -1314,6 +1356,24 @@ void AboutPanel::paintFacts(QPainter &painter, const int) const
                 return;
             const AboutFacts::Fact &fact = m_facts[i];
             y += drawText(&painter, QRectF(x, y, m_columnWidth, 100), fact.label, fontOf(10.5, QFont::Medium), ink.faint, 1) + 1;
+            if (!fact.faces.isEmpty())
+            {
+                y += 3;
+                for (int j = 0; j < std::min(fact.faces.size(), fact.spots.size()); ++j)
+                {
+                    const QString name = fact.text.mid(fact.spots[j].from, fact.spots[j].length);
+                    drawFace(painter, QRectF(x, y, FACE, FACE), name, fact.faces[j], (ink.strong.lightness() > 128));
+                    QFont font = fontOf(12.5);
+                    font.setUnderline((i == m_hovered) && (j == m_hoveredSpot));
+                    painter.setFont(font);
+                    painter.setPen(ink.strong);
+                    const QRect box {(x + FACE + 9), y, (m_columnWidth - FACE - 9), FACE};
+                    painter.drawText(box, (Qt::AlignLeft | Qt::AlignVCenter), QFontMetrics(font).elidedText(name, Qt::ElideRight, box.width()));
+                    y += FACE_ROW;
+                }
+                y += FACT_GAP - 2;
+                continue;
+            }
             QFont font = figures(fontOf(12.5));
             font.setUnderline(!fact.link.isEmpty() && (i == m_hovered));
             const bool isMarked = (i == m_hovered) && (m_hoveredSpot >= 0) && (m_hoveredSpot < fact.spots.size());
@@ -1421,6 +1481,13 @@ int AboutPanel::factAt(const QPoint &pos, int *spot) const
             {
                 const AboutFacts::Fact &fact = m_facts[i];
                 const int top = y + drawText(nullptr, QRectF(0, 0, m_columnWidth, 100), fact.label, fontOf(10.5, QFont::Medium), {}, 1) + 1;
+                if (!fact.faces.isEmpty())
+                {
+                    const int j = (pos.y() - top - 1) / FACE_ROW;
+                    if (spot && (pos.y() > top) && (j < std::min(fact.faces.size(), fact.spots.size())))
+                        *spot = j;
+                    return i;
+                }
                 for (int j = 0; spot && (j < fact.spots.size()); ++j)
                 {
                     QList<QRectF> places;
@@ -1514,7 +1581,7 @@ bool AboutPanel::eventFilter(QObject *watched, QEvent *event)
         int spot = -1;
         const int fact = factAt(m_factsView->toContent(help->pos()), &spot);
         bool isCut = false;
-        if (fact >= 0)
+        if ((fact >= 0) && m_facts[fact].faces.isEmpty())
             drawText(nullptr, QRectF(0, 0, m_columnWidth, 1000), m_facts[fact].text, figures(fontOf(12.5)), {}, m_facts[fact].lines, &isCut);
         QToolTip::showText(help->globalPos(), (isCut ? m_facts[fact].text : (spot >= 0) ? m_facts[fact].spots[spot].look.tip() : QString()), this);
         return true;
