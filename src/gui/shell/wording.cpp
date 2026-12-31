@@ -343,6 +343,16 @@ QString Wording::of(const char *context, const char *source)
     QString better = words().value(source);
     if (better.isEmpty())
         better = words().value(key.toUtf8());
+    // the same with a number behind it
+    for (const QString &number : {u" (0)"_s, u" (%1)"_s})
+    {
+        if (better.isEmpty() && key.endsWith(number))
+        {
+            better = words().value(key.chopped(number.size()).toUtf8());
+            if (!better.isEmpty())
+                better += number;
+        }
+    }
     if (better.isEmpty())
     {
         better = text;

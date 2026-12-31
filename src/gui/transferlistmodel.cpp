@@ -303,7 +303,7 @@ QString TransferListModel::displayValue(const BitTorrent::Torrent *torrent, cons
 
     const auto queuePositionString = [](const qint64 value) -> QString
     {
-        return (value >= 0) ? QString::number(value + 1) : u"*"_s;
+        return (value >= 0) ? QString::number(value + 1) : QString();
     };
 
     const auto lastActivityString = [hideValues](qint64 value) -> QString
