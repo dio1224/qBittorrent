@@ -43,12 +43,14 @@
 #include "base/bittorrent/infohash.h"
 #include "base/path.h"
 #include "base/settingvalue.h"
+#include "gui/search/morefrom.h"
 
 class QJsonArray;
 class QProcess;
 class QTimer;
 
 class AddTorrentManager;
+class PageFinder;
 class Sample;
 
 namespace BitTorrent
@@ -92,7 +94,7 @@ public:
     void setEnabled(bool enabled);
     bool isArtworkEnabled() const;
     void setArtworkEnabled(bool enabled);
-    // Of search results whose page has none: a few from the file itself
+    // Of search results: a few from the video itself
     bool areSearchStillsEnabled() const;
     void setSearchStillsEnabled(bool enabled);
 
@@ -109,15 +111,37 @@ public:
     void setPage(const QString &page, const QJsonArray &pictures);
     // The page as the browser shows it, so nothing has to be asked of its site
     void readGiven(const QString &page, const QString &html);
-    void addStill(const QString &page, const Path &file);
+    // All of the page's stills, in this order
+    void setStills(const QString &page, const QList<Path> &files);
     Path stillFolder() const;
+    // Their search is gone. What was saved of their pictures goes as well, unless a download shows it
+    void forgetPages(const QStringList &pages);
 
     // ---- Downloads
 
-    void comesFrom(const QString &source, const QString &page);
+    // With: what else the search knew, see SearchJobWidget::comesWith()
+    void comesFrom(const QString &source, const QString &page, const QJsonObject &with = {});
     void setPageOf(BitTorrent::Torrent *torrent, const QString &page);
     QList<Picture> ofTorrent(const BitTorrent::TorrentID &id) const;
     bool isMusic(const BitTorrent::TorrentID &id) const;
+    QString pageOf(const BitTorrent::TorrentID &id) const;
+    QList<MoreFrom::Uploader> uploadersOf(const BitTorrent::TorrentID &id) const;
+    // Somebody asked for them: right away, and other ones than those that are there
+    void makeStillsOf(BitTorrent::Torrent *torrent);
+    static bool canMakeStills(const BitTorrent::Torrent *torrent);
+    static bool hasMedia(const BitTorrent::Torrent *torrent);       // something to play
+    static bool isVideoFile(const QString &name);
+    static bool isSoundFile(const QString &name);
+    bool isMakingStills(const BitTorrent::TorrentID &id) const;
+    // Its page with screenshots and details. When it isn't known, the search sites are asked
+    void lookUp(BitTorrent::Torrent *torrent);
+    bool isLookingUp(const BitTorrent::TorrentID &id) const;
+    // What of this is going on, or why it didn't work, for half a minute
+    QString doing(const BitTorrent::TorrentID &id) const;
+
+    // ---- What a download is, for Titles: the script knows that, too
+
+    void askAbout(const QString &key, const QString &name, const QString &kind, const QStringList &files);
 
     // ---- The pictures themselves
 
@@ -137,6 +161,8 @@ signals:
     void pictureReady(const QString &address);
     void bigReady(const QString &small);
     void switched();
+    // Nothing: nobody knows it. Not good: it couldn't be asked
+    void aboutKnown(const QString &key, const QJsonObject &about, bool isGood);
 
 private:
     struct Wanted
@@ -166,6 +192,30 @@ private:
         bool raised = false;
         int stillTries = 0;
         qint64 artworkAsked = 0;
+        QJsonObject with;
+    };
+
+    struct Origin
+    {
+        QString page;
+        QJsonObject with;
+    };
+
+    struct Note
+    {
+        QString text;
+        qint64 until = 0;           // 0: as long as it goes on
+    };
+
+    struct LookUp
+    {
+        QStringList pages;          // still to be read
+        QString page;               // that is being read
+        QString best;               // read, without pictures
+        PageFinder *finder = nullptr;
+        bool isSearched = false;
+        QString asks;               // wants to check for a robot first
+        QHash<QString, QJsonObject> uploaders;
     };
 
     explicit Pictures(AddTorrentManager *addTorrentManager, QObject *parent = nullptr);
@@ -184,7 +234,8 @@ private:
     void store(const QString &address, const QByteArray &data, const Path &file);
     void stored(const QString &address, bool isPicture);
     void tryBig(const QString &small);
-    void tidyUp();
+    QSet<QString> neededFiles() const;
+    void deleteUnused(const QSet<QString> &addresses);
 
     // downloads
     void consider(BitTorrent::Torrent *torrent);
@@ -192,6 +243,13 @@ private:
     bool takeOwn(BitTorrent::Torrent *torrent, TorrentPictures &entry);
     void takeCover(BitTorrent::Torrent *torrent);
     void makeStills();
+    void beginStills(BitTorrent::Torrent *torrent, bool isAsked);
+    void readNextPage(const BitTorrent::TorrentID &id);
+    void pageArrived(const QString &page);
+    void endLookUp(const BitTorrent::TorrentID &id, const QString &why);
+    void addUploader(TorrentPictures &entry, const QJsonObject &uploader) const;
+    void setNote(const BitTorrent::TorrentID &id, const QString &text, bool isOver = false);
+    void takeStills(const BitTorrent::TorrentID &id, TorrentPictures &entry);
     void askForArtwork(BitTorrent::Torrent *torrent, TorrentPictures &entry);
     void forget(const BitTorrent::TorrentID &id);
     bool hasOwn(const TorrentPictures &entry) const;
@@ -229,9 +287,14 @@ private:
     QHash<QString, QString> m_bigFound; // small address -> the address that worked
 
     QHash<BitTorrent::TorrentID, TorrentPictures> m_torrents;
-    QHash<QString, QString> m_sources;  // a link that was just added -> its page
+    QHash<QString, Origin> m_sources;   // a link that was just added
     QTimer *m_lookTimer = nullptr;
     QTimer *m_saveTimer = nullptr;
     QList<BitTorrent::TorrentID> m_stillQueue;
-    QPointer<Sample> m_stillMaker;
+    QHash<BitTorrent::TorrentID, Sample *> m_stillMakers;
+    QSet<BitTorrent::TorrentID> m_stillsAsked;  // of those
+    QHash<BitTorrent::TorrentID, LookUp> m_lookUps;
+    QObject m_lookUpAsk;                // wants their pages
+    QHash<BitTorrent::TorrentID, Note> m_notes;
+    QSet<QString> m_abouts;             // that are being asked about
 };

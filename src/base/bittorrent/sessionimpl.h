@@ -609,6 +609,9 @@ namespace BitTorrent
         void handleStateUpdateAlert(const lt::state_update_alert *alert);
         void handleMetadataReceivedAlert(const lt::metadata_received_alert *alert);
         void keepSources();
+        void hurry(lt::settings_pack &settings) const;
+        void letSleep(const SampleTorrent *sample);
+        void stayAwake(const Torrent *torrent);
         void handleReadPieceAlert(const lt::read_piece_alert *alert);
         void handleFileErrorAlert(const lt::file_error_alert *alert);
         void handleTorrentRemovedAlert(const lt::torrent_removed_alert *alert);
@@ -876,6 +879,13 @@ namespace BitTorrent
         QHash<TorrentID, lt::torrent_handle> m_downloadedMetadata;
         QList<SampleTorrent *> m_samples;
         bool m_isKeepingSources = false;
+        // Dio: stopped torrents that are only awake for a sample
+        struct Awake
+        {
+            int count = 0;
+            bool isManaged = false;
+        };
+        QHash<TorrentID, Awake> m_awake;
 
         QHash<TorrentID, TorrentImpl *> m_torrents;
         QHash<TorrentID, TorrentImpl *> m_hybridTorrentsByAltID;

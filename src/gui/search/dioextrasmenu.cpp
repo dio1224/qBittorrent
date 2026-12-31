@@ -40,6 +40,7 @@
 #include <QVBoxLayout>
 #include <QCoreApplication>
 #include <QFile>
+#include <QFileDialog>
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QMenu>
@@ -54,6 +55,7 @@
 #include "base/search/searchpluginmanager.h"
 #include "base/settingsstorage.h"
 #include "base/utils/foreignapps.h"
+#include "naslibrary.h"
 #include "plexlibrary.h"
 #include "searchsynonyms.h"
 
@@ -129,6 +131,28 @@ QMenu *DioExtrasMenu::create(QWidget *parent, const std::function<void ()> &onSe
         {
             plexMenu->addAction(QObject::tr("Connect to Plex..."), parent, [parent]() { PlexLibrary::instance()->connectAccount(parent); });
         }
+    });
+
+    // The movies and shows on the NAS count as well
+    QMenu *nasMenu = menu->addMenu(QObject::tr("NAS library"));
+    QObject::connect(nasMenu, &QMenu::aboutToShow, nasMenu, [nasMenu, parent]()
+    {
+        nasMenu->clear();
+        NasLibrary *nas = NasLibrary::instance();
+        nasMenu->addAction(nas->statusText())->setEnabled(false);
+        const QStringList folders = nas->folders();
+        for (const QString &folder : folders)
+            nasMenu->addAction(nas->isOwnChoice() ? folder : QObject::tr("%1 (from Mediawright)").arg(folder))->setEnabled(false);
+        nasMenu->addSeparator();
+        nasMenu->addAction(QObject::tr("Refresh now"), nas, &NasLibrary::refresh)->setEnabled(!folders.isEmpty() && !nas->isReading());
+        nasMenu->addAction(QObject::tr("Add a folder..."), parent, [parent, folders]()
+        {
+            const QString folder = QFileDialog::getExistingDirectory(parent, QObject::tr("A folder with movies or shows"), folders.value(0, u"/Volumes"_s));
+            if (!folder.isEmpty() && !folders.contains(folder))
+                NasLibrary::instance()->setFolders(folders + QStringList {folder});
+        });
+        if (nas->isOwnChoice())
+            nasMenu->addAction(QObject::tr("Use Mediawright's folders again"), nas, []() { NasLibrary::instance()->setFolders({}); });
     });
     menu->addSeparator();
     menu->addAction(QObject::tr("Set up Cloudflare helper..."), parent, [parent]() { setUpHelper(parent); });

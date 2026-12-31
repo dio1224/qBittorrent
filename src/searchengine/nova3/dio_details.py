@@ -1,4 +1,4 @@
-# VERSION: 1.14
+# VERSION: 1.15
 # Dio's build: reads a torrent's own page (description, MediaInfo, file list) and reports
 # quality details the name doesn't show, such as Dolby Vision or Atmos, and the page's pictures.
 #
@@ -16,6 +16,7 @@
 #   {"do": "page", "url": U}               the same as above, with "do": "page"
 #   {"do": "full", "small": S, "via": U}   the full picture on a picture host's page: "big"
 #   {"do": "art", "key": K, "name": N, "audio": false, "files": [...]}    matched artwork (dio_artwork.py)
+#   {"do": "about", "key": K, "name": N, "kind": "video", "files": [...]}  what it is: "about" (dio_titles.py)
 # This way only ever makes plain requests. A site that wants to check for a robot answers "check": true and isn't
 # asked again; one that says "too many" answers "later": seconds.
 
@@ -527,7 +528,34 @@ def read(url, get):
     magnet = only_magnet(raw)
     if magnet:
         info["magnet"] = magnet
+    name, link = uploader(url, source, raw)
+    if name:
+        info.update({"uploader": name, "uploaderUrl": link})
     return info
+
+
+UPLOADER = re.compile(r"(?:uploaded\s*by|uploader|submitter|submitted\s*by|posted\s*by|added\s*by)\s*:?\s*(?:</?(?!a\b)\w+[^>]*>\s*|&nbsp;\s*){0,8}"
+                      r"(?:<a\b[^>]*?\bhref\s*=\s*[\"'](?P<link>[^\"']+)[\"'][^>]*>(?P<name>.*?)</a>|(?P<text>[\w.\-]{2,40})\s*<)", re.I | re.S)
+
+
+def uploader(url, source, raw):
+    """Who put it there, and the page with everything of theirs, as far as this page says so."""
+    host = (urllib.parse.urlparse(source).hostname or "").lower()
+    name, link = "", ""
+    if host.endswith("apibay.org"):
+        try:
+            name = str(json.loads(raw).get("username") or "")
+        except (ValueError, AttributeError):
+            name = ""
+        link = "https://thepiratebay.org/search.php?q=user:" + urllib.parse.quote(name) if name else ""
+    elif not raw.lstrip().startswith("{"):
+        m = UPLOADER.search(raw)
+        if m:
+            name = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", m.group("name") or m.group("text") or "")).split())
+            link = urllib.parse.urljoin(url, html.unescape(m.group("link"))) if m.group("link") else ""
+    if not name or len(name) > 60 or "@" in name or name.lower() in ("anonymous", "anon", "unknown", "guest", "n/a", "none", "by", "on"):
+        return "", ""
+    return name, link if link.startswith("http") else ""
 
 
 def only_magnet(raw):
@@ -642,6 +670,11 @@ def serve_one(asked):
             import dio_artwork
             found = dio_artwork.match(asked.get("name", ""), bool(asked.get("audio")), asked.get("files") or [])
             answer.update(found or {}, ok=bool(found))
+        elif what == "about":
+            answer["key"] = asked["key"]
+            import dio_titles
+            found = dio_titles.about(asked.get("name", ""), asked.get("files") or [], asked.get("kind", ""))
+            answer.update({"about": found or {}, "ok": bool(found)})
     except Asks:
         answer["check"] = True
     except Later as e:

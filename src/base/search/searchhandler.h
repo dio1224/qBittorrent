@@ -50,6 +50,8 @@ struct SearchResult
     QString siteUrl;
     QString descrLink;
     QDateTime pubDate;
+    QString uploader;       // when the site's list says who it is
+    QString uploaderUrl;    // the page with all of theirs
 };
 
 // How one site did in one search (Dio's build: reported by nova2.py)
@@ -72,7 +74,7 @@ class SearchHandler : public QObject
     friend class SearchPluginManager;
 
     SearchHandler(const QString &pattern, const QString &category
-                  , const QStringList &usedPlugins, SearchPluginManager *manager);
+                  , const QStringList &usedPlugins, SearchPluginManager *manager, bool isPlain = false);
 
 public:
     bool isActive() const;

@@ -387,12 +387,33 @@ SearchDownloadHandler *SearchPluginManager::downloadTorrent(const QString &plugi
     return new SearchDownloadHandler(pluginName, url, this);
 }
 
-SearchHandler *SearchPluginManager::startSearch(const QString &pattern, const QString &category, const QStringList &usedPlugins)
+SearchHandler *SearchPluginManager::startSearch(const QString &pattern, const QString &category, const QStringList &usedPlugins, const bool isPlain)
 {
     // No search pattern entered
     Q_ASSERT(!pattern.isEmpty());
 
-    return new SearchHandler(pattern, category, usedPlugins, this);
+    return new SearchHandler(pattern, category, usedPlugins, this, isPlain);
+}
+
+QByteArray SearchPluginManager::pluginSource(const QString &name) const
+{
+    const auto iter = m_sources.constFind(name);
+    if (iter != m_sources.cend())
+        return *iter;
+    QFile file {pluginPath(name).data()};
+    return m_sources[name] = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+bool SearchPluginManager::usesHelper(const QString &pluginName) const
+{
+    const QByteArray source = pluginSource(pluginName);
+    return source.contains("cfpass") || source.contains("qbt-cf");
+}
+
+bool SearchPluginManager::hasUserLists(const QString &pluginName) const
+{
+    // see _list_user() in nova2.py
+    return (pluginName == u"piratebay") || (pluginName == u"nyaasi") || pluginSource(pluginName).contains("def search_user(");
 }
 
 QProcessEnvironment SearchPluginManager::proxyEnvironment() const
@@ -583,6 +604,7 @@ void SearchPluginManager::updateNova()
     updateFile(Path(u"socks.py"_s));
     updateFile(Path(u"dio_details.py"_s));  // Dio's build: "Look up details" on search results, and their pictures
     updateFile(Path(u"dio_artwork.py"_s));
+    updateFile(Path(u"dio_titles.py"_s));
 
     // Dio's bundled plugins and Cloudflare helper
     DioExtras::syncBundledFiles(enginePath / Path(u"engines"_s));
@@ -590,6 +612,7 @@ void SearchPluginManager::updateNova()
 
 void SearchPluginManager::update()
 {
+    m_sources.clear();
     QProcess nova;
     nova.setProcessEnvironment(proxyEnvironment());
 #ifdef Q_OS_UNIX

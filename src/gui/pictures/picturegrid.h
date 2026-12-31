@@ -40,6 +40,7 @@
 #include <QString>
 
 #include "picturelist.h"
+#include "pictureswipe.h"
 
 // Dio: the rows of a list as pictures: in a grid, in groups when that's wanted, or in one strip
 class PictureGrid final : public QAbstractItemView
@@ -57,8 +58,6 @@ public:
         QIcon mark;                 // in front of the detail
         PictureRow::Kind kind = PictureRow::Kind::Other;
         double progress = -1;       // 0 to 1; at 1 there is no bar
-        bool isResting = false;
-        QColor color;               // of the bar
         bool isDone = false;        // seen to already, so it stands back
     };
 
@@ -153,6 +152,8 @@ private:
     void paintTile(QPainter *painter, int row, const QRect &rect) const;
     void paintHeadline(QPainter *painter, const Block &block, int y, bool isFloating) const;
     void hover(int row, int picture);
+    PictureSwipe::On under(const QPoint &pos) const;
+    int shownOf(int row, const PictureList::Entry &entry) const;
     QFont titleFont() const;
     QFont detailFont() const;
 

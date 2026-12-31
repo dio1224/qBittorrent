@@ -71,6 +71,7 @@
 #include "base/search/searchhandler.h"
 #include "base/search/searchpluginmanager.h"
 #include "base/settingsstorage.h"
+#include "base/utils/compare.h"
 #include "base/utils/foreignapps.h"
 #include "base/utils/misc.h"
 #include "gui/desktopintegration.h"
@@ -85,6 +86,7 @@
 #include "gui/pictures/sample.h"
 #include "gui/uithememanager.h"
 #include "dioextrasmenu.h"
+#include "listing.h"
 #include "plexlibrary.h"
 #include "searchfilterbuilder.h"
 #include "searchsynonyms.h"
@@ -97,10 +99,21 @@ namespace
     // The last multi-column sort used, so new tabs open sorted the same way
     const QString SORT_KEYS_KEY = u"Search/Dio/SortKeys"_s;
 
+    // The columns that can be limited to some of their values, like in a spreadsheet
+    const QList<int> VALUE_COLUMNS
+    {
+        SearchSortModel::RESOLUTION, SearchSortModel::HDR_FORMAT, SearchSortModel::SOURCE, SearchSortModel::AUDIO,
+        SearchSortModel::CODEC, SearchSortModel::IN_PLEX, SearchSortModel::WARNING, SearchSortModel::ENGINE_NAME,
+        SearchSortModel::USER, SearchSortModel::TITLE, SearchSortModel::SEASON, SearchSortModel::EPISODE,
+        SearchSortModel::YEAR, SearchSortModel::ARTIST
+    };
+    const qsizetype MOST_VALUES = 60;
+
     bool isTextColumn(const int column)
     {
         return (column == SearchSortModel::NAME) || (column == SearchSortModel::ENGINE_NAME)
-            || (column == SearchSortModel::ENGINE_URL) || (column == SearchSortModel::CODEC);
+            || (column == SearchSortModel::ENGINE_URL) || (column == SearchSortModel::CODEC)
+            || (column == SearchSortModel::USER) || (column == SearchSortModel::TITLE) || (column == SearchSortModel::ARTIST);
     }
 
     // What the two directions mean for a column, in words
@@ -109,7 +122,7 @@ namespace
         const bool asc = (order == Qt::AscendingOrder);
         if (isTextColumn(column))
             return asc ? SearchJobWidget::tr("A to Z") : SearchJobWidget::tr("Z to A");
-        if (column == SearchSortModel::PUB_DATE)
+        if ((column == SearchSortModel::PUB_DATE) || (column == SearchSortModel::YEAR))
             return asc ? SearchJobWidget::tr("Oldest first") : SearchJobWidget::tr("Newest first");
         if ((column == SearchSortModel::SIZE) || (column == SearchSortModel::SEEDS) || (column == SearchSortModel::LEECHES))
             return asc ? SearchJobWidget::tr("Smallest to largest") : SearchJobWidget::tr("Largest to smallest");
@@ -117,6 +130,12 @@ namespace
     }
 
     // Excel-style "Sort" dialog: Sort by, Then by, Then by...
+    QList<SearchJobWidget *> &openTabs()
+    {
+        static QList<SearchJobWidget *> tabs;
+        return tabs;
+    }
+
     class SortDialog final : public QDialog
     {
     public:
@@ -328,79 +347,10 @@ namespace
             && result.descrLink.contains(u"Jackett", Qt::CaseInsensitive);
     }
 
-    // "Blacked.23.05.13.Molly-Little [XC]" -> "blacked 23 05 13 molly little xc"
-    QString normalizedName(const QString &name)
-    {
-        QString out;
-        out.reserve(name.size());
-        bool pendingSpace = false;
-        for (const QChar c : name)
-        {
-            if (c.isLetterOrNumber())
-            {
-                if (pendingSpace && !out.isEmpty())
-                    out.append(u' ');
-                out.append(c.toLower());
-                pendingSpace = false;
-            }
-            else
-            {
-                pendingSpace = true;
-            }
-        }
-        return out;
-    }
-
-    QString base32ToHex(const QString &base32)
-    {
-        const QString alphabet = u"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"_s;
-        QByteArray bytes;
-        quint64 buffer = 0;
-        int bits = 0;
-        for (const QChar c : base32.toUpper())
-        {
-            const qsizetype value = alphabet.indexOf(c);
-            if (value < 0)
-                return {};
-            buffer = (buffer << 5) | static_cast<quint64>(value);
-            bits += 5;
-            if (bits >= 8)
-            {
-                bits -= 8;
-                bytes.append(static_cast<char>((buffer >> bits) & 0xFF));
-            }
-        }
-        return (bytes.size() == 20) ? QString::fromLatin1(bytes.toHex()) : QString();
-    }
-
-    // Info hash from a magnet link, or a 40-character hash inside a download URL
-    QString infoHashOf(const QString &url)
-    {
-        static const QRegularExpression btihRegex {u"btih:([0-9A-Za-z]{32,40})"_s, QRegularExpression::CaseInsensitiveOption};
-        if (const QRegularExpressionMatch match = btihRegex.match(url); match.hasMatch())
-        {
-            const QString hash = match.captured(1);
-            if (hash.size() == 40)
-                return hash.toLower();
-            if (hash.size() == 32)
-                return base32ToHex(hash);
-        }
-
-        static const QRegularExpression hexRegex {u"(?<![0-9A-Fa-f])[0-9A-Fa-f]{40}(?![0-9A-Fa-f])"_s};
-        if (const QRegularExpressionMatch match = hexRegex.match(url); match.hasMatch())
-            return match.captured(0).toLower();
-        return {};
-    }
-
-    bool sizesClose(const qlonglong a, const qlonglong b, const double tolerance)
-    {
-        if ((a <= 0) || (b <= 0))
-            return false;
-        return static_cast<double>(std::abs(a - b)) <= (tolerance * static_cast<double>(std::max(a, b)));
-    }
     enum DataRole
     {
-        LinkVisitedRole = Qt::UserRole + 100
+        LinkVisitedRole = Qt::UserRole + 100,
+        PhraseRole
     };
 
     QColor visitedRowColor()
@@ -480,6 +430,9 @@ namespace
     };
 }
 
+using Listing::infoHashOf;
+using Listing::normalizedName;
+using Listing::sizesClose;
 using Utils::Misc::SizeUnit;
 using namespace std::chrono_literals;
 
@@ -492,6 +445,7 @@ SearchJobWidget::SearchJobWidget(const QString &id, IGUIApplication *app, QWidge
     , m_storeViewerWidth {u"Dio/SearchViewerWidth"_s}
 {
     m_ui->setupUi(this);
+    openTabs().append(this);
 
     loadSettings();
 
@@ -517,6 +471,13 @@ SearchJobWidget::SearchJobWidget(const QString &id, IGUIApplication *app, QWidge
     m_searchListModel->setHeaderData(SearchSortModel::CODEC, Qt::Horizontal, tr("Codec"));
     m_searchListModel->setHeaderData(SearchSortModel::IN_PLEX, Qt::Horizontal, tr("Ownership"));
     m_searchListModel->setHeaderData(SearchSortModel::WARNING, Qt::Horizontal, tr("Warning"));
+    m_searchListModel->setHeaderData(SearchSortModel::USER, Qt::Horizontal, tr("User"));
+    m_searchListModel->setHeaderData(SearchSortModel::TITLE, Qt::Horizontal, tr("Title"));
+    m_searchListModel->setHeaderData(SearchSortModel::SEASON, Qt::Horizontal, tr("Season"));
+    m_searchListModel->setHeaderData(SearchSortModel::EPISODE, Qt::Horizontal, tr("Episode"));
+    m_searchListModel->setHeaderData(SearchSortModel::YEAR, Qt::Horizontal, tr("Year"));
+    m_searchListModel->setHeaderData(SearchSortModel::ARTIST, Qt::Horizontal, tr("Artist or Author"));
+    m_searchListModel->setHeaderData(SearchSortModel::USER, Qt::Horizontal, tr("The group that released it, and who uploaded it to the site"), Qt::ToolTipRole);
     for (int column = 0; column < SearchSortModel::NB_SEARCH_COLUMNS; ++column)
         m_columnTitles.insert(column, m_searchListModel->headerData(column, Qt::Horizontal, Qt::DisplayRole).toString());
     // Set columns text alignment
@@ -539,6 +500,7 @@ SearchJobWidget::SearchJobWidget(const QString &id, IGUIApplication *app, QWidge
     m_ui->resultsBrowser->hideColumn(SearchSortModel::DL_LINK); // Hide url column
     m_ui->resultsBrowser->hideColumn(SearchSortModel::DESC_LINK);
     placeQualityColumns();
+    placeNameColumns();
 
     m_ui->resultsBrowser->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_ui->resultsBrowser->setRootIsDecorated(false);
@@ -655,8 +617,6 @@ SearchJobWidget::SearchJobWidget(const QString &id, IGUIApplication *app, QWidge
 
     connect(PlexLibrary::instance(), &PlexLibrary::indexChanged, this, &SearchJobWidget::updateAllPlexColumns);
 
-
-
     connect(m_ui->filterMode, qOverload<int>(&QComboBox::currentIndexChanged), this, &SearchJobWidget::updateNameFilter);
     connect(m_ui->minSeeds, &QAbstractSpinBox::editingFinished, this, &SearchJobWidget::updateSeedsFilter);
     connect(m_ui->minSeeds, qOverload<int>(&QSpinBox::valueChanged), this, &SearchJobWidget::updateSeedsFilter);
@@ -682,6 +642,7 @@ SearchJobWidget::SearchJobWidget(const QString &id, const QString &searchPattern
 {
     m_searchPattern = searchPattern;
     m_proxyModel->setNameFilter(m_searchPattern);
+    setOnlyFrom(MoreFrom::fromPattern(searchPattern));
 
     appendSearchResults(searchResults);
 }
@@ -700,7 +661,8 @@ SearchJobWidget::~SearchJobWidget()
     }
     m_searchHandlers.clear();
     m_pendingQueries.clear();
-    delete m_stillMaker.data();
+    openTabs().removeOne(this);
+    forgetPictures();
     delete m_viewer;
     m_ui->resultsBrowser->removeEventFilter(this);
 
@@ -780,8 +742,28 @@ LineEdit *SearchJobWidget::lineEditSearchResultsFilter() const
     return m_lineEditSearchResultsFilter;
 }
 
+void SearchJobWidget::setOnlyFrom(const MoreFrom &more)
+{
+    m_onlyFrom = more;
+    m_proxyModel->setUserFilter(more.user, more.subject);
+    // what's typed says who it is, too, and that isn't part of any name
+    m_proxyModel->setNameFilter(more.isEmpty() ? m_searchPattern : more.subject);
+}
+
+MoreFrom SearchJobWidget::onlyFrom() const
+{
+    return m_onlyFrom;
+}
+
+QList<std::pair<QString, MoreFrom>> SearchJobWidget::moreOf(const int row) const
+{
+    if ((row < 0) || (row >= m_rowInfo.size()))
+        return {};
+    return MoreFrom::choices(m_rowInfo.at(row).release.names, m_rowInfo.at(row).uploaders);
+}
+
 void SearchJobWidget::runSearches(const QString &pattern, const QStringList &queries
-        , const QString &category, const QStringList &plugins)
+        , const QString &category, const QStringList &plugins, const QHash<QString, QStringList> &sitesOf)
 {
     // stop whatever this tab was running
     m_pendingQueries.clear();
@@ -799,8 +781,9 @@ void SearchJobWidget::runSearches(const QString &pattern, const QStringList &que
     Pictures::instance()->startAfresh();
 
     m_searchPattern = pattern;
-    m_proxyModel->setNameFilter(m_searchPattern);
+    setOnlyFrom(m_onlyFrom);
 
+    m_sitesOf = sitesOf;
     m_queries = queries.isEmpty() ? QStringList {pattern} : queries;
     m_pendingQueries = m_queries;
     m_category = category;
@@ -816,6 +799,8 @@ void SearchJobWidget::runSearches(const QString &pattern, const QStringList &que
     updateResultsCount();
     setStatus(Status::Ongoing);
     startPendingSearches();
+    if (m_searchHandlers.isEmpty())
+        setStatus(Status::NoResults);
 }
 
 void SearchJobWidget::startPendingSearches()
@@ -824,7 +809,13 @@ void SearchJobWidget::startPendingSearches()
     const int maxRunning = 3;
     while (!m_searchCancelled && !m_pendingQueries.isEmpty() && (m_searchHandlers.size() < maxRunning))
     {
-        SearchHandler *handler = SearchPluginManager::instance()->startSearch(m_pendingQueries.takeFirst(), m_category, m_plugins);
+        const QString query = m_pendingQueries.takeFirst();
+        QStringList plugins = m_plugins;
+        if (const auto iter = m_sitesOf.constFind(query); iter != m_sitesOf.cend())
+            plugins.removeIf([&iter](const QString &plugin) { return !iter->contains(plugin); });
+        if (plugins.isEmpty())
+            continue;
+        SearchHandler *handler = SearchPluginManager::instance()->startSearch(query, m_category, plugins);
         handler->setParent(this);
         m_searchHandlers.append(handler);
         connect(handler, &SearchHandler::newSearchResults, this, &SearchJobWidget::appendSearchResults);
@@ -987,11 +978,13 @@ void SearchJobWidget::downloadTorrent(const QModelIndex &rowIndex, const AddTorr
                 m_proxyModel->index(rowIndex.row(), SearchSortModel::DL_LINK)).toString();
     const QString engineName = m_proxyModel->data(
                 m_proxyModel->index(rowIndex.row(), SearchSortModel::ENGINE_NAME), SearchSortModel::UnderlyingDataRole).toString();
-    const QString page = bestPage(m_proxyModel->mapToSource(rowIndex).row());
+    const int row = m_proxyModel->mapToSource(rowIndex).row();
+    const QString page = bestPage(row);
+    const QJsonObject with = comesWith(row);
 
     if (torrentUrl.startsWith(u"magnet:", Qt::CaseInsensitive))
     {
-        Pictures::instance()->comesFrom(torrentUrl, page);
+        Pictures::instance()->comesFrom(torrentUrl, page, with);
         addTorrentToSession(torrentUrl, option);
     }
     else
@@ -1000,9 +993,9 @@ void SearchJobWidget::downloadTorrent(const QModelIndex &rowIndex, const AddTorr
         connect(downloadHandler, &SearchDownloadHandler::picturesFound, Pictures::instance()
             , [page](const QJsonArray &pictures) { Pictures::instance()->setPage(page, pictures); });
         connect(downloadHandler, &SearchDownloadHandler::downloadFinished, this
-            , [this, downloadHandler, option, page](const QString &source, [[maybe_unused]] const QString &errorMessage)
+            , [this, downloadHandler, option, page, with](const QString &source, [[maybe_unused]] const QString &errorMessage)
         {
-            Pictures::instance()->comesFrom(source, page);
+            Pictures::instance()->comesFrom(source, page, with);
             addTorrentToSession(source, option);
             downloadHandler->deleteLater();
         });
@@ -1166,8 +1159,23 @@ void SearchJobWidget::contextMenuEvent(QContextMenuEvent *event)
     QAction *stillsAction = menu->addAction(UIThemeManager::instance()->getIcon(u"view-preview"_s), tr("Get stills from the file")
         , this, [this] { makeStills(currentRow()); });
     stillsAction->setToolTip(tr("Loads just enough of the video for six pictures of it"));
-    stillsAction->setEnabled(canPlay && !m_stillMaker);
+    stillsAction->setEnabled(canPlay && !ResultStills::instance()->isAskedFor(m_rowInfo.at(currentRow()).pages.value(0)));
     menu->setToolTipsVisible(true);
+    if (const int row = currentRow(); row >= 0)
+    {
+        const RowInfo &info = m_rowInfo.at(row);
+        QMenu *moreMenu = menu->addMenu(UIThemeManager::instance()->getIcon(u"peers"_s), tr("More From"));
+        MoreFrom::fillMenu(moreMenu, info.release.names, info.uploaders, [this](const MoreFrom &more) { emit moreRequested(more); });
+        if (info.uploaders.isEmpty())
+        {
+            const bool hasPage = std::ranges::any_of(info.pages, isWebPage);
+            const bool isRead = std::ranges::any_of(info.pages, [](const QString &page) { return Pictures::instance()->pageState(page) == Pictures::Page::Read; });
+            if (!moreMenu->isEmpty())
+                moreMenu->addSeparator();
+            QAction *who = moreMenu->addAction((hasPage && isRead) ? tr("Its Page Doesn't Say Who Uploaded It") : tr("Find Out Who Uploaded It"), this, [this, row] { findUploader(row); });
+            who->setEnabled(hasPage && !isRead && m_uploaderWanted.isEmpty());
+        }
+    }
 
     QMenu *copySubMenu = menu->addMenu(
         UIThemeManager::instance()->getIcon(u"edit-copy"_s), tr("Copy"));
@@ -1223,41 +1231,8 @@ void SearchJobWidget::displayColumnHeaderMenu(const QPoint &pos)
 
     // Spreadsheet-style filter for the column that was clicked: show only some of its values
     const int column = header()->logicalIndexAt(pos);
-    const QList<int> valueColumns
+    if (VALUE_COLUMNS.contains(column))
     {
-        SearchSortModel::RESOLUTION, SearchSortModel::HDR_FORMAT, SearchSortModel::SOURCE, SearchSortModel::AUDIO,
-        SearchSortModel::CODEC, SearchSortModel::IN_PLEX, SearchSortModel::WARNING, SearchSortModel::ENGINE_NAME
-    };
-    if (valueColumns.contains(column))
-    {
-        // every value in the column, with how many rows have it
-        // counted over the rows the other filters let through, like a spreadsheet does
-        QHash<QString, int> counts;
-        for (int row = 0; row < m_searchListModel->rowCount(); ++row)
-        {
-            if (!m_proxyModel->acceptsRowIgnoringColumn(row, column))
-                continue;
-            if (column == SearchSortModel::ENGINE_NAME)
-            {
-                const QStringList sites = m_searchListModel->index(row, column).data(SearchSortModel::SourcesRole).toStringList();
-                for (const QString &site : (sites.isEmpty() ? QStringList {SearchSortModel::filterValue(m_searchListModel, row, column)} : sites))
-                    ++counts[site];
-            }
-            else
-            {
-                ++counts[SearchSortModel::filterValue(m_searchListModel, row, column)];
-            }
-        }
-        for (const QString &value : m_proxyModel->columnValueFilter(column))
-            counts.insert(value, counts.value(value));
-        QStringList values = counts.keys();
-        std::sort(values.begin(), values.end(), [&counts](const QString &a, const QString &b)
-        {
-            if (a.isEmpty() != b.isEmpty())
-                return b.isEmpty();  // blanks last
-            return (counts.value(a) != counts.value(b)) ? (counts.value(a) > counts.value(b)) : (a < b);
-        });
-
         const QSet<QString> current = m_proxyModel->columnValueFilter(column);
         menu->addSection(tr("Show only (%1)").arg(m_columnTitles.value(column)));
         QAction *allAction = menu->addAction(tr("All"), this, [this, column]()
@@ -1268,10 +1243,10 @@ void SearchJobWidget::displayColumnHeaderMenu(const QPoint &pos)
         });
         allAction->setCheckable(true);
         allAction->setChecked(current.isEmpty());
-        for (const QString &value : asConst(values))
+        for (const auto &[value, count] : valuesOf(column))
         {
-            const QString label = (value.isEmpty() ? tr("(blank)") : value) + u"  (%1)"_s.arg(counts.value(value));
-            QAction *action = menu->addAction(label, this, [this, column, value]()
+            const QString label = (value.isEmpty() ? tr("(blank)") : QString(value).replace(u'&', u"&&"_s)) + u"  (%1)"_s.arg(count);
+            QAction *action = menu->addAction(label, this, [this, column, value = value]()
             {
                 QSet<QString> selected = m_proxyModel->columnValueFilter(column);
                 if (selected.contains(value))
@@ -1298,7 +1273,7 @@ void SearchJobWidget::displayColumnHeaderMenu(const QPoint &pos)
         menu->addSeparator();
     }
 
-    QMenu *columnsMenu = valueColumns.contains(column) ? menu->addMenu(tr("Columns")) : menu;
+    QMenu *columnsMenu = VALUE_COLUMNS.contains(column) ? menu->addMenu(tr("Columns")) : menu;
     columnsMenu->setTitle(tr("Column visibility"));
     for (int i = 0; i < SearchSortModel::NB_SEARCH_COLUMNS; ++i)
     {
@@ -1515,13 +1490,18 @@ void SearchJobWidget::addResultRow(const SearchResult &result, const QString &no
     if (normName.size() >= MIN_MERGE_NAME_LENGTH)
         m_rowsByNameKey[normName.left(NAME_KEY_LENGTH)].append(row);
 
+    m_rowInfo[row].siteOfPage.insert(result.descrLink, result.engineName);
+    addUploader(row, {.name = result.uploader, .page = result.uploaderUrl, .site = result.engineName});
+
+    updateNameColumns(row);
+    updateUserColumn(row);
     updateQualityColumns(row);
     checkSameNameSizes(row);
     updateWarningColumn(row);
     updatePlexColumn(row);
     // its page may have been read for another tab
     if (const QJsonObject details = Pictures::instance()->pageDetails(result.descrLink); !details.isEmpty() && (m_rowsByPage.value(result.descrLink).size() == 1))
-        addDetails(row, details);
+        addDetails(row, details, result.descrLink);
 }
 
 int SearchJobWidget::findDuplicateRow(const QString &normName, const QString &infoHash, const qlonglong size) const
@@ -1600,6 +1580,8 @@ void SearchJobWidget::mergeIntoRow(const int row, const SearchResult &result, co
 
     if (isWebPage(result.descrLink))
         rememberPage(row, result.descrLink, (result.nbSeeders > info.seeds));
+    info.siteOfPage.insert(result.descrLink, result.engineName);
+    const bool isUserNew = addUploader(row, {.name = result.uploader, .page = result.uploaderUrl, .site = result.engineName});
 
     // the best-seeded listing is the one used for downloading
     if (result.nbSeeders > info.seeds)
@@ -1623,9 +1605,12 @@ void SearchJobWidget::mergeIntoRow(const int row, const SearchResult &result, co
     updateSourcesDisplay(row);
     if (nameChanged)
     {
+        updateNameColumns(row);
         updateQualityColumns(row);
         updatePlexColumn(row);
     }
+    if (nameChanged || isUserNew)
+        updateUserColumn(row);
     updateWarningColumn(row);
 }
 
@@ -1682,6 +1667,161 @@ void SearchJobWidget::updateQualityColumns(const int row)
     setCell(row, SearchSortModel::SOURCE, release.sourceText, release.source, tip(SearchSortModel::SOURCE));
     setCell(row, SearchSortModel::AUDIO, release.audioText, release.audio, tip(SearchSortModel::AUDIO));
     setCell(row, SearchSortModel::CODEC, release.codec, release.codec, tip(SearchSortModel::CODEC));
+}
+
+// What the name says it is
+void SearchJobWidget::updateNameColumns(const int row)
+{
+    const ReleaseInfo::Names &names = m_rowInfo.at(row).release.names;
+    QString title = names.wholeTitle();
+    if (!title.isEmpty())
+    {
+        // so "Game of Thrones" and "GAME OF THRONES" aren't two
+        QString &known = m_titles[normalizeTitle(title)];
+        if (known.isEmpty())
+            known = title;
+        title = known;
+    }
+    const auto place = [](const int first, const int last) { return first + (std::max(last, first) / 10'000.0); };
+    setCell(row, SearchSortModel::TITLE, title, title);
+    setCell(row, SearchSortModel::SEASON, names.seasonText(), ((names.season >= 0) ? QVariant(place(names.season, names.lastSeason)) : QVariant()));
+    // a whole season has them all
+    const bool isPack = (names.season >= 0) && (names.episode < 0);
+    setCell(row, SearchSortModel::EPISODE, (isPack ? tr("All", "i.e: all episodes") : names.episodeText())
+        , (isPack ? QVariant(0.0) : ((names.episode >= 0) ? QVariant(place(names.episode, names.lastEpisode)) : QVariant())));
+    setCell(row, SearchSortModel::YEAR, ((names.year > 0) ? QString::number(names.year) : QString()), ((names.year > 0) ? QVariant(names.year) : QVariant()));
+    setCell(row, SearchSortModel::ARTIST, names.artist, names.artist);
+}
+
+// Who it's from: the group in its name, and whoever put it on the site
+void SearchJobWidget::updateUserColumn(const int row)
+{
+    const RowInfo &info = m_rowInfo.at(row);
+    QStringList users;
+    QStringList tip;
+    if (const QString group = info.release.names.group; !group.isEmpty())
+    {
+        users.append(group);
+        tip.append(tr("Released by %1").arg(group));
+    }
+    for (const MoreFrom::Uploader &uploader : info.uploaders)
+    {
+        if (!users.contains(uploader.name, Qt::CaseInsensitive))
+            users.append(uploader.name);
+        tip.append(tr("Uploaded to %1 by %2").arg(SearchPluginManager::instance()->pluginFullName(uploader.site), uploader.name));
+    }
+    QString display = users.mid(0, 2).join(u" \u00B7 "_s);
+    if (users.size() > 2)
+        display = tr("%1 +%2").arg(display).arg(users.size() - 2);
+    setCell(row, SearchSortModel::USER, display, display, tip.join(u'\n'));
+    m_searchListModel->setData(m_searchListModel->index(row, SearchSortModel::USER), (users.isEmpty() ? QVariant() : QVariant(users)), SearchSortModel::SourcesRole);
+}
+
+bool SearchJobWidget::addUploader(const int row, const MoreFrom::Uploader &uploader)
+{
+    static const QStringList nobody {u"anonymous"_s, u"anon"_s, u"unknown"_s, u"n/a"_s, u"none"_s, u"guest"_s, u"-"_s};
+    if (uploader.name.isEmpty() || nobody.contains(uploader.name, Qt::CaseInsensitive))
+        return false;
+    QList<MoreFrom::Uploader> &uploaders = m_rowInfo[row].uploaders;
+    if (std::ranges::any_of(uploaders, [&uploader](const MoreFrom::Uploader &other) { return other.isSame(uploader); }))
+        return false;
+    uploaders.append(uploader);
+    return true;
+}
+
+// Its page is asked, like for pictures. One that wants to check for a robot is only read with "Look up details"
+void SearchJobWidget::findUploader(const int row)
+{
+    const auto *pictures = Pictures::instance();
+    for (const QString &page : asConst(m_rowInfo.at(row).pages))
+    {
+        if (!isWebPage(page) || pictures->isAsking(page) || (pictures->pageState(page) == Pictures::Page::Asks) || (pictures->pageState(page) == Pictures::Page::Failed))
+            continue;
+        m_uploaderWanted = page;
+        m_detailsStatus = tr("looking for the uploader...");
+        updateResultsCount();
+        Pictures::instance()->readPages(&m_uploaderAsk, {page}, true);
+        return;
+    }
+    m_detailsStatus = tr("this site wants to check for a robot, so only \"Look up details\" can read who uploaded it");
+    updateResultsCount();
+}
+
+void SearchJobWidget::uploaderFound(const QString &page)
+{
+    if (m_uploaderWanted.isEmpty() || (page != m_uploaderWanted))
+        return;
+    const Pictures::Page state = Pictures::instance()->pageState(page);
+    if ((state == Pictures::Page::Unknown) || (state == Pictures::Page::Waiting))
+        return;
+    m_uploaderWanted.clear();
+    Pictures::instance()->readPages(&m_uploaderAsk, {});
+    const int row = m_rowsByPage.value(page).value(0, -1);
+    const QList<MoreFrom::Uploader> uploaders = (row >= 0) ? m_rowInfo.at(row).uploaders : QList<MoreFrom::Uploader>();
+    if (!uploaders.isEmpty())
+        m_detailsStatus = tr("uploaded by %1").arg(uploaders.first().name.toHtmlEscaped());
+    else if (state == Pictures::Page::Asks)
+        m_detailsStatus = tr("this site wants to check for a robot, so only \"Look up details\" can read who uploaded it");
+    else if (state == Pictures::Page::Failed)
+        m_detailsStatus = tr("the page couldn't be read");
+    else
+        m_detailsStatus = tr("the page doesn't say who uploaded it");
+    updateResultsCount();
+}
+
+QJsonObject SearchJobWidget::comesWith(const int row) const
+{
+    if ((row < 0) || (row >= m_rowInfo.size()))
+        return {};
+    QJsonArray uploaders;
+    for (const MoreFrom::Uploader &uploader : m_rowInfo.at(row).uploaders)
+        uploaders.append(uploader.toJson());
+    QJsonObject with;
+    if (!uploaders.isEmpty())
+        with[u"uploaders"_s] = uploaders;
+    return with;
+}
+
+// Counted over the rows that the other filters let through, like a spreadsheet does. The most common ones first, seasons,
+// episodes and years in their order; blanks last. A long list ends after the first sixty
+QList<std::pair<QString, int>> SearchJobWidget::valuesOf(const int column) const
+{
+    QHash<QString, int> counts;
+    for (int row = 0; row < m_searchListModel->rowCount(); ++row)
+    {
+        if (!m_proxyModel->acceptsRowIgnoringColumn(row, column))
+            continue;
+        for (const QString &value : SearchSortModel::filterValues(m_searchListModel, row, column))
+            ++counts[value];
+    }
+    const QSet<QString> current = m_proxyModel->columnValueFilter(column);
+    for (const QString &value : current)
+        counts.insert(value, counts.value(value));
+
+    QList<std::pair<QString, int>> values;
+    values.reserve(counts.size());
+    for (auto iter = counts.cbegin(); iter != counts.cend(); ++iter)
+        values.append({iter.key(), iter.value()});
+    const bool isInOrder = (column == SearchSortModel::SEASON) || (column == SearchSortModel::EPISODE) || (column == SearchSortModel::YEAR);
+    std::ranges::sort(values, [column, isInOrder, isLess = Utils::Compare::NaturalLessThan<Qt::CaseInsensitive>()](const auto &a, const auto &b)
+    {
+        if (a.first.isEmpty() != b.first.isEmpty())
+            return b.first.isEmpty();
+        if (!isInOrder && (a.second != b.second))
+            return (a.second > b.second);
+        return (column == SearchSortModel::YEAR) ? isLess(b.first, a.first) : isLess(a.first, b.first);
+    });
+    if (values.size() > MOST_VALUES)
+    {
+        const QList<std::pair<QString, int>> others = values.mid(MOST_VALUES);
+        values.resize(MOST_VALUES);
+        for (const auto &value : others)
+        {
+            if (current.contains(value.first) || value.first.isEmpty())
+                values.append(value);
+        }
+    }
+    return values;
 }
 
 void SearchJobWidget::lookUpDetails()
@@ -1790,7 +1930,7 @@ void SearchJobWidget::applyDetails(const QJsonObject &details)
         Pictures::instance()->setPage(url, pictures);
         bool improved = !pictures.isEmpty();
         for (const int row : m_detailsRows.value(url))
-            improved = addDetails(row, details) || improved;
+            improved = addDetails(row, details, url) || improved;
         if (improved)
             ++m_detailsImproved;
     }
@@ -1801,7 +1941,7 @@ void SearchJobWidget::applyDetails(const QJsonObject &details)
     }
 }
 
-bool SearchJobWidget::addDetails(const int row, const QJsonObject &details)
+bool SearchJobWidget::addDetails(const int row, const QJsonObject &details, const QString &page)
 {
     if ((row < 0) || (row >= m_rowInfo.size()))
         return false;
@@ -1843,6 +1983,8 @@ bool SearchJobWidget::addDetails(const int row, const QJsonObject &details)
         info.fromPage.insert(SearchSortModel::CODEC);
         improved = true;
     }
+    if (addUploader(row, {.name = details.value(u"uploader").toString(), .page = details.value(u"uploaderUrl").toString(), .site = info.siteOfPage.value(page)}))
+        updateUserColumn(row);
     if (improved)
     {
         updateQualityColumns(row);
@@ -1913,6 +2055,7 @@ void SearchJobWidget::updatePlexColumn(const int row)
     // already in qBittorrent: a down arrow instead of the word "Downloading"
     m_searchListModel->setData(index, (match.downloading ? QVariant(UIThemeManager::instance()->getIcon(u"downloading"_s)) : QVariant()), Qt::DecorationRole);
     m_searchListModel->setData(index, (match.filterValue.isEmpty() ? QVariant() : QVariant(match.filterValue)), SearchSortModel::FilterValueRole);
+    m_searchListModel->setData(index, (match.phrase.isEmpty() ? QVariant() : QVariant(match.phrase)), PhraseRole);
 }
 
 void SearchJobWidget::updateAllPlexColumns()
@@ -1944,6 +2087,33 @@ void SearchJobWidget::placeQualityColumns()
     }
     m_ui->resultsBrowser->setColumnHidden(SearchSortModel::CODEC, true);
     m_ui->resultsBrowser->setColumnWidth(SearchSortModel::CODEC, 70);
+
+    storage->storeValue(placedKey, true);
+    saveSettings();
+}
+
+// The same for what the name says: right after it, with the ones that are only sometimes useful hidden
+void SearchJobWidget::placeNameColumns()
+{
+    const QString placedKey = u"Search/Dio/NameColumnsPlaced"_s;
+    auto *storage = SettingsStorage::instance();
+    if (storage->loadValue<bool>(placedKey))
+        return;
+
+    QHeaderView *headerView = header();
+    int target = headerView->visualIndex(SearchSortModel::NAME) + 1;
+    const QList<std::tuple<int, int, bool>> columns
+    {
+        {SearchSortModel::TITLE, 170, true}, {SearchSortModel::SEASON, 60, true}, {SearchSortModel::EPISODE, 64, true},
+        {SearchSortModel::USER, 130, true}, {SearchSortModel::YEAR, 56, false}, {SearchSortModel::ARTIST, 140, false}
+    };
+    for (const auto &[column, width, isShown] : columns)
+    {
+        m_ui->resultsBrowser->setColumnHidden(column, false);
+        headerView->moveSection(headerView->visualIndex(column), target++);
+        m_ui->resultsBrowser->setColumnWidth(column, width);
+        m_ui->resultsBrowser->setColumnHidden(column, !isShown);
+    }
 
     storage->storeValue(placedKey, true);
     saveSettings();
@@ -2062,6 +2232,8 @@ void SearchJobWidget::retryFailedSites()
     m_siteStatusBar->hide();
     setStatus(Status::Ongoing);
     startPendingSearches();
+    if (m_searchHandlers.isEmpty())
+        setStatus(m_noSearchResults ? Status::NoResults : Status::Finished);
 }
 
 QString SearchJobWidget::category() const
@@ -2081,13 +2253,8 @@ QJsonObject SearchJobWidget::phoneState(const int limit)
     m_phoneRows = limit;
     readPagesSoon();
 
-    static const QList<int> valueColumns
-    {
-        SearchSortModel::RESOLUTION, SearchSortModel::HDR_FORMAT, SearchSortModel::SOURCE, SearchSortModel::AUDIO,
-        SearchSortModel::CODEC, SearchSortModel::IN_PLEX, SearchSortModel::WARNING, SearchSortModel::ENGINE_NAME
-    };
-
     QJsonArray rows;
+    const auto *stills = ResultStills::instance();
     const int shown = m_proxyModel->rowCount();
     for (int i = 0; i < std::min(shown, limit); ++i)
     {
@@ -2105,12 +2272,17 @@ QJsonObject SearchJobWidget::phoneState(const int limit)
         const int sourceRow = m_proxyModel->mapToSource(m_proxyModel->index(i, 0)).row();
         const QStringList pages = m_rowInfo.at(sourceRow).pages;
         const bool isAsking = std::ranges::any_of(pages, [](const QString &p) { return Pictures::instance()->pageState(p) == Pictures::Page::Asks; });
+        QJsonArray more;
+        for (const auto &choice : moreOf(sourceRow))
+            more.append(choice.first);
         rows.append(QJsonObject {
+            {u"user"_s, cell(SearchSortModel::USER).toString()},
+            {u"more"_s, more},
             {u"row"_s, sourceRow},
             {u"pics"_s, PhonePictures::instance()->list(picturesOf(sourceRow))},
             {u"asks"_s, isAsking},
             {u"looking"_s, (m_detailsProcess && m_detailsRows.contains(page))},
-            {u"making"_s, ((m_stillMaker && (m_stillRow == sourceRow)) ? m_stillMaker->message() : QString())},
+            {u"making"_s, ((stills->state(pages.value(0)) == ResultStills::State::Working) ? stills->message(pages.value(0)) : QString())},
             {u"hint"_s, pictureHint(sourceRow)},
             {u"play"_s, canSample(sourceRow)},
             {u"music"_s, (PictureRow::kindOf(cell(SearchSortModel::NAME).toString()) == PictureRow::Kind::Music)},
@@ -2121,7 +2293,7 @@ QJsonObject SearchJobWidget::phoneState(const int limit)
             {u"site"_s, cell(SearchSortModel::ENGINE_NAME).toString()},
             {u"date"_s, cell(SearchSortModel::PUB_DATE, SearchSortModel::UnderlyingDataRole).toDateTime().toString(Qt::ISODate)},
             {u"quality"_s, quality},
-            {u"have"_s, cell(SearchSortModel::IN_PLEX).toString()},
+            {u"have"_s, cell(SearchSortModel::IN_PLEX, PhraseRole).toString()},
             {u"warning"_s, cell(SearchSortModel::WARNING, Qt::ToolTipRole).toString()},
             {u"page"_s, (page.startsWith(u"http") ? page : QString())},
             {u"added"_s, m_phoneAdded.value(cell(SearchSortModel::DL_LINK).toString())}
@@ -2130,30 +2302,11 @@ QJsonObject SearchJobWidget::phoneState(const int limit)
 
     // what each column can be limited to, counted over what the other filters let through
     QJsonArray columns;
-    for (const int column : valueColumns)
+    for (const int column : VALUE_COLUMNS)
     {
-        QMap<QString, int> counts;
-        for (int row = 0; row < m_searchListModel->rowCount(); ++row)
-        {
-            if (!m_proxyModel->acceptsRowIgnoringColumn(row, column))
-                continue;
-            const QStringList sites = (column == SearchSortModel::ENGINE_NAME)
-                ? m_searchListModel->index(row, column).data(SearchSortModel::SourcesRole).toStringList() : QStringList();
-            for (const QString &value : (sites.isEmpty() ? QStringList {SearchSortModel::filterValue(m_searchListModel, row, column)} : sites))
-                ++counts[value];
-        }
         const QSet<QString> current = m_proxyModel->columnValueFilter(column);
-        for (const QString &value : current)
-            counts.insert(value, counts.value(value));
-        QList<std::pair<QString, int>> values;
-        for (auto it = counts.cbegin(); it != counts.cend(); ++it)
-            values.append({it.key(), it.value()});
-        std::stable_sort(values.begin(), values.end(), [](const auto &a, const auto &b)
-        {
-            return (a.first.isEmpty() != b.first.isEmpty()) ? b.first.isEmpty() : (a.second > b.second);
-        });
         QJsonArray list;
-        for (const auto &[value, count] : asConst(values))
+        for (const auto &[value, count] : valuesOf(column))
             list.append(QJsonArray {value, count, current.contains(value)});
         columns.append(QJsonObject {{u"id"_s, column}, {u"name"_s, m_columnTitles.value(column)}, {u"values"_s, list}});
     }
@@ -2262,8 +2415,6 @@ QJsonObject SearchJobWidget::phoneAct(const QString &what, const QJsonObject &re
             return no(tr("Samples need ffmpeg on your computer"));
         if (what == u"stills")
         {
-            if (m_stillMaker)
-                return no(tr("Stills of another one are still being made. Try again in a moment"));
             makeStills(index.row());
             return done();
         }
@@ -2283,9 +2434,9 @@ QJsonObject SearchJobWidget::phoneAct(const QString &what, const QJsonObject &re
 
         // nobody is at the computer to answer a dialog
         const QString page = bestPage(index.row());
-        const auto add = [this, link, page](const QString &source)
+        const auto add = [this, link, page, with = comesWith(index.row())](const QString &source)
         {
-            Pictures::instance()->comesFrom(source, page);
+            Pictures::instance()->comesFrom(source, page, with);
             m_phoneAdded[link] = app()->addTorrentManager()->addTorrent(source, {}, AddTorrentOption::SkipDialog)
                 ? u"added"_s : tr("It couldn't be added. It may already be in the list");
         };
@@ -2340,8 +2491,7 @@ QStringList SearchJobWidget::filterWords() const
 void SearchJobWidget::clearResults()
 {
     stopDetailsLookup();
-    delete m_stillMaker.data();
-    m_stillRow = -1;
+    forgetPictures();
     showViewer(false);
     m_pictureList->clear();
     m_searchListModel->removeRows(0, m_searchListModel->rowCount());
@@ -2349,6 +2499,7 @@ void SearchJobWidget::clearResults()
     m_rowInfo.clear();
     m_rowByHash.clear();
     m_rowsByNameKey.clear();
+    m_titles.clear();
     m_mergedCount = 0;
 }
 
@@ -2451,13 +2602,15 @@ void SearchJobWidget::createPictures()
     {
         // a page with several torrents doesn't say which of them it means
         if (const QList<int> rows = m_rowsByPage.value(page); rows.size() == 1)
-            addDetails(rows.first(), details);
+            addDetails(rows.first(), details, page);
+        uploaderFound(page);
     });
     connect(pictures, &Pictures::pageChanged, this, [this](const QString &page)
     {
         const QList<int> rows = m_rowsByPage.value(page);
         if (rows.isEmpty())
             return;
+        uploaderFound(page);
         m_ui->resultsBrowser->viewport()->update();
         // so it's there already when you scroll to it
         if (m_isFresh)
@@ -2477,7 +2630,13 @@ void SearchJobWidget::createPictures()
     });
     connect(ResultStills::instance(), &ResultStills::changed, this, [this](const QString &page)
     {
-        if (m_rowsByPage.value(page).contains(currentRow()))
+        const QList<int> rows = m_rowsByPage.value(page);
+        if (rows.isEmpty())
+            return;
+        // the pages of the ones that have none are read instead
+        if (ResultStills::instance()->isOver(page))
+            readPagesSoon();
+        if (rows.contains(currentRow()))
             updateViewer();
     });
 }
@@ -2486,6 +2645,7 @@ void SearchJobWidget::createViews()
 {
     const auto cell = [](const QModelIndex &index, const int column) { return index.siblingAtColumn(column).data().toString(); };
     const auto value = [](const QModelIndex &index, const int column) { return index.siblingAtColumn(column).data(SearchSortModel::UnderlyingDataRole); };
+    const auto phrase = [](const QModelIndex &index) { return index.siblingAtColumn(SearchSortModel::IN_PLEX).data(PhraseRole).toString(); };
     const auto quality = [cell](const QModelIndex &index)
     {
         QString text = cell(index, SearchSortModel::RESOLUTION);
@@ -2510,13 +2670,13 @@ void SearchJobWidget::createViews()
         {u"kind"_s, tr("Kind"), [cell](const QModelIndex &index) { return ListViews::byKind(PictureRow::kindOf(cell(index, SearchSortModel::NAME))); }},
         {u"date"_s, tr("Date"), [value](const QModelIndex &index) { return ListViews::byDate(value(index, SearchSortModel::PUB_DATE).toDateTime()); }},
         {u"size"_s, tr("Size"), [value](const QModelIndex &index) { return ListViews::bySize(value(index, SearchSortModel::SIZE).toLongLong()); }},
-        {u"owned"_s, tr("Ownership"), [cell](const QModelIndex &index)
+        {u"owned"_s, tr("Ownership"), [phrase](const QModelIndex &index)
         {
-            const QString text = cell(index, SearchSortModel::IN_PLEX);
+            const QString text = phrase(index);
             return text.isEmpty() ? PictureGrid::Place {0, tr("Not Yet Yours")} : PictureGrid::Place {1, text};
         }}
     });
-    m_views->setTiles([cell, value, quality](const QModelIndex &index)
+    m_views->setTiles([cell, value, quality, phrase](const QModelIndex &index)
     {
         PictureGrid::Tile tile;
         tile.title = cell(index, SearchSortModel::NAME);
@@ -2527,7 +2687,7 @@ void SearchJobWidget::createViews()
             detail.append((seeds == 1) ? tr("1 seeder") : tr("%1 seeders").arg(QLocale().toString(seeds)));
         tile.detail = detail.join(u" \u00B7 "_s);
         QStringList more {cell(index, SearchSortModel::ENGINE_NAME)};
-        if (const QString owned = cell(index, SearchSortModel::IN_PLEX); !owned.isEmpty())
+        if (const QString owned = phrase(index); !owned.isEmpty())
             more.prepend(owned);
         else if (const QDateTime date = value(index, SearchSortModel::PUB_DATE).toDateTime(); date.isValid())
             more.append(QLocale().toString(date.toLocalTime().date(), QLocale::ShortFormat));
@@ -2566,24 +2726,44 @@ QString SearchJobWidget::bestPage(const int row) const
     qsizetype most = 0;
     for (const QString &page : pages)
     {
-        if (const qsizetype count = Pictures::instance()->ofPage(page).size(); count > most)
+        const QList<Picture> pictures = Pictures::instance()->ofPage(page);
+        const qsizetype worth = pictures.size() + ((!pictures.isEmpty() && pictures.first().small.startsWith(u"file:")) ? 1000 : 0);
+        if (worth > most)
         {
-            most = count;
+            most = worth;
             best = page;
         }
     }
     return best;
 }
 
+// The stills, and then what the page that says the most shows
 QList<Picture> SearchJobWidget::picturesOf(const int row) const
 {
-    const QList<Picture> own = Pictures::instance()->ofPage(bestPage(row));
-    if (!own.isEmpty() || (row < 0) || (row >= m_rowInfo.size()))
-        return own;
+    if ((row < 0) || (row >= m_rowInfo.size()))
+        return {};
+    QList<Picture> stills;
+    QList<Picture> shown;
+    const auto look = [this, &stills, &shown](const int which)
+    {
+        for (const QString &page : m_rowInfo.at(which).pages)
+        {
+            const QList<Picture> pictures = Pictures::instance()->ofPage(page);
+            const auto middle = std::ranges::find_if(pictures, [](const Picture &p) { return !p.small.startsWith(u"file:"); });
+            if (stills.isEmpty())
+                stills = QList<Picture>(pictures.cbegin(), middle);
+            if (std::distance(middle, pictures.cend()) > shown.size())
+                shown = QList<Picture>(middle, pictures.cend());
+        }
+    };
+    look(row);
     // the same torrent may be on another site, too
-    const QString hash = m_rowInfo.at(row).infoHash;
-    const int other = hash.isEmpty() ? row : m_rowByHash.value(hash, row);
-    return (other == row) ? own : Pictures::instance()->ofPage(bestPage(other));
+    if (const QString hash = m_rowInfo.at(row).infoHash; stills.isEmpty() && !hash.isEmpty())
+    {
+        if (const int other = m_rowByHash.value(hash, row); (other != row) && (other < m_rowInfo.size()))
+            look(other);
+    }
+    return stills + shown;
 }
 
 QString SearchJobWidget::pageToRead(const int row) const
@@ -2612,43 +2792,67 @@ QString SearchJobWidget::pageToRead(const int row) const
     return last;
 }
 
-// Its pages have nothing to show: then the file itself may, when there's a way to it that doesn't go over a page
-bool SearchJobWidget::wantsStills(const int row, ResultStills::Wish &wish) const
+bool SearchJobWidget::hasStills(const int row) const
 {
-    if ((row < 0) || (row >= m_rowInfo.size()))
+    if ((row < 0) || (row >= m_rowInfo.size()) || !Pictures::instance()->areSearchStillsEnabled() || !Sample::isPossible())
         return false;
     const RowInfo &info = m_rowInfo.at(row);
-    if (info.seeds == 0)
+    if ((info.seeds == 0) || ((info.size > 0) && (info.size < (20LL * 1024 * 1024))))
         return false;
     const PictureRow::Kind kind = PictureRow::kindOf(m_searchListModel->index(row, SearchSortModel::NAME).data().toString());
-    if (((kind != PictureRow::Kind::Video) && (kind != PictureRow::Kind::Other)) || ((info.size > 0) && (info.size < (40LL * 1024 * 1024))))
-        return false;
+    return (kind == PictureRow::Kind::Video) || (kind == PictureRow::Kind::Other);
+}
 
-    wish.page = bestPage(row);
-    wish.hash = info.infoHash;
-    wish.engine = m_searchListModel->index(row, SearchSortModel::ENGINE_NAME).data(SearchSortModel::UnderlyingDataRole).toString();
+ResultStills::Wish SearchJobWidget::stillsOf(const int row) const
+{
+    const RowInfo &info = m_rowInfo.at(row);
+    ResultStills::Wish wish {.page = info.pages.value(0), .hash = info.infoHash
+        , .engine = m_searchListModel->index(row, SearchSortModel::ENGINE_NAME).data(SearchSortModel::UnderlyingDataRole).toString()
+        , .link = {}, .seeds = static_cast<int>(info.seeds)};
     const QString link = m_searchListModel->index(row, SearchSortModel::DL_LINK).data().toString();
     if (link.startsWith(u"magnet:", Qt::CaseInsensitive))
     {
         wish.link = link;
+        return wish;
     }
-    else if (const QUrl url {link}; url.path().endsWith(u".torrent", Qt::CaseInsensitive) && !Pictures::instance()->isAsking(link))
+    if (const QUrl url {link}; url.path().endsWith(u".torrent", Qt::CaseInsensitive) && !Pictures::instance()->isAsking(link))
     {
         wish.link = link;
+        return wish;
     }
-    else if (const QString magnet = Pictures::instance()->pageDetails(wish.page)[u"magnet"_s].toString(); !magnet.isEmpty())
+    for (const QString &page : info.pages)
     {
-        wish.link = magnet;
+        if (const QString magnet = Pictures::instance()->pageDetails(page)[u"magnet"_s].toString(); !magnet.isEmpty())
+        {
+            wish.link = magnet;
+            break;
+        }
     }
-    return !wish.page.isEmpty() && (!wish.link.isEmpty() || !wish.hash.isEmpty());
+    return wish;
+}
+
+// What was saved for this search goes with it. Another one may show the same results, though
+void SearchJobWidget::forgetPictures()
+{
+    QStringList pages;
+    for (auto iter = m_rowsByPage.cbegin(); iter != m_rowsByPage.cend(); ++iter)
+    {
+        const bool isElsewhere = std::ranges::any_of(asConst(openTabs()), [this, &iter](const SearchJobWidget *tab) { return (tab != this) && tab->m_rowsByPage.contains(iter.key()); });
+        if (!isElsewhere)
+            pages.append(iter.key());
+    }
+    ResultStills::instance()->want(this, {}, false);
+    Pictures::instance()->readPages(this, {});
+    Pictures::instance()->readPages(&m_uploaderAsk, {});
+    m_uploaderWanted.clear();
+    ResultStills::instance()->forget(pages);
+    Pictures::instance()->forgetPages(pages);
 }
 
 QString SearchJobWidget::pictureHint(const int row) const
 {
     if ((row < 0) || (row >= m_rowInfo.size()) || !picturesOf(row).isEmpty())
         return {};
-    if (const QString trouble = m_rowInfo.at(row).stillsTrouble; !trouble.isEmpty())
-        return trouble;
     bool isAsking = false;
     bool isComing = false;
     bool hasPage = false;
@@ -2661,22 +2865,16 @@ QString SearchJobWidget::pictureHint(const int row) const
         isAsking = isAsking || (state == Pictures::Page::Asks);
         isComing = isComing || (state == Pictures::Page::Unknown) || (state == Pictures::Page::Waiting);
     }
+    const QString why = ResultStills::instance()->message(m_rowInfo.at(row).pages.value(0));
+    const ResultStills::State state = ResultStills::instance()->state(m_rowInfo.at(row).pages.value(0));
+    if ((state == ResultStills::State::Waiting) || (state == ResultStills::State::Working))
+        return why;
+    if (hasStills(row) && (state == ResultStills::State::Unknown))
+        return isComing ? tr("Its page is read first, to get to the video...") : isAsking ? tr("This site checks for a robot before it shows a page. \"Look up details\" gets the pictures") : QString();
+    if (!why.isEmpty())
+        return isComing ? tr("%1. Looking for pictures on its page...").arg(why) : why;
     if (isComing)
         return tr("Looking for pictures...");
-    const QString page = bestPage(row);
-    switch (ResultStills::instance()->state(page))
-    {
-    case ResultStills::State::Waiting:
-        return tr("Its page has no pictures. Stills from the file come next...");
-    case ResultStills::State::Working:
-        return tr("Its page has no pictures, so some are taken from the file...");
-    case ResultStills::State::Failed:
-        if (const QString why = ResultStills::instance()->trouble(page); !why.isEmpty())
-            return tr("No pictures on its page, and none from the file. %1").arg(why);
-        break;
-    default:
-        break;
-    }
     if (isAsking)
         return tr("This site checks for a robot before it shows a page. \"Look up details\" gets the pictures");
     if (hasPage)
@@ -2690,17 +2888,19 @@ void SearchJobWidget::readPagesSoon()
         m_pagesTimer->start();
 }
 
-// What's on screen first, then what comes next, then all the rest. It goes on while another tab is open, and doesn't wait for
-// the search to end. Results from last time are only looked at when they're shown
+// Stills for the videos, what their pages show for everything else. What's on screen first, then what comes next, then all the
+// rest. It goes on while another tab is open, and doesn't wait for the search to end. Results from last time are only looked at
+// when they're shown
 void SearchJobWidget::readPages()
 {
     auto *pictures = Pictures::instance();
+    auto *stills = ResultStills::instance();
     const bool isOnPhone = m_phoneAsked.isValid() && !m_phoneAsked.hasExpired(30'000);
     const bool isInFront = isVisible() || isOnPhone;
     if (!pictures->isEnabled() || (!isInFront && !m_isFresh))
     {
         pictures->readPages(this, {});
-        ResultStills::instance()->want(this, {}, false);
+        stills->want(this, {}, false);
         return;
     }
 
@@ -2710,32 +2910,65 @@ void SearchJobWidget::readPages()
     if (const QModelIndex current = m_ui->resultsBrowser->currentIndex(); current.isValid())
         order.append(current.row());
     if (isVisible())
+        order += m_views->rowsInView();
+    if (isOnPhone)
     {
-        const QList<int> inView = m_views->rowsInView();
-        order += inView;
-        for (int row = inView.isEmpty() ? 0 : inView.last(); row < std::min(count, (inView.value(inView.size() - 1) + 40)); ++row)
+        for (int row = 0; row < std::min(count, 12); ++row)
             order.append(row);
     }
-    for (int row = 0; row < count; ++row)
+    const qsizetype inView = order.size();
+    if (isVisible() && !order.isEmpty())
+    {
+        for (int row = order.last(); row < std::min(count, (order.value(inView - 1) + (m_isFresh ? 40 : 6))); ++row)
+            order.append(row);
+    }
+    for (int row = 0; (row < count) && m_isFresh; ++row)
         order.append(row);
 
     QStringList pages;
+    QStringList later;
     QList<ResultStills::Wish> wishes;
+    qsizetype firstUnseen = -1;
     QList<bool> seen(count, false);
-    const bool hasStills = pictures->areSearchStillsEnabled() && Sample::isPossible();
-    for (const int shownRow : asConst(order))
+    for (qsizetype i = 0; i < order.size(); ++i)
     {
+        const int shownRow = order[i];
         if ((shownRow >= count) || seen[shownRow])
             continue;
         seen[shownRow] = true;
+        if ((i >= inView) && (firstUnseen < 0))
+            firstUnseen = wishes.size();
         const int row = m_proxyModel->mapToSource(m_proxyModel->index(shownRow, 0)).row();
-        if (const QString page = pageToRead(row); !page.isEmpty())
-            pages.append(page);
-        else if (ResultStills::Wish wish; hasStills && picturesOf(row).isEmpty() && wantsStills(row, wish))
+        if (!hasStills(row))
+        {
+            if (const QString page = pageToRead(row); !page.isEmpty())
+                pages.append(page);
+            continue;
+        }
+
+        ResultStills::Wish wish = stillsOf(row);
+        wish.isInView = (i < inView);
+        if (wish.link.isEmpty() && wish.hash.isEmpty())
+        {
+            // only its page knows the way to the torrent
+            if (const QString page = pageToRead(row); !page.isEmpty())
+                pages.append(page);
+        }
+        else if (stills->isOver(wish.page))
+        {
+            if (const QString page = pageToRead(row); !page.isEmpty())
+                later.append(page);
+        }
+        else if (!wish.page.isEmpty())
+        {
             wishes.append(wish);
+        }
     }
-    pictures->readPages(this, pages, isInFront);
-    ResultStills::instance()->want(this, wishes, isInFront);
+    // the more people share it, the sooner it's there
+    if (firstUnseen >= 0)
+        std::ranges::stable_sort((wishes.begin() + firstUnseen), wishes.end(), std::ranges::greater(), &ResultStills::Wish::seeds);
+    pictures->readPages(this, (pages + later), isInFront);
+    stills->want(this, wishes, isInFront);
 }
 
 int SearchJobWidget::currentRow() const
@@ -2802,13 +3035,15 @@ void SearchJobWidget::fillViewer()
     subject.current = m_pictureList->current(subject.key);
     subject.isMusic = (PictureRow::kindOf(subject.title) == PictureRow::Kind::Music);
     subject.canSample = canSample(row);
-    subject.canMakeStills = subject.canSample && !subject.isMusic && !m_stillMaker;
+    const QString page = m_rowInfo.at(row).pages.value(0);
+    const auto *stills = ResultStills::instance();
+    subject.canMakeStills = subject.canSample && !subject.isMusic && (stills->state(page) != ResultStills::State::Working);
     subject.canDownload = true;
     subject.canOpenPage = isWebPage(cell(SearchSortModel::DESC_LINK));
     subject.canLookUp = subject.canOpenPage && !m_detailsProcess;
     m_viewer->show(subject);
-    if (m_stillMaker && (m_stillRow == row))
-        m_viewer->setBusy(m_stillMaker->message());
+    if (stills->state(page) == ResultStills::State::Working)
+        m_viewer->setBusy(stills->message(page));
 }
 
 void SearchJobWidget::playSample()
@@ -2831,6 +3066,7 @@ bool SearchJobWidget::canSample(const int row) const
 Sample *SearchJobWidget::openSample(const int row)
 {
     auto *sample = new Sample(this);
+    ResultStills::instance()->hold(m_rowInfo.at(row).pages.value(0), sample);
     sample->openResult(m_searchListModel->index(row, SearchSortModel::ENGINE_NAME).data(SearchSortModel::UnderlyingDataRole).toString()
         , m_searchListModel->index(row, SearchSortModel::DL_LINK).data().toString());
     return sample;
@@ -2838,45 +3074,13 @@ Sample *SearchJobWidget::openSample(const int row)
 
 void SearchJobWidget::makeStills(const int row)
 {
-    if ((row < 0) || m_stillMaker)
+    if ((row < 0) || (row >= m_rowInfo.size()))
         return;
-
-    const QString page = bestPage(row);
-    const QString prefix = u"result-"_s + QString::number(qHash(m_searchListModel->index(row, SearchSortModel::DL_LINK).data().toString()), 36);
-    m_rowInfo[row].stillsTrouble.clear();
-    Sample *maker = openSample(row);
-    m_stillMaker = maker;
-    m_stillRow = row;
-    const auto say = [this, row](const QString &text)
-    {
-        if (m_viewer->key() == QString::number(row))
-            m_viewer->setBusy(text);
-    };
-    const auto end = [this, maker, row, say](const QString &why)
-    {
-        if (m_stillMaker != maker)
-            return;
-        maker->disconnect(this);
-        maker->deleteLater();
-        m_stillMaker = nullptr;
-        m_stillRow = -1;
-        if (row < m_rowInfo.size())
-            m_rowInfo[row].stillsTrouble = why;
-        updateViewer();
-        say(why);
-    };
-    connect(maker, &Sample::stillReady, this, [page](const Path &file) { Pictures::instance()->addStill(page, file); });
-    connect(maker, &Sample::changed, this, [maker, say, end]
-    {
-        if (maker->state() == Sample::State::Failed)
-            end(maker->message());
-        else
-            say(maker->message());
-    });
-    connect(maker, &Sample::stillsDone, this, [end](const int count) { end((count > 0) ? QString() : tr("No picture could be made from it")); });
-    if (maker->state() == Sample::State::Failed)
-        return end(maker->message());
-    maker->makeStills(6, Pictures::instance()->stillFolder(), prefix);
+    ResultStills::Wish wish = stillsOf(row);
+    // somebody asked for it, so the site's plugin may get the torrent
+    if (wish.link.isEmpty())
+        wish.link = m_searchListModel->index(row, SearchSortModel::DL_LINK).data().toString();
+    ResultStills::instance()->makeNow(wish);
     if (row == currentRow())
         updateViewer();
 }

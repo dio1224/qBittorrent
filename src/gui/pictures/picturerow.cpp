@@ -58,14 +58,10 @@ namespace
         return option.palette.color(group, (option.state.testFlag(QStyle::State_Selected) ? QPalette::HighlightedText : QPalette::Text));
     }
 
-    QColor barColor(const QStyleOptionViewItem &option, const bool isResting, const QColor &color)
+    QColor barColor(const QStyleOptionViewItem &option)
     {
-        if (isResting)
-            return withAlpha(textColor(option), 0.35);
         // on the color of a selected row only its own text can be told apart
-        if (option.state.testFlag(QStyle::State_Selected))
-            return withAlpha(textColor(option), 0.9);
-        return color.isValid() ? color : option.palette.color(QPalette::Active, QPalette::Accent);
+        return option.state.testFlag(QStyle::State_Selected) ? withAlpha(textColor(option), 0.9) : PictureRow::BAR;
     }
 
     // Two lines at most. Release names have no spaces, so they break anywhere
@@ -207,13 +203,29 @@ void PictureRow::paint(QPainter *painter, const QStyleOptionViewItem &option, co
     }
     else
     {
-        const QSize size = content.picture.deviceIndependentSize().toSize().scaled(box.size(), Qt::KeepAspectRatio);
-        const QRect place {QPoint((box.left() + ((box.width() - size.width()) / 2)), (box.top() + ((box.height() - size.height()) / 2))), size};
+        const auto placeOf = [&box](const QPixmap &picture)
+        {
+            const QSize size = picture.deviceIndependentSize().toSize().scaled(box.size(), Qt::KeepAspectRatio);
+            return QRect(QPoint((box.left() + ((box.width() - size.width()) / 2)), (box.top() + ((box.height() - size.height()) / 2))), size);
+        };
+        const bool isMoving = content.moved > 0;
+        const QRect place = isMoving ? box : placeOf(content.picture);
         QPainterPath frame;
         frame.addRoundedRect(QRectF(place), round, round);
         painter->save();
         painter->setClipPath(frame, Qt::IntersectClip);
-        painter->drawPixmap(place, content.picture);
+        if (isMoving)
+        {
+            painter->fillPath(frame, withAlpha(ink, 0.07));
+            const int by = qRound(content.moved * (box.width() + 6));
+            painter->drawPixmap(placeOf(content.picture).translated(-by, 0), content.picture);
+            if (!content.next.isNull())
+                painter->drawPixmap(placeOf(content.next).translated((box.width() + 6 - by), 0), content.next);
+        }
+        else
+        {
+            painter->drawPixmap(place, content.picture);
+        }
         painter->restore();
         painter->setPen(QPen(QColor(127, 127, 127, 70), 1));
         painter->setBrush(Qt::NoBrush);
@@ -311,13 +323,13 @@ void PictureRow::paint(QPainter *painter, const QStyleOptionViewItem &option, co
         painter->setPen(Qt::NoPen);
         painter->setBrush(withAlpha(ink, 0.13));
         painter->drawRoundedRect(track, 1.5, 1.5);
-        painter->setBrush(barColor(option, content.isResting, content.color));
+        painter->setBrush(barColor(option));
         painter->drawRoundedRect(QRectF(track.left(), track.top(), std::max(3.0, (track.width() * content.progress)), track.height()), 1.5, 1.5);
     }
     painter->restore();
 }
 
-void PictureRow::paintProgress(QPainter *painter, const QStyleOptionViewItem &option, const double progress, const QString &text, const bool isResting, const QColor &color)
+void PictureRow::paintProgress(QPainter *painter, const QStyleOptionViewItem &option, const double progress, const QString &text)
 {
     QStyleOptionViewItem plain {option};
     plain.text.clear();
@@ -342,7 +354,7 @@ void PictureRow::paintProgress(QPainter *painter, const QStyleOptionViewItem &op
     painter->drawRoundedRect(track, 2.5, 2.5);
     if (progress > 0)
     {
-        painter->setBrush(barColor(option, isResting, color));
+        painter->setBrush(barColor(option));
         painter->drawRoundedRect(QRectF(track.left(), track.top(), std::max(5.0, (track.width() * std::min(1.0, progress))), track.height()), 2.5, 2.5);
     }
     painter->restore();

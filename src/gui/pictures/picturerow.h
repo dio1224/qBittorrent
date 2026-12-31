@@ -51,11 +51,14 @@ namespace PictureRow
     };
 
     const QSize BOX {72, 44};       // to begin with; any other size has the same shape
+    const QColor BAR {52, 199, 89};     // how far a download is: green stands out on any picture
 
     struct Content
     {
         QSize box = BOX;            // how large the picture is
         QPixmap picture;            // null: a plain sign for its kind
+        QPixmap next;               // while it's being moved: the one behind it
+        double moved = 0;           // and how far that one has come in, 0 to 1
         Kind kind = Kind::Other;
         int count = 0;              // of its pictures, and which one this is
         int current = 0;
@@ -63,15 +66,13 @@ namespace PictureRow
         QIcon mark;                 // in front of the detail; without one, on the picture
         QString detail;             // empty: the title gets two lines
         double progress = -1;       // 0 to 1
-        bool isResting = false;     // the bar in gray
-        QColor color;               // of the bar; none: the computer's own accent color
     };
 
     QSize boxOf(int width);
     int height(const QSize &box);
     QRect pictureRect(const QRect &cell, const QSize &box);
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const Content &content);
-    void paintProgress(QPainter *painter, const QStyleOptionViewItem &option, double progress, const QString &text, bool isResting, const QColor &color = {});
+    void paintProgress(QPainter *painter, const QStyleOptionViewItem &option, double progress, const QString &text);
     void paintKind(QPainter *painter, const QRect &rect, Kind kind, const QColor &color);
     Kind kindOf(const QString &name);
 }

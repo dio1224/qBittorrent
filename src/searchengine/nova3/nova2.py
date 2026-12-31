@@ -1,4 +1,4 @@
-# VERSION: 1.55
+# VERSION: 1.56
 
 # Author:
 #  Fabien Devaux <fab AT gnux DOT info>
@@ -31,9 +31,11 @@
 # ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 # POSSIBILITY OF SUCH DAMAGE.
 
+import html
 import importlib
 import multiprocessing as MP
 import pathlib
+import re
 import sys
 import traceback
 import urllib.parse
@@ -213,8 +215,11 @@ def run_search(search_params: tuple[type[Engine], str, Category]) -> bool:
     success = True
     try:
         engine = engine_class()
+        user = _USER_SEARCH.search(urllib.parse.unquote(what))
+        if user:
+            _list_user(engine, module, user.group(1), urllib.parse.unquote(what), cat)
         # avoid exceptions due to invalid category
-        if hasattr(engine, 'supported_categories'):
+        elif hasattr(engine, 'supported_categories'):
             if cat.name in engine.supported_categories:
                 engine.search(what, cat.name)
         else:
@@ -239,11 +244,113 @@ class _CountingPrinter:
     def __init__(self, printer, counter: _ResultCounter) -> None:
         self._printer = printer
         self._counter = counter
+        self.user = ''      # everything in this list is from them
 
     def __call__(self, *args, **kwargs):
+        if args and isinstance(args[0], dict) and not args[0].get('uploader'):
+            try:
+                name, link = _uploader(args[0], sys._getframe(1))  # noqa: SLF001
+            except Exception:  # noqa: BLE001  (the result matters more)
+                name, link = '', ''
+            if name or self.user:
+                args = (dict(args[0], uploader=(name or self.user), uploader_url=link), *args[1:])
         result = self._printer(*args, **kwargs)
         self._counter.count += 1
         return result
+
+
+# ---- Who uploaded a result. Plugins don't hand it over, but what they read of the site is still at hand where they print
+
+_USER_KEYS = ('username', 'uploader', 'user_name', 'uploader_name', 'submitter', 'uploaded_by')
+_USER_LINK = re.compile(
+    r'''<a\b[^>]*?\bhref\s*=\s*["'](?P<link>[^"']*?(?:/(?:user|users|profile|uploader|member|u)/[^/"'?#]+/?'''
+    r'''|[?&](?:amp;)?(?:user_nick|uploader|submitter|username)=[^&"'#]+[^"']*|tracker\.php\?pid=\d+[^"']*))["'][^>]*>(?P<text>.*?)</a>''', re.I | re.S)
+_NOBODY = {'', 'anonymous', 'anon', 'unknown', 'n/a', 'none', 'guest', '-'}
+
+
+def _uploader(row: dict, frame) -> tuple[str, str]:
+    for _ in range(4):
+        if frame is None or frame.f_globals.get('__name__') == __name__:
+            break
+        for value in list(frame.f_locals.values()):
+            if isinstance(value, dict) and value is not row:
+                name = next((value[key] for key in _USER_KEYS if value.get(key)), '')
+                if isinstance(name, dict):
+                    name = name.get('display_name') or name.get('username') or name.get('name') or ''
+                if name and isinstance(name, str) and (row.get('name') in value.values()):
+                    return ('' if name.strip().lower() in _NOBODY else name.strip()), ''
+            elif isinstance(value, str) and len(value) > 100 and '<' in value:
+                found = _uploader_in(value, row)
+                if found[0]:
+                    return found
+        frame = frame.f_back
+    return '', ''
+
+
+def _uploader_in(page: str, row: dict) -> tuple[str, str]:
+    # only inside the table row that links to this result
+    link = str(row.get('desc_link') or row.get('link') or '')
+    parts = urllib.parse.urlsplit(link)
+    path = parts.path + ('?' + parts.query if parts.query else '')
+    if len(path) < 4 or link.startswith('magnet:'):
+        return '', ''
+    for needle in (path, html.escape(path), path.rsplit('/', 1)[-1]):
+        at = page.find(needle) if len(needle) > 3 else -1
+        if at >= 0:
+            break
+    else:
+        return '', ''
+    start = page.rfind('<tr', 0, at)
+    end = page.find('</tr', at)
+    if start < 0 or end < 0 or end - start > 60000:
+        return '', ''
+    m = _USER_LINK.search(page, start, end)
+    if not m:
+        return '', ''
+    name = ' '.join(html.unescape(re.sub(r'<[^>]+>', '', m.group('text'))).split())
+    if name.lower() in _NOBODY or len(name) > 60:
+        return '', ''
+    theirs = html.unescape(m.group('link'))
+    return name, urllib.parse.urljoin(link, ('/browse/' + theirs) if theirs.startswith('?') else theirs)
+
+
+# ---- "user:NAME": what one person uploaded, on the sites that have such a list for everyone
+
+_USER_SEARCH = re.compile(r'(?:^|\s)user:(\S+)', re.I)
+_USER_PAGES = 6
+
+
+def _list_user(engine, module, user: str, what: str, cat: Category) -> None:
+    words = ' '.join(_USER_SEARCH.sub(' ', what).split())
+    category = cat.name if cat.name in getattr(engine, 'supported_categories', {'all': ''}) else 'all'
+    name = type(engine).__name__
+    if isinstance(getattr(module, 'prettyPrinter', None), _CountingPrinter):
+        module.prettyPrinter.user = user
+    if callable(getattr(engine, 'search_user', None)):
+        engine.search_user(user, urllib.parse.quote(words), category)
+    elif name == 'piratebay':
+        printed = _counter_of(module)
+        for page in range(_USER_PAGES):
+            before = printed.count if printed else 0
+            engine.search(urllib.parse.quote(f'user:{user}:{page}' if page else f'user:{user}'), category)
+            if printed and printed.count - before < 40:
+                break
+    elif name == 'nyaasi':
+        original = module.retrieve_url
+
+        def theirs(url: str, *args, **kwargs) -> str:
+            return original(url.replace('/?f=', f'/user/{urllib.parse.quote(user)}?f=', 1), *args, **kwargs)
+
+        module.retrieve_url = theirs
+        try:
+            engine.search(urllib.parse.quote(words), category)
+        finally:
+            module.retrieve_url = original
+
+
+def _counter_of(module) -> Optional[_ResultCounter]:
+    printer = getattr(module, 'prettyPrinter', None)
+    return printer._counter if isinstance(printer, _CountingPrinter) else None  # noqa: SLF001
 
 
 class _TeeStderr:

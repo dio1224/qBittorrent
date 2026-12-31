@@ -1,4 +1,4 @@
-# VERSION: 1.61
+# VERSION: 1.62
 
 # Author:
 #  Christophe DUMEZ (chris@qbittorrent.org)
@@ -90,6 +90,8 @@ htmlentitydecode = html.unescape
 
 def _cloudflare_fetch(url: str, request_data: Optional[Any] = None) -> Optional[str]:
     """Fetches a page (or sends a form, e.g. EZTV's search) through ~/.qbt-cf/cfpass.py, or None."""
+    if os.environ.get("DIO_NO_HELPER") == "1":  # what the app looks up by itself only makes plain requests
+        return None
     helper_python = os.path.expanduser("~/.qbt-cf/bin/python")
     helper = os.path.expanduser("~/.qbt-cf/cfpass.py")
     if not (os.path.exists(helper_python) and os.path.exists(helper)):

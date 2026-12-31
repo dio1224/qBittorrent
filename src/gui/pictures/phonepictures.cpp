@@ -50,6 +50,7 @@
 #include "base/http/responsewriter.h"
 #include "base/phonecontrol.h"
 #include "base/utils/misc.h"
+#include "gui/tomediawright.h"
 
 using namespace std::chrono_literals;
 
@@ -109,7 +110,49 @@ PhonePictures::PhonePictures(QObject *parent)
     {
         const auto *pictures = Pictures::instance();
         const bool isMedia = Sample::isPossible() && torrent->hasMetadata() && std::ranges::any_of(torrent->filePaths(), &Utils::Misc::isPreviewable);
-        return QJsonObject {{u"pics"_s, list(pictures->ofTorrent(torrent->id()))}, {u"music"_s, pictures->isMusic(torrent->id())}, {u"play"_s, isMedia}};
+        QJsonObject more {{u"pics"_s, list(pictures->ofTorrent(torrent->id()))}, {u"music"_s, pictures->isMusic(torrent->id())}, {u"play"_s, isMedia}
+            , {u"stills"_s, Pictures::canMakeStills(torrent)}, {u"lookup"_s, pictures->isEnabled()}};
+        if (const QString page = pictures->pageOf(torrent->id()); !page.isEmpty())
+            more[u"page"_s] = page;
+        if (const ToMediawright *moves = ToMediawright::instance())
+        {
+            more[u"send"_s] = moves->isPossible(torrent);
+            if (const QString line = moves->line(torrent->id()); !line.isEmpty())
+                more[u"nas"_s] = line;
+        }
+        if (const QString doing = pictures->doing(torrent->id()); !doing.isEmpty())
+        {
+            more[u"doing"_s] = doing;
+            more[u"busy"_s] = pictures->isMakingStills(torrent->id()) || pictures->isLookingUp(torrent->id());
+        }
+        return more;
+    });
+    PhoneControl::setActionHandler([](const QString &what, BitTorrent::Torrent *torrent) -> QString
+    {
+        if (what == u"tonas")
+        {
+            ToMediawright *moves = ToMediawright::instance();
+            if (!moves || !moves->isPossible(torrent))
+                return tr("This one can't be sent to Mediawright");
+            moves->send({torrent->id()}, nullptr);
+            return {};
+        }
+        auto *pictures = Pictures::instance();
+        if (!pictures->isEnabled())
+            return tr("Pictures are switched off on your computer");
+        if (what == u"stills")
+        {
+            if (!Pictures::canMakeStills(torrent))
+                return tr("There's no video in it");
+            pictures->makeStillsOf(torrent);
+            return {};
+        }
+        if (what == u"lookup")
+        {
+            pictures->lookUp(torrent);
+            return {};
+        }
+        return tr("Unknown");
     });
     PhoneControl::setPageHandler([](const QString &source, BitTorrent::Torrent *torrent, const QString &page, const QString &html)
     {
@@ -130,6 +173,7 @@ PhonePictures::~PhonePictures()
     m_instance = nullptr;
     PhoneControl::setMediaHandler({});
     PhoneControl::setTorrentHandler({});
+    PhoneControl::setActionHandler({});
     PhoneControl::setPageHandler({});
     for (const Shown &shown : asConst(m_samples))
         delete shown.sample.data();

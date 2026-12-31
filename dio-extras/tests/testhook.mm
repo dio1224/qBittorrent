@@ -29,13 +29,16 @@
 
 #import <Cocoa/Cocoa.h>
 #include <dlfcn.h>
+#include <typeinfo>
 
 #include <QAbstractButton>
 #include <QAbstractItemView>
 #include <QAction>
 #include <QApplication>
+#include <QContextMenuEvent>
 #include <QEventLoop>
 #include <QFile>
+#include <QHash>
 #include <QHelpEvent>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -49,9 +52,11 @@
 #include <QPushButton>
 #include <QSaveFile>
 #include <QScrollBar>
+#include <QStyleHints>
 #include <QTabWidget>
 #include <QTimer>
 #include <QToolTip>
+#include <QWheelEvent>
 #include <QWidget>
 
 using namespace Qt::Literals::StringLiterals;
@@ -65,7 +70,47 @@ namespace
 
     QString plain(QString text)
     {
-        return text.remove(u'&');
+        return text.replace(u"&&"_s, u"\1"_s).remove(u'&').replace(u'\1', u'&');
+    }
+
+    // "text", "text *" when it's checked, "text (off)" when it can't be used; [title, [...]] for one that has more
+    QJsonArray itemsOf(QMenu *menu)
+    {
+        QJsonArray items;
+        for (QAction *action : menu->actions())
+        {
+            if (!action->isVisible())
+                continue;
+            const QString text = action->isSeparator() ? (action->text().isEmpty() ? u"-"_s : (u"--- "_s + action->text()))
+                : (plain(action->text()) + (action->isChecked() ? u" *"_s : QString()) + (action->isEnabled() ? QString() : u" (off)"_s));
+            if (action->menu())
+            {
+                emit action->menu()->aboutToShow();
+                items.append(QJsonArray {text, itemsOf(action->menu())});
+            }
+            else
+            {
+                items.append(text);
+            }
+        }
+        return items;
+    }
+
+    bool pick(QMenu *menu, QJsonArray path)
+    {
+        const QString text = path.takeAt(0).toString();
+        for (QAction *action : menu->actions())
+        {
+            if (plain(action->text()) != text)
+                continue;
+            if (!path.isEmpty())
+                return action->menu() && pick(action->menu(), path);
+            if (!action->isEnabled())
+                return false;
+            action->trigger();
+            return true;
+        }
+        return false;
     }
 }
 
@@ -80,8 +125,22 @@ TestHook::TestHook(QObject *parent)
     timer->start(40);
 }
 
+// Somebody is working on this computer: they needn't see any of it
+void TestHook::hide()
+{
+    for (NSWindow *window in NSApp.windows)
+    {
+        if (window.alphaValue == 0)
+            continue;
+        window.alphaValue = 0;
+        window.ignoresMouseEvents = YES;
+        [window orderBack:nil];
+    }
+}
+
 void TestHook::look()
 {
+    hide();
     QFile in {m_folder + u"/in.json"_s};
     if (m_isBusy || !in.exists() || !in.open(QIODevice::ReadOnly))
         return;
@@ -113,7 +172,8 @@ QWidget *TestHook::find(const QJsonObject &step) const
         if (!widget->isVisible())
             continue;
         const bool fits = name.isEmpty()
-            ? (kind.isEmpty() ? (qobject_cast<QMainWindow *>(widget) != nullptr) : (QString::fromLatin1(widget->metaObject()->className()) == kind))
+            ? (kind.isEmpty() ? (qobject_cast<QMainWindow *>(widget) != nullptr)
+                : ((QString::fromLatin1(widget->metaObject()->className()) == kind) || QString::fromLatin1(typeid(*widget).name()).contains(QString::number(kind.size()) + kind)))
             : (widget->objectName() == name);
         if (fits && (n-- == 0))
             return widget;
@@ -222,6 +282,9 @@ QJsonObject TestHook::perform(const QJsonObject &step)
         NSWindow *window = reinterpret_cast<NSView *>(widget->window()->winId()).window;
         if (!create || !window)
             return no(u"not possible here"_s);
+        window.alphaValue = 1;      // behind everything else
+        [window orderBack:nil];
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.25]];
         CGImageRef image = create(CGRectNull, 8 /* including window */, static_cast<uint32_t>(window.windowNumber), 1 /* no frame */);
         if (!image)
             return no(u"no picture"_s);
@@ -233,6 +296,13 @@ QJsonObject TestHook::perform(const QJsonObject &step)
     if (what == u"resize")
     {
         widget->window()->resize(step[u"w"_s].toInt(1200), step[u"h"_s].toInt(800));
+        return yes;
+    }
+    // "light", "dark" or nothing for what the system has
+    if (what == u"scheme")
+    {
+        const QString scheme = step[u"scheme"_s].toString();
+        QGuiApplication::styleHints()->setColorScheme((scheme == u"light") ? Qt::ColorScheme::Light : (scheme == u"dark") ? Qt::ColorScheme::Dark : Qt::ColorScheme::Unknown);
         return yes;
     }
     if (what == u"tab")
@@ -340,6 +410,41 @@ QJsonObject TestHook::perform(const QJsonObject &step)
             return {{u"ok"_s, true}, {u"text"_s, QToolTip::text()}};
         }
         return yes;
+    }
+    if (what == u"context")
+    {
+        // what a right-click offers
+        QWidget *target = widget;
+        if (auto *area = qobject_cast<QAbstractScrollArea *>(widget))
+            target = area->viewport();
+        const QPoint pos {step[u"x"_s].toInt(), step[u"y"_s].toInt()};
+        QContextMenuEvent event {QContextMenuEvent::Mouse, pos, target->mapToGlobal(pos)};
+        QCoreApplication::sendEvent(target, &event);
+        hide();
+        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu)
+            return no(u"no menu"_s);
+        QJsonObject answer {{u"ok"_s, true}, {u"items"_s, itemsOf(menu)}};
+        if (const QString file = step[u"file"_s].toString(); !file.isEmpty())
+            menu->grab().save(file);
+        if (const QJsonArray path = step[u"pick"_s].toArray(); !path.isEmpty())
+            answer[u"ok"_s] = pick(menu, path);
+        menu->close();
+        return answer;
+    }
+    if (what == u"wheel")
+    {
+        // two fingers on the trackpad
+        QWidget *target = widget;
+        if (auto *area = qobject_cast<QAbstractScrollArea *>(widget))
+            target = area->viewport();
+        const QPointF pos {step[u"x"_s].toDouble(), step[u"y"_s].toDouble()};
+        const QPoint by {step[u"dx"_s].toInt(), step[u"dy"_s].toInt()};
+        static const QHash<QString, Qt::ScrollPhase> phases {{u"begin"_s, Qt::ScrollBegin}, {u"update"_s, Qt::ScrollUpdate}, {u"momentum"_s, Qt::ScrollMomentum}, {u"end"_s, Qt::ScrollEnd}};
+        QWheelEvent event {pos, target->mapToGlobal(pos), by, by, Qt::NoButton, Qt::NoModifier, phases.value(step[u"phase"_s].toString(), Qt::NoScrollPhase), false
+            , Qt::MouseEventSynthesizedBySystem};
+        QCoreApplication::sendEvent(target, &event);
+        return {{u"ok"_s, true}, {u"taken"_s, event.isAccepted()}};
     }
     if (what == u"key")
     {

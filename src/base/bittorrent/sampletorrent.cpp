@@ -39,16 +39,10 @@
 
 #include "base/global.h"
 #include "base/utils/fs.h"
+#include "extensiondata.h"
 #include "sessionimpl.h"
 
 using namespace BitTorrent;
-
-namespace
-{
-    // A player goes back and forth between a file's index and where it plays, so more than the last part is kept
-    const qint64 MOST_HELD = 96 * 1024 * 1024;
-    const int LEAST_KEPT = 4;
-}
 
 SampleTorrent::SampleTorrent(SessionImpl *session, const InfoHash &infoHash, const Path &folder)
     : QObject(session)
@@ -56,6 +50,12 @@ SampleTorrent::SampleTorrent(SessionImpl *session, const InfoHash &infoHash, con
     , m_infoHash {infoHash}
     , m_folder {folder}
 {
+    m_blocks = SampleBlocks::make();
+    connect(m_blocks.get(), &SampleBlocks::arrived, this, [this]
+    {
+        m_blocks->heard();
+        emit arrived();
+    });
 }
 
 SampleTorrent::~SampleTorrent()
@@ -78,6 +78,14 @@ Path SampleTorrent::folder()
         return Utils::Fs::tempPath() / Path(u"samples-%1"_s.arg(QCoreApplication::applicationPid()));
     }();
     return path;
+}
+
+QStringList SampleTorrent::trackers()
+{
+    return {u"udp://tracker.opentrackr.org:1337/announce"_s, u"udp://open.stealth.si:80/announce"_s, u"udp://tracker.torrent.eu.org:451/announce"_s
+        , u"udp://open.demonii.com:1337/announce"_s, u"udp://exodus.desync.com:6969/announce"_s, u"udp://open.tracker.cl:1337/announce"_s
+        , u"udp://tracker.theoks.net:6969/announce"_s, u"udp://tracker.qu.ax:6969/announce"_s, u"udp://explodie.org:6969/announce"_s
+        , u"udp://tracker.dler.org:6969/announce"_s, u"udp://tracker-udp.gbitt.info:80/announce"_s, u"udp://tracker.t-rb.org:6969/announce"_s};
 }
 
 InfoHash SampleTorrent::infoHash() const
@@ -110,54 +118,132 @@ TorrentInfo SampleTorrent::info() const
     return info ? TorrentInfo(*info) : TorrentInfo();
 }
 
-QByteArray SampleTorrent::piece(const int index) const
+QByteArray SampleTorrent::read(const qint64 from, const qint64 most) const
 {
-    return m_pieces.value(index);
+    return m_blocks->read(from, most);
 }
 
-bool SampleTorrent::isComing(const int index) const
+bool SampleTorrent::has(const Part &part) const
 {
-    if (!m_handle.is_valid())
-        return false;
-    try
-    {
-        return !isPaused() || m_handle.have_piece(lt::piece_index_t(index));
-    }
-    catch (const std::exception &)
-    {
-        return false;
-    }
+    return m_blocks->has(part.from, part.to);
 }
 
-void SampleTorrent::want(const QList<int> &pieces)
+bool SampleTorrent::isComing([[maybe_unused]] const qint64 from) const
+{
+    return m_handle.is_valid() && !isPaused();
+}
+
+bool SampleTorrent::isOnDisk(const int piece)
+{
+    if (isHidden())
+        return false;
+    if (const auto iter = m_onDisk.constFind(piece); iter != m_onDisk.cend())
+        return *iter;
+    return m_onDisk[piece] = m_handle.have_piece(lt::piece_index_t(piece));
+}
+
+void SampleTorrent::want(const QList<Part> &parts)
 {
     if (!m_handle.is_valid())
+        return;
+    const std::shared_ptr<const lt::torrent_info> info = m_handle.torrent_file();
+    if (!info)
         return;
 
     try
     {
-        for (const int index : asConst(m_wanted))
+        // what's on the disk already is read from there
+        const qint64 length = info->piece_length();
+        QList<Part> missing;
+        QList<int> pieces;
+        QList<int> reads;
+        for (const Part &part : parts)
         {
-            if (pieces.contains(index) || !m_asked.remove(index))
-                continue;
-            m_handle.reset_piece_deadline(lt::piece_index_t(index));
-            if (isHidden())
-                m_handle.piece_priority(lt::piece_index_t(index), lt::dont_download);
+            const qint64 to = std::min<qint64>(part.to, info->total_size());
+            for (qint64 from = std::max<qint64>(0, part.from); from < to;)
+            {
+                const int piece = static_cast<int>(from / length);
+                const qint64 next = std::min(to, ((piece + 1) * length));
+                if (isOnDisk(piece))
+                {
+                    if (!m_blocks->has(from, next) && !m_reading.contains(piece) && !reads.contains(piece))
+                        reads.append(piece);
+                }
+                else
+                {
+                    if (!pieces.contains(piece))
+                        pieces.append(piece);
+                    if (!missing.isEmpty() && (missing.last().to == from))
+                        missing.last().to = next;
+                    else
+                        missing.append({.from = from, .to = next});
+                }
+                from = next;
+            }
         }
 
-        for (qsizetype i = 0; i < pieces.size(); ++i)
+        m_missing = pieces;
+        // all of them count as wanted, or what is read is thrown away
+        const bool isNew = m_blocks->want(parts, missing);
+        for (const int piece : asConst(reads))
         {
-            const int index = pieces[i];
-            if (m_pieces.contains(index) || m_asked.contains(index))
-                continue;
-            m_asked.insert(index);
-            if (isHidden())
-                m_handle.piece_priority(lt::piece_index_t(index), lt::top_priority);
-            m_handle.set_piece_deadline(lt::piece_index_t(index), static_cast<int>(i * 400), lt::torrent_handle::alert_when_available);
+            m_reading.insert(piece);
+            m_handle.read_piece(lt::piece_index_t(piece));
         }
-        m_wanted = pieces;
+
+        // who has them gets to know that they're wanted. None is ever taken back: without anything to load a torrent counts
+        // as finished, and is let go of by the others
+        std::vector<std::pair<lt::piece_index_t, lt::download_priority_t>> changes;
+        if (isHidden() && m_raised.isEmpty() && !pieces.isEmpty())
+        {
+            std::vector<lt::download_priority_t> all {static_cast<std::size_t>(info->num_pieces()), lt::dont_download};
+            for (const int index : asConst(pieces))
+            {
+                m_raised.insert(index);
+                all[static_cast<std::size_t>(index)] = lt::top_priority;
+            }
+            m_handle.prioritize_pieces(all);
+        }
+        for (const int index : asConst(pieces))
+        {
+            if (!isHidden() || m_raised.contains(index))
+                continue;
+            m_raised.insert(index);
+            changes.emplace_back(lt::piece_index_t(index), lt::top_priority);
+        }
+        if (!changes.empty())
+            m_handle.prioritize_pieces(changes);
+        if (isNew)
+            nudge();
     }
     catch (const std::exception &) {}  // it went away just now
+}
+
+// The connections live in libtorrent's own thread, and so does everything that's asked of them
+void SampleTorrent::nudge()
+{
+    if (!m_handle.is_valid())
+        return;
+    try
+    {
+        // libtorrent asks the network that needs no trackers for one torrent every few seconds only
+        if (++m_nudges; (m_nudges == 2) || (m_nudges == 24))
+            m_handle.force_dht_announce();
+        if (!m_blocks->isWaiting())
+            return;
+        // Nobody shares it, but there may be a site that serves it. Only libtorrent itself can ask that one, for whole pieces
+        if (!isHidden() && ((m_nudges % 10) == 0) && (m_blocks->connected() == 0))
+        {
+            for (int i = 0; i < std::min<int>(8, static_cast<int>(m_missing.size())); ++i)
+                m_handle.set_piece_deadline(lt::piece_index_t(m_missing[i]), 0);
+        }
+        m_handle.add_extension([blocks = m_blocks](const lt::torrent_handle &, LTClientData) -> std::shared_ptr<lt::torrent_plugin>
+        {
+            blocks->askAll();
+            return {};
+        });
+    }
+    catch (const std::exception &) {}
 }
 
 SampleTorrent::Traffic SampleTorrent::traffic() const
@@ -168,8 +254,8 @@ SampleTorrent::Traffic SampleTorrent::traffic() const
     try
     {
         const lt::torrent_status status = m_handle.status({});
-        return {.seeds = status.num_seeds, .peers = status.num_peers, .known = std::max(status.list_peers, status.list_seeds)
-            , .speed = status.download_payload_rate, .received = status.total_payload_download};
+        return {.seeds = status.num_seeds, .peers = m_blocks->connected(), .open = m_blocks->open(), .known = std::max(status.list_peers, status.list_seeds)
+            , .speed = status.download_payload_rate, .received = (isHidden() ? status.total_payload_download : m_blocks->received())};
     }
     catch (const std::exception &)
     {
@@ -177,26 +263,37 @@ SampleTorrent::Traffic SampleTorrent::traffic() const
     }
 }
 
+QString SampleTorrent::account() const
+{
+    return m_blocks->account();
+}
+
 void SampleTorrent::setHandle(const lt::torrent_handle &handle)
 {
     m_handle = handle;
     if (hasMetadata())
-        emit metadataReceived();
+        handleMetadata();
+    else
+        nudge();
+}
+
+void SampleTorrent::handleMetadata()
+{
+    m_blocks->setInfo(m_handle.torrent_file());
+    emit metadataReceived();
 }
 
 void SampleTorrent::handlePiece(const lt::read_piece_alert *alert)
 {
     const int index = static_cast<int>(alert->piece);
-    if (!m_asked.remove(index) || alert->error || !alert->buffer)
-        return;  // no longer needed, or given up on
-
-    m_pieces.insert(index, QByteArray(alert->buffer.get(), alert->size));
-    m_order.append(index);
-    m_held += alert->size;
-    while ((m_held > MOST_HELD) && (m_order.size() > LEAST_KEPT))
-        m_held -= m_pieces.take(m_order.takeFirst()).size();
-
-    emit pieceReady(index);
+    if (!m_reading.remove(index))
+        return;
+    // somebody else has it, then
+    if (alert->error || !alert->buffer)
+        m_onDisk[index] = false;
+    else
+        m_blocks->put(index, QByteArrayView(alert->buffer.get(), alert->size));
+    emit arrived();
 }
 
 void SampleTorrent::close(const QString &reason)

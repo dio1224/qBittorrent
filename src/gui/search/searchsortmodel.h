@@ -63,6 +63,12 @@ public:
         CODEC,
         IN_PLEX,
         WARNING,
+        USER,               // who released it, and who uploaded it
+        TITLE,              // of the movie, the show, the album, the book
+        SEASON,
+        EPISODE,
+        YEAR,
+        ARTIST,             // or the author
         NB_SEARCH_COLUMNS
     };
 
@@ -140,9 +146,14 @@ public:
     void clearColumnValueFilters();
     // The value a column filter compares for one source row ("Too small for 4K" without the size)
     static QString filterValue(const QAbstractItemModel *model, int sourceRow, int column, const QModelIndex &parent = {});
+    // The same for a cell that stands for several: every site that listed it, its group and its uploader
+    static QStringList filterValues(const QAbstractItemModel *model, int sourceRow, int column, const QModelIndex &parent = {});
 
     void enableNameFilter(bool enabled);
     void setNameFilter(const QString &searchTerm = {});
+    // Only what's from this group or person, however it's written, and about this
+    void setUserFilter(const QString &user, const QString &subject = {});
+    QString userFilter() const;
 
     //! \brief Sets parameters for filtering by size
     //! \param minSize minimal size in bytes
@@ -206,7 +217,7 @@ private:
     bool ruleMatches(int sourceRow, const QModelIndex &sourceParent, const CompiledRule &rule) const;
     QList<CompiledRule> compileRules(const QList<FilterRule> &rules) const;
     void compileSearchTermWords();
-    int compareColumn(int column, const QModelIndex &left, const QModelIndex &right) const;
+    int compareColumn(int column, Qt::SortOrder order, const QModelIndex &left, const QModelIndex &right) const;
     bool rulesPass(const QList<CompiledRule> &rules, bool matchAll, int sourceRow, const QModelIndex &sourceParent) const;
 
     QList<CompiledRule> m_filterRules;
@@ -225,6 +236,8 @@ private:
     mutable QHash<int, QList<int>> m_bands;
     mutable bool m_bandsDirty = true;
     QHash<int, QSet<QString>> m_columnValueFilters;
+    QString m_user;
+    QList<QRegularExpression> m_subjectRegexes;
     mutable int m_ignoredValueColumn = -1;
     int m_minSeeds = 0, m_maxSeeds = -1;
     int m_minLeeches = 0, m_maxLeeches = -1;

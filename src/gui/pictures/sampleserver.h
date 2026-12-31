@@ -28,16 +28,19 @@
 #pragma once
 
 #include <QByteArray>
+#include <QList>
 #include <QObject>
 #include <QPointer>
 #include <QString>
+
+#include "videoindex.h"
 
 class QTcpServer;
 class QTcpSocket;
 
 class Sample;
 
-// Dio: hands the parts of a torrent to ffmpeg as they arrive, and finished clips to the player. Only this computer can
+// Dio: hands the bytes of a torrent to ffmpeg as they arrive, and finished clips to the player. Only this computer can
 // reach it, and only with the key that is part of every address.
 class SampleServer final : public QObject
 {
@@ -48,6 +51,8 @@ public:
     static SampleServer *instance();
 
     QString partsAddress(const Sample *sample, int file) const;
+    // Its beginning, and then what comes from some place on: looks like a short file of its own
+    QString windowAddress(const Sample *sample, int file, qint64 head, const VideoIndex::Part &part) const;
     QString clipAddress(const Sample *sample) const;
 
 private:
@@ -59,26 +64,25 @@ private:
     QString m_key;
 };
 
-// One open connection of ffmpeg: a file from some place on, waiting where parts are missing
+// One open connection of ffmpeg: a file from some place on, waiting where something is missing
 class PartsReader final : public QObject
 {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(PartsReader)
 
 public:
-    PartsReader(Sample *sample, int file, qint64 from, qint64 to, QTcpSocket *socket);
+    PartsReader(Sample *sample, int file, const QList<VideoIndex::Part> &parts, QTcpSocket *socket);
     ~PartsReader() override;
 
-    QList<int> needs() const;
+    QList<VideoIndex::Part> needs() const;      // in the torrent
     void attach();      // to the torrent the sample has now
 
 private:
     void feed();
-    qint64 fileStart() const;
 
     QPointer<Sample> m_sample;
     QTcpSocket *m_socket = nullptr;
     int m_file = -1;
-    qint64 m_at = 0;
-    qint64 m_end = 0;
+    QList<VideoIndex::Part> m_parts;            // of the file: what's left to send
+    qint64 m_sent = 0;
 };

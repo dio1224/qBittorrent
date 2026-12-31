@@ -1,0 +1,1488 @@
+/*
+ * Bittorrent Client using Qt and libtorrent.
+ * Copyright (C) 2026  Diossley Rodriguez
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
+ *
+ * In addition, as a special exception, the copyright holders give permission to
+ * link this program with the OpenSSL project's "OpenSSL" library (or with
+ * modified versions of it that use the same license as the "OpenSSL" library),
+ * and distribute the linked executables. You must obey the GNU General Public
+ * License in all respects for all of the code used other than "OpenSSL".  If you
+ * modify file(s), you may extend this exception to your version of the file(s),
+ * but you are not obligated to do so. If you do not wish to do so, delete this
+ * exception statement from your version.
+ */
+
+#include "aboutpanel.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <functional>
+#include <utility>
+
+#include <QAbstractButton>
+#include <QAbstractScrollArea>
+#include <QApplication>
+#include <QContextMenuEvent>
+#include <QDesktopServices>
+#include <QFontDatabase>
+#include <QFrame>
+#include <QHelpEvent>
+#include <QImageReader>
+#include <QLabel>
+#include <QMenu>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QScrollBar>
+#include <QTextLayout>
+#include <QThreadPool>
+#include <QTimer>
+#include <QToolTip>
+#include <QUrl>
+#include <QVariantAnimation>
+#include <QVBoxLayout>
+
+#include "base/bittorrent/session.h"
+#include "base/bittorrent/torrent.h"
+#include "base/global.h"
+#include "gui/pictures/pictures.h"
+#include "gui/pictures/titles.h"
+#include "gui/tomediawright.h"
+#include "aboutchoice.h"
+
+#ifdef Q_OS_MACOS
+#include "gui/macutilities.h"
+#endif
+
+using namespace std::chrono_literals;
+
+namespace
+{
+    const int GAP = 22;
+    const int COLUMN_GAP = 18;
+    const int COLUMN_WIDTH = 168;
+    const int LEAST_TEXT = 330;
+    const int BUTTON_HEIGHT = 30;
+    const int FACT_GAP = 11;
+    const int PART_HEIGHT = 26;
+    const QColor DARK {24, 25, 29};
+
+    QFont fontOf(const qreal points, const QFont::Weight weight = QFont::Normal)
+    {
+        QFont font = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
+        font.setPointSizeF(points);
+        font.setWeight(weight);
+        return font;
+    }
+
+    QFont figures(QFont font)
+    {
+        font.setFeature("tnum", 1);     // all as wide as each other
+        return font;
+    }
+
+    QColor withAlpha(QColor color, const qreal alpha)
+    {
+        color.setAlphaF(static_cast<float>(alpha));
+        return color;
+    }
+
+    QPixmap symbolOf(const QString &name, const qreal points, const QColor &color, const qreal ratio, const int weight = 500)
+    {
+#ifdef Q_OS_MACOS
+        return MacUtils::symbol(name, points, weight, color, ratio);
+#else
+        Q_UNUSED(name) Q_UNUSED(points) Q_UNUSED(color) Q_UNUSED(ratio) Q_UNUSED(weight)
+        return {};
+#endif
+    }
+
+    bool isMotionReduced()
+    {
+#ifdef Q_OS_MACOS
+        return MacUtils::isMotionReduced();
+#else
+        return false;
+#endif
+    }
+
+    // Up to so many lines, the last one cut when there's more. Tells how high it is; without a painter that's all it does
+    int drawText(QPainter *painter, const QRectF &area, const QString &text, const QFont &font, const QColor &color, const int most, bool *isCut = nullptr)
+    {
+        if (isCut)
+            *isCut = false;
+        if ((most <= 0) || text.isEmpty() || (area.width() < 10))
+            return 0;
+        const QString plain = QString(text).replace(u'\n', QChar::LineSeparator);
+        const QFontMetricsF metrics {font};
+        QTextLayout layout {plain, font};
+        QTextOption option;
+        option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        layout.setTextOption(option);
+        layout.setCacheEnabled(true);
+        if (painter)
+            painter->setPen(color);
+        qreal y = 0;
+        int count = 0;
+        layout.beginLayout();
+        while (true)
+        {
+            QTextLine line = layout.createLine();
+            if (!line.isValid())
+                break;
+            line.setLineWidth(area.width());
+            line.setPosition({0, y});
+            ++count;
+            const int end = line.textStart() + line.textLength();
+            if ((count == most) && (end < plain.size()))
+            {
+                if (isCut)
+                    *isCut = true;
+                if (painter)
+                {
+                    painter->setFont(font);
+                    QString rest = plain.sliced(line.textStart());
+                    rest.truncate(rest.indexOf(QChar::LineSeparator, line.textLength()) < 0 ? rest.size() : (line.textLength() + 40));
+                    rest.replace(QChar::LineSeparator, u' ');
+                    painter->drawText(QPointF(area.x(), (area.y() + y + line.ascent())), metrics.elidedText(rest, Qt::ElideRight, area.width()));
+                }
+                y += line.height();
+                break;
+            }
+            if (painter)
+                line.draw(painter, area.topLeft());
+            y += line.height();
+            if (count == most)
+                break;
+        }
+        layout.endLayout();
+        return static_cast<int>(std::ceil(y));
+    }
+
+    // A few passes of this look like glass
+    void blur(QImage &image, const int radius)
+    {
+        const int width = image.width();
+        const int height = image.height();
+        const auto pass = [radius](const int length, const std::function<QRgb (int)> &get, const std::function<void (int, QRgb)> &set)
+        {
+            QList<QRgb> line(length);
+            for (int i = 0; i < length; ++i)
+                line[i] = get(i);
+            for (int i = 0; i < length; ++i)
+            {
+                int red = 0;
+                int green = 0;
+                int blue = 0;
+                for (int j = -radius; j <= radius; ++j)
+                {
+                    const QRgb color = line[std::clamp((i + j), 0, (length - 1))];
+                    red += qRed(color);
+                    green += qGreen(color);
+                    blue += qBlue(color);
+                }
+                const int n = (2 * radius) + 1;
+                set(i, qRgb((red / n), (green / n), (blue / n)));
+            }
+        };
+        for (int round = 0; round < 3; ++round)
+        {
+            for (int y = 0; y < height; ++y)
+                pass(width, [&](const int x) { return image.pixel(x, y); }, [&](const int x, const QRgb color) { image.setPixel(x, y, color); });
+            for (int x = 0; x < width; ++x)
+                pass(height, [&](const int y) { return image.pixel(x, y); }, [&](const int y, const QRgb color) { image.setPixel(x, y, color); });
+        }
+    }
+
+    // A lamp or a white shirt right behind the words: whatever is still bright gets softer, everything dark stays as it is
+    void calm(QImage &image)
+    {
+        const int zones = 64;       // from left to right it may be a little brighter, without a visible step
+        QList<QList<int>> parts(zones, QList<int>(256));
+        for (int zone = 0; zone < zones; ++zone)
+        {
+            const double there = std::clamp((((zone / (zones - 1.0)) - 0.3) / 0.35), 0.0, 1.0);
+            const double fine = 0.13 + (0.05 * there);      // up to here nothing changes
+            const double more = 0.09 + (0.02 * there);
+            for (int gray = 0; gray < 256; ++gray)
+            {
+                const double light = std::max(gray, 1) / 255.0;
+                parts[zone][gray] = (light <= fine) ? 256 : static_cast<int>(256 * (fine + (more * (1 - std::exp(-(light - fine) / more)))) / light);
+            }
+        }
+        const int width = image.width();
+        for (int y = 0; y < image.height(); ++y)
+        {
+            auto *line = reinterpret_cast<QRgb *>(image.scanLine(y));
+            for (int x = 0; x < width; ++x)
+            {
+                const QRgb color = line[x];
+                const int part = parts[(x * zones) / width][qGray(color)];
+                line[x] = qRgb(((qRed(color) * part) >> 8), ((qGreen(color) * part) >> 8), ((qBlue(color) * part) >> 8));
+            }
+        }
+    }
+
+    // The wide picture behind everything, dark enough for the words: most where the title stands, less where there's nothing
+    QImage bakePicture(const QImage &source, const QSize &size)
+    {
+        QImage image = source.scaledToWidth(size.width(), Qt::SmoothTransformation);
+        if (image.height() < size.height())
+            image = source.scaledToHeight(size.height(), Qt::SmoothTransformation);
+        // heads are in the upper part
+        image = image.copy(((image.width() - size.width()) / 2), static_cast<int>((image.height() - size.height()) * 0.22), size.width(), size.height())
+            .convertToFormat(QImage::Format_RGB32);
+
+        // a night scene needs little of it, a snowy one a lot
+        const QImage sample = image.scaled(48, 12, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        const auto lightOf = [&sample](const double from, const double to)
+        {
+            int sum = 0;
+            int count = 0;
+            for (int y = 0; y < sample.height(); ++y)
+            {
+                for (int x = static_cast<int>(sample.width() * from); x < static_cast<int>(sample.width() * to); ++x)
+                {
+                    sum += qGray(sample.pixel(x, y));
+                    ++count;
+                }
+            }
+            return static_cast<double>(sum) / (255.0 * std::max(1, count));
+        };
+        // how much of it may stay for the words to be easy to read
+        const auto shade = [](const double light, const double wanted) { return QColor(8, 9, 12, static_cast<int>(255 * std::clamp((1 - (wanted / std::max(light, 0.02))), 0.18, 0.88))); };
+        const double left = lightOf(0, 0.5);
+        const double right = lightOf(0.5, 1);
+        QPainter painter {&image};
+        QLinearGradient across {0, 0, static_cast<qreal>(size.width()), 0};
+        across.setColorAt(0, shade(left, 0.055));
+        across.setColorAt(0.34, shade(left, 0.075));
+        across.setColorAt(0.60, shade(right, 0.17));
+        across.setColorAt(0.76, shade(right, 0.13));
+        across.setColorAt(1, shade(right, 0.10));
+        painter.fillRect(image.rect(), across);
+        QLinearGradient down {0, 0, 0, static_cast<qreal>(size.height())};
+        down.setColorAt(0, QColor(8, 9, 12, 30));
+        down.setColorAt(0.5, QColor(8, 9, 12, 10));
+        down.setColorAt(1, QColor(8, 9, 12, 110));
+        painter.fillRect(image.rect(), down);
+        painter.end();
+        calm(image);
+        return image;
+    }
+
+    // The colors of the cover, out of focus
+    QImage bakeBlurred(const QImage &source, const QSize &size)
+    {
+        QImage small = source.convertToFormat(QImage::Format_RGB32).scaled(72, 72, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+        // the middle band, in the shape of the panel
+        const int band = std::clamp(((small.width() * size.height()) / std::max(1, size.width())), 14, small.height());
+        small = small.copy(0, ((small.height() - band) / 2), small.width(), band);
+        blur(small, 6);
+
+        qint64 light = 0;
+        for (int y = 0; y < small.height(); ++y)
+        {
+            for (int x = 0; x < small.width(); ++x)
+            {
+                QColor color = QColor::fromRgb(small.pixel(x, y));
+                float hue = 0;
+                float saturation = 0;
+                float value = 0;
+                color.getHsvF(&hue, &saturation, &value);
+                color.setHsvF(std::max(hue, 0.0f), std::min(1.0f, (saturation * 1.25f)), value);
+                small.setPixel(x, y, color.rgb());
+                light += qGray(color.rgb());
+            }
+        }
+        const double average = static_cast<double>(light) / (small.width() * small.height() * 255.0);
+        // in two steps, or the few points it's made of show as stripes
+        small = small.scaled(360, std::max(24, ((360 * size.height()) / std::max(1, size.width()))), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        blur(small, 5);
+        QImage image = small.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        QPainter painter {&image};
+        painter.fillRect(image.rect(), QColor(10, 10, 14, static_cast<int>(255 * std::clamp((1 - (0.27 / std::max(average, 0.01))), 0.30, 0.78))));
+        QLinearGradient across {0, 0, static_cast<qreal>(size.width()), 0};
+        across.setColorAt(0, QColor(10, 10, 14, 20));
+        across.setColorAt(1, QColor(10, 10, 14, 92));
+        painter.fillRect(image.rect(), across);
+        return image;
+    }
+
+    // A title's lettering without its empty edges, and white when it's made for a light page
+    QImage prepareLogo(const QImage &source)
+    {
+        const QImage image = source.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        int left = image.width();
+        int right = -1;
+        int top = image.height();
+        int bottom = -1;
+        qint64 light = 0;
+        qint64 weight = 0;
+        for (int y = 0; y < image.height(); ++y)
+        {
+            const auto *line = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+            for (int x = 0; x < image.width(); ++x)
+            {
+                const int alpha = qAlpha(line[x]);
+                if (alpha < 24)
+                    continue;
+                left = std::min(left, x);
+                right = std::max(right, x);
+                top = std::min(top, y);
+                bottom = std::max(bottom, y);
+                light += qGray(line[x]);
+                weight += alpha;
+            }
+        }
+        if (right < left)
+            return {};
+        QImage logo = image.copy(left, top, (right - left + 1), (bottom - top + 1));
+        // a picture without any see-through part isn't lettering
+        if ((weight / 255.0) > (0.97 * logo.width() * logo.height()))
+            return {};
+        if ((static_cast<double>(light) / std::max<qint64>(1, weight)) < 0.33)
+        {
+            QPainter painter {&logo};
+            painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            painter.fillRect(logo.rect(), Qt::white);
+        }
+        return logo;
+    }
+
+    QImage readImage(const QString &file)
+    {
+        QImageReader reader {file};
+        reader.setDecideFormatFromContent(true);
+        reader.setAutoTransform(true);
+        return reader.read();
+    }
+}
+
+// A pill with a symbol, with words, or with both
+class PanelButton final : public QAbstractButton
+{
+public:
+    PanelButton(const QString &symbol, const bool isMain, QWidget *parent)
+        : QAbstractButton(parent)
+        , m_symbol {symbol}
+        , m_isMain {isMain}
+    {
+        setAttribute(Qt::WA_Hover);
+        setCursor(Qt::ArrowCursor);
+        setFocusPolicy(Qt::TabFocus);
+        setFixedHeight(BUTTON_HEIGHT);
+    }
+
+    void setOnPicture(const bool isOnPicture)
+    {
+        if (isOnPicture == m_isOnPicture)
+            return;
+        m_isOnPicture = isOnPicture;
+        update();
+    }
+
+    QSize sizeHint() const override
+    {
+        if (text().isEmpty())
+            return {BUTTON_HEIGHT, BUTTON_HEIGHT};
+        return {(QFontMetrics(fontOf(13, QFont::DemiBold)).horizontalAdvance(text()) + (m_symbol.isEmpty() ? 0 : 21) + 28), BUTTON_HEIGHT};
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter {this};
+        painter.setRenderHint(QPainter::Antialiasing);
+        if (!isEnabled())
+            painter.setOpacity(0.45);
+
+        QColor back;
+        QColor ink;
+        const bool isWarm = underMouse() && isEnabled();
+        if (m_isOnPicture)
+        {
+            back = withAlpha(Qt::white, (m_isMain ? (isDown() ? 0.76 : isWarm ? 1.0 : 0.94) : (isDown() ? 0.36 : isWarm ? 0.27 : 0.19)));
+            ink = m_isMain ? QColor(18, 18, 20) : QColor(255, 255, 255);
+        }
+        else if (m_isMain)
+        {
+            back = palette().color(QPalette::Accent);
+            back = isDown() ? back.darker(118) : isWarm ? back.lighter(108) : back;
+            ink = Qt::white;
+        }
+        else
+        {
+            ink = palette().color(QPalette::WindowText);
+            back = withAlpha(ink, (isDown() ? 0.18 : isWarm ? 0.13 : 0.08));
+        }
+
+        const QRectF pill = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(back);
+        painter.drawRoundedRect(pill, (pill.height() / 2), (pill.height() / 2));
+
+        const QPixmap symbol = m_symbol.isEmpty() ? QPixmap() : symbolOf(m_symbol, (text().isEmpty() ? 13 : 12), ink, devicePixelRatioF(), 600);
+        const QSizeF size = symbol.isNull() ? QSizeF() : symbol.deviceIndependentSize();
+        if (text().isEmpty())
+        {
+            painter.drawPixmap(QPointF(((width() - size.width()) / 2), ((height() - size.height()) / 2)), symbol);
+        }
+        else
+        {
+            qreal x = 14;
+            if (!symbol.isNull())
+            {
+                painter.drawPixmap(QPointF((x + ((14 - size.width()) / 2)), ((height() - size.height()) / 2)), symbol);
+                x += 21;
+            }
+            painter.setFont(fontOf(13, QFont::DemiBold));
+            painter.setPen(ink);
+            painter.drawText(QRectF(x, -0.5, (width() - x - 8), height()), (Qt::AlignLeft | Qt::AlignVCenter), text());
+        }
+        if (hasFocus())
+        {
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(withAlpha((m_isOnPicture ? QColor(Qt::white) : palette().color(QPalette::Accent)), 0.75), 2));
+            painter.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), (height() / 2.0), (height() / 2.0));
+        }
+    }
+
+private:
+    QString m_symbol;
+    bool m_isMain = false;
+    bool m_isOnPicture = false;
+};
+
+// A part of the panel that scrolls by itself. What's behind it shows through
+class PanelScroller final : public QAbstractScrollArea
+{
+public:
+    using Paint = std::function<void (QPainter &painter, int width)>;
+
+    PanelScroller(const Paint &paint, QWidget *parent)
+        : QAbstractScrollArea(parent)
+        , m_paint {paint}
+    {
+        setFrameShape(QFrame::NoFrame);
+        // a thin mark of its own while somebody is there. A bar would cut through the picture
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        setFocusPolicy(Qt::NoFocus);
+        setAutoFillBackground(false);
+        viewport()->setAutoFillBackground(false);
+        viewport()->setMouseTracking(true);
+        verticalScrollBar()->setSingleStep(12);
+    }
+
+    void setContentHeight(const int height)
+    {
+        m_height = height;
+        updateBar();
+        viewport()->update();
+    }
+
+    QPoint toContent(const QPoint &pos) const
+    {
+        return {pos.x(), (pos.y() + verticalScrollBar()->value())};
+    }
+
+    void setMark(const QColor &color)
+    {
+        m_mark = color;
+    }
+
+    void show(const int from, const int height)
+    {
+        verticalScrollBar()->setValue(from - ((viewport()->height() - height) / 2));
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter {viewport()};
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.save();
+        painter.translate(0, -verticalScrollBar()->value());
+        m_paint(painter, viewport()->width());
+        painter.restore();
+
+        const int most = verticalScrollBar()->maximum();
+        if ((most <= 0) || !m_isWarm)
+            return;
+        const qreal whole = viewport()->height() - 4;
+        const qreal length = std::max(28.0, ((whole * viewport()->height()) / m_height));
+        const qreal from = 2 + (((whole - length) * verticalScrollBar()->value()) / most);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(m_mark);
+        painter.drawRoundedRect(QRectF((viewport()->width() - 6), from, 4, length), 2, 2);
+    }
+
+    bool viewportEvent(QEvent *event) override
+    {
+        if ((event->type() == QEvent::Enter) || (event->type() == QEvent::Leave))
+        {
+            m_isWarm = (event->type() == QEvent::Enter);
+            viewport()->update();
+        }
+        return QAbstractScrollArea::viewportEvent(event);
+    }
+
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QAbstractScrollArea::resizeEvent(event);
+        updateBar();
+    }
+
+    void wheelEvent(QWheelEvent *event) override
+    {
+        // nothing to scroll: it's for whoever is behind it
+        if (verticalScrollBar()->maximum() == 0)
+            return event->ignore();
+        QAbstractScrollArea::wheelEvent(event);
+    }
+
+private:
+    void updateBar()
+    {
+        verticalScrollBar()->setPageStep(viewport()->height());
+        verticalScrollBar()->setRange(0, std::max(0, (m_height - viewport()->height())));
+    }
+
+    Paint m_paint;
+    int m_height = 0;
+    QColor m_mark;
+    bool m_isWarm = false;
+};
+
+AboutPanel::AboutPanel(QWidget *parent)
+    : QWidget(parent)
+    , m_fade {new QVariantAnimation(this)}
+    , m_groundTimer {new QTimer(this)}
+    , m_factsView {new PanelScroller([this](QPainter &painter, const int width) { paintFacts(painter, width); }, this)}
+    , m_partsView {new PanelScroller([this](QPainter &painter, const int width) { paintParts(painter, width); }, this)}
+    , m_playButton {new PanelButton(u"play.fill"_s, true, this)}
+    , m_folderButton {new PanelButton(u"folder"_s, false, this)}
+    , m_sendButton {new PanelButton(u"externaldrive.badge.plus"_s, false, this)}
+{
+    setMouseTracking(true);
+    setMinimumHeight(120);
+    m_factsView->viewport()->installEventFilter(this);
+
+    m_playButton->setText(tr("Play"));
+    m_folderButton->setToolTip(tr("Show in Finder"));
+    m_folderButton->setAccessibleName(tr("Show in Finder"));
+    connect(m_playButton, &QAbstractButton::clicked, this, [this] { emit playRequested(m_id); });
+    connect(m_folderButton, &QAbstractButton::clicked, this, [this] { emit folderRequested(m_id); });
+    m_sendButton->setText(tr("Send to Mediawright"));
+    if (ToMediawright *moves = ToMediawright::instance())
+    {
+        connect(m_sendButton, &QAbstractButton::clicked, moves, [this, moves] { moves->send({m_id}, window()); });
+        connect(moves, &ToMediawright::changed, this, [this](const BitTorrent::TorrentID &id)
+        {
+            if (id == m_id)
+                readContent();
+        });
+    }
+
+    m_fade->setStartValue(0.0);
+    m_fade->setEndValue(1.0);
+    m_fade->setEasingCurve(QEasingCurve::InOutQuad);
+    connect(m_fade, &QVariantAnimation::valueChanged, this, [this] { update(); });
+    connect(m_fade, &QVariantAnimation::finished, this, [this]
+    {
+        m_oldGroundPixmap = {};
+        m_oldGround = m_ground;
+        update();
+    });
+
+    m_groundTimer->setSingleShot(true);
+    connect(m_groundTimer, &QTimer::timeout, this, &AboutPanel::makeGround);
+
+    if (Titles *titles = Titles::instance())
+    {
+        connect(titles, &Titles::changed, this, [this](const BitTorrent::TorrentID &id)
+        {
+            if (id == m_id)
+            {
+                readContent();
+                readPictures();
+            }
+        });
+        connect(titles, &Titles::artReady, this, [this](const BitTorrent::TorrentID &id)
+        {
+            if (id == m_id)
+                readPictures();
+        });
+    }
+    connect(Pictures::instance(), &Pictures::torrentChanged, this, [this](const BitTorrent::TorrentID &id)
+    {
+        if (id == m_id)
+        {
+            readContent();
+            readPictures();
+        }
+    });
+    arrange();
+}
+
+AboutPanel::~AboutPanel() = default;
+
+BitTorrent::Torrent *AboutPanel::torrent() const
+{
+    return m_id.isValid() ? BitTorrent::Session::instance()->getTorrent(m_id) : nullptr;
+}
+
+void AboutPanel::setTorrent(BitTorrent::Torrent *torrent)
+{
+    const BitTorrent::TorrentID id = torrent ? torrent->id() : BitTorrent::TorrentID();
+    if (id != m_id)
+    {
+        m_id = id;
+        m_hovered = -1;
+        m_poster = {};
+        m_posterPixmap = {};
+        m_logo = {};
+        m_logoKey = 0;
+        m_factsView->verticalScrollBar()->setValue(0);
+        m_partsView->verticalScrollBar()->setValue(0);
+        if (torrent && Titles::instance())
+            Titles::instance()->want(torrent, true);
+    }
+    readContent();
+    readPictures();
+}
+
+void AboutPanel::refresh()
+{
+    if (!m_id.isValid())
+        return;
+    readContent();
+}
+
+void AboutPanel::readContent()
+{
+    const BitTorrent::Torrent *torrent = this->torrent();
+    if (!torrent)
+    {
+        m_head = {};
+        m_facts.clear();
+        updateButtons();
+        arrange();
+        return;
+    }
+
+    const QJsonObject about = Titles::instance() ? Titles::instance()->of(m_id) : QJsonObject();
+    m_release = parseRelease(torrent->name());
+    AboutFacts::Head head = AboutFacts::headOf(torrent, about, m_release);
+    const bool arePartsNew = (head.parts.size() != m_head.parts.size()) || (head.partsTitle != m_head.partsTitle);
+    m_head = std::move(head);
+    m_facts = AboutFacts::factsOf(torrent, about, m_release);
+    updateButtons();
+    arrange();
+    say();
+    if (arePartsNew)
+    {
+        const auto main = std::ranges::find_if(asConst(m_head.parts), &AboutFacts::Part::isMain);
+        if (main != m_head.parts.cend())
+            m_partsView->show((static_cast<int>(std::distance(m_head.parts.cbegin(), main)) * PART_HEIGHT), PART_HEIGHT);
+    }
+}
+
+// For those who listen instead of looking
+void AboutPanel::say()
+{
+    QStringList text {m_head.second, m_head.facts.join(u", "_s)};
+    if (!m_head.rating.isEmpty())
+        text.append(tr("Rated %1").arg(m_head.rating));
+    text.append(m_head.badges.join(u", "_s));
+    text.append(m_head.story);
+    for (const AboutFacts::Fact &fact : asConst(m_facts))
+        text.append(fact.label + u": "_s + fact.text);
+    text.removeAll(QString());
+    setAccessibleName(m_head.title);
+    setAccessibleDescription(text.join(u". "_s));
+}
+
+void AboutPanel::updateButtons()
+{
+    const BitTorrent::Torrent *torrent = this->torrent();
+    const bool areShown = torrent && AboutFacts::isShown(u"buttons"_s);
+    using Media = ReleaseInfo::Kind;
+    const bool isMedia = (m_release.names.kind == Media::Video) || (m_release.names.kind == Media::Music) || (m_release.names.kind == Media::Audiobook)
+        || (m_release.names.kind == Media::Other);
+    m_playButton->setVisible(areShown && torrent->isFinished() && isMedia && Pictures::hasMedia(torrent));
+    m_folderButton->setVisible(areShown && torrent->hasMetadata());
+    const ToMediawright *moves = ToMediawright::instance();
+    const bool isFit = torrent && moves && moves->isThere() && ToMediawright::isFit(torrent);
+    m_sendButton->setVisible(areShown && isFit);
+    m_sendButton->setEnabled(isFit && moves->isPossible(torrent));
+    m_note = (torrent && moves) ? moves->line(m_id) : QString();
+}
+
+bool AboutPanel::isOnPicture() const
+{
+    return m_ground != Ground::Plain;
+}
+
+AboutPanel::Ink AboutPanel::ink() const
+{
+    if (isOnPicture())
+    {
+        return {.strong = QColor(255, 255, 255, 245), .soft = QColor(255, 255, 255, 190), .faint = QColor(255, 255, 255, 140)
+            , .line = QColor(255, 255, 255, 120), .accent = QColor(160, 190, 255)};
+    }
+    const QColor text = palette().color(QPalette::WindowText);
+    return {.strong = withAlpha(text, 0.92), .soft = withAlpha(text, 0.68), .faint = withAlpha(text, 0.52), .line = withAlpha(text, 0.35)
+        , .accent = ((text.lightnessF() > 0.5f) ? QColor(127, 166, 255) : QColor(36, 83, 212))};
+}
+
+// ---- Pictures
+
+void AboutPanel::readPictures()
+{
+    const BitTorrent::Torrent *torrent = this->torrent();
+    auto *titles = Titles::instance();
+    if (!torrent || !titles)
+        return makeGround();
+
+    // an album's own cover comes before the one that was found for it
+    const QList<Picture> own = Pictures::instance()->ofTorrent(m_id);
+    QImage poster;
+    if (AboutFacts::isShown(u"poster"_s))
+    {
+        const bool isOwnBetter = m_head.isSquare || (m_release.names.kind == ReleaseInfo::Kind::Book);
+        if (isOwnBetter && !own.isEmpty() && own.first().small.startsWith(u"file:"))
+        {
+            if (const QString file = QUrl(own.first().small).toLocalFile(); file != m_ownFile)
+            {
+                m_ownFile = file;
+                m_own = readImage(file);
+            }
+            poster = m_own;
+        }
+        if (poster.isNull())
+            poster = titles->art(m_id, Titles::Art::Poster);
+    }
+    if (poster.cacheKey() != m_poster.cacheKey())
+    {
+        m_poster = poster;
+        m_posterPixmap = {};
+    }
+    const QImage logo = AboutFacts::isShown(u"logo"_s) ? titles->art(m_id, Titles::Art::Logo) : QImage();
+    if (logo.cacheKey() != m_logoKey)
+    {
+        m_logoKey = logo.cacheKey();
+        m_logo = logo.isNull() ? QImage() : prepareLogo(logo);
+    }
+    makeGround();
+    arrange();
+}
+
+void AboutPanel::makeGround()
+{
+    const BitTorrent::Torrent *torrent = this->torrent();
+    auto *titles = Titles::instance();
+    if (!torrent || !titles || !AboutFacts::isShown(u"backdrop"_s) || size().isEmpty())
+    {
+        m_groundKey.clear();
+        return showGround({}, Ground::Plain);
+    }
+
+    // the film's own wide picture, else one from the video itself, else the cover out of focus
+    QImage source;
+    QString file;
+    QString what;
+    Ground kind = Ground::Plain;
+    bool isComing = false;
+    if (titles->hasArt(m_id, Titles::Art::Backdrop))
+    {
+        source = titles->art(m_id, Titles::Art::Backdrop);
+        kind = Ground::Picture;
+        what = u"backdrop"_s;
+        isComing = source.isNull();
+    }
+    else if (!m_head.isSquare && (m_release.names.kind != ReleaseInfo::Kind::Book) && !titles->isLooking(m_id))
+    {
+        const QList<Picture> own = Pictures::instance()->ofTorrent(m_id);
+        // the second one: the first is often still the opening
+        const auto isStill = [](const Picture &picture) { return picture.small.startsWith(u"file:") && picture.small.contains(u"-still"); };
+        QStringList stills;
+        for (const Picture &picture : own)
+        {
+            if (isStill(picture))
+                stills.append(QUrl(picture.small).toLocalFile());
+        }
+        if (!stills.isEmpty())
+        {
+            file = stills.value(1, stills.first());
+            kind = Ground::Picture;
+            what = file;
+        }
+    }
+    if (kind == Ground::Plain)
+    {
+        if (!m_poster.isNull())
+        {
+            source = m_poster;
+            kind = Ground::Blurred;
+            what = u"poster"_s + QString::number(m_poster.cacheKey());
+        }
+        else
+        {
+            isComing = AboutFacts::isShown(u"poster"_s) && titles->hasArt(m_id, Titles::Art::Poster);
+        }
+    }
+
+    if (isComing)
+    {
+        // the one before stays for a moment. After that it would be the wrong one
+        if (m_ground == Ground::Plain)
+            showGround({}, Ground::Dark);
+        else if (!m_groundKey.startsWith(m_id.toString()) && (m_ground != Ground::Dark))
+            QTimer::singleShot(350ms, this, [this, id = m_id] { if ((id == m_id) && !m_groundKey.startsWith(id.toString())) showGround({}, Ground::Dark); });
+        return;
+    }
+    if (kind == Ground::Plain)
+    {
+        m_groundKey = m_id.toString();
+        return showGround({}, Ground::Plain);
+    }
+
+    const qreal ratio = devicePixelRatioF();
+    const QSize pixels = size() * ratio;
+    const QString key = u"%1 %2 %3x%4"_s.arg(m_id.toString(), what, QString::number(pixels.width()), QString::number(pixels.height()));
+    if (key == m_groundKey)
+        return;
+    m_groundKey = key;
+    QThreadPool::globalInstance()->start([guard = QPointer<AboutPanel>(this), source, file, kind, pixels, ratio, key]
+    {
+        const QImage image = file.isEmpty() ? source : readImage(file);
+        QImage baked;
+        if (!image.isNull())
+            baked = (kind == Ground::Picture) ? bakePicture(image, pixels) : bakeBlurred(image, pixels);
+        QMetaObject::invokeMethod(qApp, [guard, baked, kind, ratio, key]
+        {
+            if (!guard || (guard->m_groundKey != key))
+                return;
+            QPixmap pixmap = QPixmap::fromImage(baked);
+            pixmap.setDevicePixelRatio(ratio);
+            guard->showGround(pixmap, (baked.isNull() ? Ground::Plain : kind));
+        }, Qt::QueuedConnection);
+    });
+}
+
+void AboutPanel::showGround(const QPixmap &pixmap, const Ground kind)
+{
+    if ((kind == m_ground) && pixmap.isNull() && m_groundPixmap.isNull())
+        return;
+    // the same picture for another size needn't fade
+    const QString subject = m_groundKey.section(u' ', 0, 0);
+    const bool isSame = (kind == m_ground) && !pixmap.isNull() && !m_groundPixmap.isNull() && (property("shown").toString() == subject);
+    setProperty("shown", subject);
+    m_fade->stop();
+    m_oldGround = m_ground;
+    m_oldGroundPixmap = isSame ? QPixmap() : m_groundPixmap;
+    const bool isInkNew = (m_ground == Ground::Plain) != (kind == Ground::Plain);
+    m_ground = kind;
+    m_groundPixmap = pixmap;
+    for (PanelButton *button : {m_playButton, m_folderButton, m_sendButton})
+        button->setOnPicture(isOnPicture());
+    if (isInkNew)
+        arrange();      // the lettering of a title is only for dark places
+    if (!isSame && isVisible() && !isMotionReduced())
+    {
+        m_fade->setDuration(260);
+        m_fade->start();
+    }
+    else
+    {
+        m_oldGroundPixmap = {};
+        m_oldGround = m_ground;
+    }
+    update();
+}
+
+// ---- Where everything goes
+
+void AboutPanel::arrange()
+{
+    m_factsView->setMark(ink().faint);
+    m_partsView->setMark(ink().faint);
+    const int margin = (height() >= 220) ? 20 : 12;
+    const int high = std::clamp((height() - (2 * margin)), 60, 330);
+    const auto *titles = Titles::instance();
+    const bool isPosterThere = !m_poster.isNull() || (titles && AboutFacts::isShown(u"poster"_s) && titles->hasArt(m_id, Titles::Art::Poster));
+    // a video that nobody knows has its own pictures behind everything
+    const bool hasArt = m_id.isValid() && AboutFacts::isShown(u"poster"_s) && (width() >= 560) && (isPosterThere || (m_ground == Ground::Plain));
+    // a cover is as wide as it's high, which leaves less for the rest
+    const int side = std::min(high, std::max(120, static_cast<int>(width() * 0.25)));
+    m_artRect = !hasArt ? QRect() : m_head.isSquare ? QRect(margin, margin, side, side) : QRect(margin, margin, ((high * 2) / 3), high);
+
+    const int left = hasArt ? (m_artRect.right() + 1 + GAP) : margin;
+    int right = width() - margin;
+
+    const int leastText = m_head.story.isEmpty() ? 210 : LEAST_TEXT;
+    const bool hasParts = !m_head.parts.isEmpty() && ((right - left) >= (leastText + GAP + 236 + (m_facts.isEmpty() ? 0 : (COLUMN_WIDTH + GAP + 8))));
+    m_partsView->setVisible(hasParts);
+    m_partsTitleRect = {};
+    if (hasParts)
+    {
+        const int wide = std::clamp(static_cast<int>((right - left) * 0.28), 236, 380);
+        m_partsTitleRect = QRect((right - wide), margin, wide, 20);
+        m_partsView->setGeometry((right - wide - 8), (margin + 24), (wide + 8 + std::min(8, margin)), (high - 24));
+        m_partsView->setContentHeight(static_cast<int>(m_head.parts.size()) * PART_HEIGHT);
+        right -= wide + GAP + 8;
+    }
+
+    // the figures take as few columns as they need, and the words get the rest
+    const int room = right - left;
+    m_columns.clear();
+    int factsWidth = 0;
+    if (!m_facts.isEmpty())
+    {
+        int most = std::clamp(((room - leastText - GAP + COLUMN_GAP) / (COLUMN_WIDTH + COLUMN_GAP)), 0, 4);
+        // in a small window a narrower story is better than no figures
+        if ((most == 0) && (room >= (240 + GAP + COLUMN_WIDTH)))
+            most = 1;
+        const auto spread = [this](const int columns, const int limit)
+        {
+            QList<Column> list {Column {}};
+            for (int i = 0; i < m_facts.size(); ++i)
+            {
+                const int one = factHeight(m_facts[i], m_columnWidth);
+                Column *column = &list.last();
+                if ((column->height > 0) && ((column->height + FACT_GAP + one) > limit) && (list.size() < columns))
+                {
+                    list.append(Column {});
+                    column = &list.last();
+                }
+                column->height += ((column->height > 0) ? FACT_GAP : 0) + one;
+                column->facts.append(i);
+            }
+            return list;
+        };
+        const auto highest = [](const QList<Column> &list) { return std::ranges::max_element(list, {}, &Column::height)->height; };
+        m_columnWidth = COLUMN_WIDTH;
+        for (int columns = 1; columns <= most; ++columns)
+        {
+            m_columns = spread(columns, high);
+            if (highest(m_columns) <= high)
+                break;
+        }
+        if (!m_columns.isEmpty())
+        {
+            // wider ones when there's room
+            const int count = static_cast<int>(m_columns.size());
+            const int spare = room - std::min(room, (m_head.story.isEmpty() ? 400 : 560)) - GAP - ((count - 1) * COLUMN_GAP);
+            m_columnWidth = std::clamp((spare / count), COLUMN_WIDTH, 236);
+            m_columns = spread(count, high);
+            // more than there's room for scrolls, all columns alike
+            for (int limit = high; (highest(m_columns) > high) && (limit < 6000); limit += 24)
+            {
+                m_columns = spread(count, limit);
+                if (highest(m_columns) <= limit)
+                    break;
+            }
+            factsWidth = (static_cast<int>(m_columns.size()) * (m_columnWidth + COLUMN_GAP)) - COLUMN_GAP;
+            m_factsView->setGeometry((right - factsWidth), margin, (factsWidth + ((hasParts || (margin < 12)) ? 6 : 10)), high);
+            m_factsView->setContentHeight(highest(m_columns));
+        }
+    }
+    m_factsView->setVisible(!m_columns.isEmpty());
+
+    const int textWidth = std::min(620, (room - ((factsWidth > 0) ? (factsWidth + GAP) : 0)));
+    m_textRect = QRect(left, margin, textWidth, ((hasArt && m_head.isSquare && (side >= 150)) ? side : high));
+
+    int x = left;
+    for (PanelButton *button : {m_playButton, m_sendButton, m_folderButton})
+    {
+        if (button->isHidden())
+            continue;
+        const int wide = button->sizeHint().width();
+        button->setGeometry(x, (m_textRect.bottom() + 1 - BUTTON_HEIGHT), wide, BUTTON_HEIGHT);
+        x += wide + 8;
+    }
+    update();
+}
+
+void AboutPanel::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    m_posterPixmap = {};
+    arrange();
+    m_groundTimer->start(m_groundPixmap.isNull() ? 0ms : 90ms);
+}
+
+void AboutPanel::changeEvent(QEvent *event)
+{
+    QWidget::changeEvent(event);
+    if ((event->type() == QEvent::PaletteChange) || (event->type() == QEvent::FontChange))
+        arrange();
+}
+
+// ---- Painting
+
+void AboutPanel::paintEvent(QPaintEvent *)
+{
+    QPainter painter {this};
+    painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+    paintGround(painter);
+    if (!m_id.isValid())
+    {
+        painter.setFont(fontOf(13));
+        painter.setPen(ink().faint);
+        painter.drawText(rect(), Qt::AlignCenter, tr("Select a Download to See What It Is"));
+        return;
+    }
+    paintArt(painter);
+    paintHead(painter);
+    if (!m_partsTitleRect.isEmpty())
+    {
+        painter.setFont(fontOf(12, QFont::DemiBold));
+        painter.setPen(ink().soft);
+        painter.drawText(m_partsTitleRect, (Qt::AlignLeft | Qt::AlignTop), QFontMetrics(painter.font()).elidedText(m_head.partsTitle, Qt::ElideRight, m_partsTitleRect.width()));
+    }
+}
+
+void AboutPanel::paintGround(QPainter &painter) const
+{
+    const auto draw = [this, &painter](const Ground kind, const QPixmap &pixmap, const qreal opacity)
+    {
+        if ((kind == Ground::Plain) || (opacity <= 0))
+            return;
+        painter.setOpacity(opacity);
+        if (pixmap.isNull())
+            painter.fillRect(rect(), DARK);
+        else if (pixmap.deviceIndependentSize().toSize() == size())
+            painter.drawPixmap(0, 0, pixmap);
+        else
+        {
+            // for as long as the window is being resized
+            const QSizeF whole = pixmap.deviceIndependentSize();
+            const QSizeF part = QSizeF(size()).scaled(whole, Qt::KeepAspectRatio);
+            const qreal ratio = pixmap.devicePixelRatio();
+            painter.drawPixmap(QRectF(rect()), pixmap, QRectF(0, (((whole.height() - part.height()) / 2) * ratio), (part.width() * ratio), (part.height() * ratio)));
+        }
+        painter.setOpacity(1);
+    };
+    const bool isFading = m_fade->state() == QAbstractAnimation::Running;
+    const qreal progress = isFading ? m_fade->currentValue().toReal() : 1;
+    // one of the two is always whole, so that nothing shines through in between
+    if (isFading)
+        draw(m_oldGround, m_oldGroundPixmap, ((m_ground == Ground::Plain) ? (1 - progress) : 1));
+    draw(m_ground, m_groundPixmap, progress);
+}
+
+void AboutPanel::paintArt(QPainter &painter) const
+{
+    if (m_artRect.isEmpty())
+        return;
+    const QRectF art = m_artRect;
+    const qreal radius = m_head.isSquare ? 8 : 7;
+    if (isOnPicture())
+    {
+        painter.setBrush(Qt::NoBrush);
+        for (int i = 1; i <= 12; ++i)
+        {
+            painter.setPen(QPen(QColor(0, 0, 0, (26 - (i * 2))), 2));
+            painter.drawRoundedRect(art.adjusted(-i, (-i + 5), i, (i + 5)), (radius + i), (radius + i));
+        }
+    }
+    QPainterPath shape;
+    shape.addRoundedRect(art, radius, radius);
+    if (m_poster.isNull())
+    {
+        painter.fillPath(shape, (isOnPicture() ? QColor(255, 255, 255, 26) : withAlpha(palette().color(QPalette::WindowText), 0.06)));
+        const QPixmap symbol = symbolOf(m_head.symbol, 34, ink().faint, devicePixelRatioF(), 400);
+        const QSizeF size = symbol.isNull() ? QSizeF() : symbol.deviceIndependentSize();
+        painter.drawPixmap(QPointF((art.center().x() - (size.width() / 2)), (art.center().y() - (size.height() / 2))), symbol);
+        return;
+    }
+    if (m_posterPixmap.isNull())
+    {
+        const qreal ratio = devicePixelRatioF();
+        const QSize pixels = m_artRect.size() * ratio;
+        QImage image = m_poster.scaled(pixels, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+        image = image.copy(((image.width() - pixels.width()) / 2), ((image.height() - pixels.height()) / 2), pixels.width(), pixels.height());
+        QPixmap pixmap = QPixmap::fromImage(image);
+        pixmap.setDevicePixelRatio(ratio);
+        const_cast<AboutPanel *>(this)->m_posterPixmap = pixmap;
+    }
+    painter.save();
+    painter.setClipPath(shape);
+    painter.drawPixmap(m_artRect.topLeft(), m_posterPixmap);
+    painter.restore();
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen((isOnPicture() ? QColor(255, 255, 255, 34) : QColor(0, 0, 0, 30)), 1));
+    painter.drawRoundedRect(art.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
+}
+
+// The title's own lettering when there is one, else plain words
+int AboutPanel::paintTitle(QPainter *painter, const QRect &area) const
+{
+    if (!m_logo.isNull() && isOnPicture())
+    {
+        const QSizeF size = QSizeF(m_logo.size()).scaled(QSizeF(std::min(area.width(), 330), ((area.height() >= 230) ? 70 : 46)), Qt::KeepAspectRatio);
+        if (painter)
+            painter->drawImage(QRectF(QPointF(area.topLeft()), size), m_logo);
+        return static_cast<int>(size.height()) + 9;
+    }
+    qreal points = (area.height() >= 180) ? 26 : 21;
+    while ((points > 19) && (QFontMetricsF(fontOf(points, QFont::Bold)).horizontalAdvance(m_head.title) > (area.width() * 1.9)))
+        points -= 1;
+    return drawText(painter, area.adjusted(0, -5, 0, 0), m_head.title, fontOf(points, QFont::Bold), ink().strong, 2) - 1;
+}
+
+void AboutPanel::paintHead(QPainter &painter) const
+{
+    const Ink ink = this->ink();
+    const QRect area = m_textRect;
+    m_storyRect = {};
+    m_isStoryCut = false;
+    if (area.width() < 40)
+        return;
+
+    int y = area.top() + paintTitle(&painter, area);
+    const bool hasButtons = !m_playButton->isHidden() || !m_folderButton->isHidden() || !m_sendButton->isHidden();
+    const int bottom = area.bottom() + 1 - (hasButtons ? (BUTTON_HEIGHT + 12) : 0);
+    const auto line = [&](const QString &text, const QFont &font, const QColor &color, const int gap)
+    {
+        if (text.isEmpty() || ((y + QFontMetrics(font).height()) > bottom))
+            return;
+        y += drawText(&painter, QRectF(area.x(), y, area.width(), 100), text, font, color, 1) + gap;
+    };
+
+    // whoever made it stands out, and a click looks for more
+    m_byRect = {};
+    const bool isByName = !m_head.by.isEmpty();
+    QFont second = fontOf((isByName ? 16 : 14), (isByName ? QFont::Medium : QFont::DemiBold));
+    second.setUnderline(isByName && m_isByHovered);
+    const int top = y;
+    line(m_head.second, second, (isByName ? ink.accent : ink.strong), 3);
+    if (isByName && (y > top))
+        m_byRect = QRect(area.x(), top, std::min(area.width(), QFontMetrics(second).horizontalAdvance(m_head.second)), (y - top));
+
+    QString facts = m_head.facts.join(u" \u00B7 "_s);
+    if (!m_head.rating.isEmpty())
+        facts += (facts.isEmpty() ? QString() : u" \u00B7 "_s) + u"\u2605 "_s + m_head.rating;
+    line(facts, fontOf(12.5), ink.soft, 7);
+
+    if (!m_head.badges.isEmpty() && ((y + 18) <= bottom))
+    {
+        const QFont font = fontOf(9.5, QFont::DemiBold);
+        const QFontMetricsF metrics {font};
+        qreal x = area.x() + 0.5;
+        painter.setFont(font);
+        for (const QString &badge : m_head.badges)
+        {
+            const qreal wide = metrics.horizontalAdvance(badge) + 11;
+            if ((x + wide) > area.right())
+                break;
+            const QRectF box {x, (y + 0.5), wide, 16};
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(ink.line, 1));
+            painter.drawRoundedRect(box, 3.5, 3.5);
+            painter.setPen(ink.soft);
+            painter.drawText(box, Qt::AlignCenter, badge);
+            x += wide + 6;
+        }
+        y += 17 + 10;
+    }
+
+    if (!m_head.story.isEmpty())
+    {
+        const QFont font = fontOf(12.5);
+        const int most = std::min(6, static_cast<int>((bottom - y) / QFontMetricsF(font).height()));
+        const int wide = std::min(area.width(), 560);
+        if (most > 0)
+        {
+            const int high = drawText(&painter, QRectF(area.x(), y, wide, 400), m_head.story, font, withAlpha(ink.strong, (isOnPicture() ? 0.84 : 0.80)), most, &m_isStoryCut);
+            m_storyRect = QRect(area.x(), y, wide, high);
+        }
+    }
+
+    if (!m_note.isEmpty() && hasButtons)
+    {
+        int x = area.x();
+        for (const PanelButton *button : {m_playButton, m_sendButton, m_folderButton})
+        {
+            if (!button->isHidden())
+                x = std::max(x, (button->geometry().right() + 12));
+        }
+        const QRect box {x, (area.bottom() + 1 - BUTTON_HEIGHT), (area.right() - x), BUTTON_HEIGHT};
+        painter.setFont(fontOf(12));
+        painter.setPen(ink.soft);
+        painter.drawText(box, (Qt::AlignLeft | Qt::AlignVCenter), QFontMetrics(painter.font()).elidedText(m_note, Qt::ElideRight, box.width()));
+    }
+}
+
+int AboutPanel::factHeight(const AboutFacts::Fact &fact, const int width) const
+{
+    return drawText(nullptr, QRectF(0, 0, width, 100), fact.label, fontOf(10.5, QFont::Medium), {}, 1) + 1
+        + drawText(nullptr, QRectF(0, 0, width, 1000), fact.text, figures(fontOf(12.5)), {}, fact.lines);
+}
+
+void AboutPanel::paintFacts(QPainter &painter, const int) const
+{
+    const Ink ink = this->ink();
+    int x = 0;
+    for (const Column &column : m_columns)
+    {
+        int y = 0;
+        for (const int i : column.facts)
+        {
+            if (i >= m_facts.size())
+                return;
+            const AboutFacts::Fact &fact = m_facts[i];
+            y += drawText(&painter, QRectF(x, y, m_columnWidth, 100), fact.label, fontOf(10.5, QFont::Medium), ink.faint, 1) + 1;
+            QFont font = figures(fontOf(12.5));
+            font.setUnderline(!fact.link.isEmpty() && (i == m_hovered));
+            y += drawText(&painter, QRectF(x, y, m_columnWidth, 1000), fact.text, font, ink.strong, fact.lines) + FACT_GAP;
+        }
+        x += m_columnWidth + COLUMN_GAP;
+    }
+}
+
+void AboutPanel::paintParts(QPainter &painter, const int width) const
+{
+    const Ink ink = this->ink();
+    const int right = width - 12;
+    int y = 0;
+    for (const AboutFacts::Part &part : m_head.parts)
+    {
+        const QRectF row {0, static_cast<qreal>(y), static_cast<qreal>(width - 4), PART_HEIGHT};
+        y += PART_HEIGHT;
+        if (part.isHeading)
+        {
+            painter.setFont(fontOf(11.5, QFont::DemiBold));
+            painter.setPen(ink.soft);
+            painter.drawText(row.adjusted(8, 0, 0, 0), (Qt::AlignLeft | Qt::AlignVCenter), part.name);
+            continue;
+        }
+        if (part.isMain)
+        {
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(isOnPicture() ? QColor(255, 255, 255, 40) : withAlpha(palette().color(QPalette::WindowText), 0.09));
+            painter.drawRoundedRect(row.adjusted(0, 1, 0, -1), 6, 6);
+        }
+        const QFont small = figures(fontOf(11.5));
+        painter.setFont(small);
+        painter.setPen(ink.faint);
+        painter.drawText(QRectF(8, row.y(), 24, PART_HEIGHT), (Qt::AlignRight | Qt::AlignVCenter), part.number);
+        const int wide = part.detail.isEmpty() ? 0 : (QFontMetrics(small).horizontalAdvance(part.detail) + 12);
+        painter.drawText(QRectF((right - wide), row.y(), wide, PART_HEIGHT), (Qt::AlignRight | Qt::AlignVCenter), part.detail);
+        const QFont font = fontOf(12.5, (part.isMain ? QFont::DemiBold : QFont::Normal));
+        painter.setFont(font);
+        painter.setPen(ink.strong);
+        const QFontMetricsF metrics {font};
+        const QRectF name {42, row.y(), static_cast<qreal>(right - wide - 42), PART_HEIGHT};
+        painter.drawText(name, (Qt::AlignLeft | Qt::AlignVCenter), metrics.elidedText(part.name, Qt::ElideRight, name.width()));
+        if (const qreal used = metrics.horizontalAdvance(part.name) + 8; !part.more.isEmpty() && (used < (name.width() - 40)))
+        {
+            painter.setPen(ink.faint);
+            painter.drawText(name.adjusted(used, 0, 0, 0), (Qt::AlignLeft | Qt::AlignVCenter), metrics.elidedText(part.more, Qt::ElideRight, (name.width() - used)));
+        }
+    }
+}
+
+// ---- The mouse
+
+int AboutPanel::factAt(const QPoint &pos) const
+{
+    int x = 0;
+    for (const Column &column : m_columns)
+    {
+        int y = 0;
+        for (const int i : column.facts)
+        {
+            if (i >= m_facts.size())
+                return -1;
+            const int high = factHeight(m_facts[i], m_columnWidth);
+            if (QRect(x, y, m_columnWidth, high).contains(pos))
+                return i;
+            y += high + FACT_GAP;
+        }
+        x += m_columnWidth + COLUMN_GAP;
+    }
+    return -1;
+}
+
+bool AboutPanel::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched != m_factsView->viewport())
+        return QWidget::eventFilter(watched, event);
+
+    if (event->type() == QEvent::MouseMove)
+    {
+        const int fact = factAt(m_factsView->toContent(static_cast<QMouseEvent *>(event)->position().toPoint()));
+        if (fact != m_hovered)
+        {
+            m_hovered = fact;
+            m_factsView->viewport()->setCursor(((fact >= 0) && !m_facts[fact].link.isEmpty()) ? Qt::PointingHandCursor : Qt::ArrowCursor);
+            m_factsView->viewport()->update();
+        }
+    }
+    else if (event->type() == QEvent::Leave)
+    {
+        m_hovered = -1;
+        m_factsView->viewport()->update();
+    }
+    else if (event->type() == QEvent::MouseButtonRelease)
+    {
+        const auto *mouse = static_cast<QMouseEvent *>(event);
+        const int fact = factAt(m_factsView->toContent(mouse->position().toPoint()));
+        if ((mouse->button() == Qt::LeftButton) && (fact >= 0) && !m_facts[fact].link.isEmpty())
+        {
+            openLink(m_facts[fact], mouse->globalPosition().toPoint());
+            return true;
+        }
+    }
+    else if (event->type() == QEvent::ToolTip)
+    {
+        // what didn't fit
+        const auto *help = static_cast<QHelpEvent *>(event);
+        const int fact = factAt(m_factsView->toContent(help->pos()));
+        bool isCut = false;
+        if (fact >= 0)
+            drawText(nullptr, QRectF(0, 0, m_columnWidth, 1000), m_facts[fact].text, figures(fontOf(12.5)), {}, m_facts[fact].lines, &isCut);
+        QToolTip::showText(help->globalPos(), (isCut ? m_facts[fact].text : QString()), this);
+        return true;
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void AboutPanel::openLink(const AboutFacts::Fact &fact, const QPoint &globalPos)
+{
+    if (fact.link == u"folder:")
+    {
+        emit folderRequested(m_id);
+    }
+    else if (fact.link == u"user:")
+    {
+        QMenu menu;
+        MoreFrom::fillMenu(&menu, m_release.names, Pictures::instance()->uploadersOf(m_id), [this](const MoreFrom &more) { emit moreRequested(more); });
+        if (!menu.isEmpty())
+            menu.exec(globalPos);
+    }
+    else
+    {
+        QDesktopServices::openUrl(QUrl(fact.link));
+    }
+}
+
+bool AboutPanel::event(QEvent *event)
+{
+    if (event->type() == QEvent::ToolTip)
+    {
+        const auto *help = static_cast<QHelpEvent *>(event);
+        const bool isTitle = QRect(m_textRect.topLeft(), QSize(m_textRect.width(), 60)).contains(help->pos());
+        const BitTorrent::Torrent *torrent = this->torrent();
+        QToolTip::showText(help->globalPos(), ((isTitle && torrent) ? torrent->name() : QString()), this);
+        return true;
+    }
+    return QWidget::event(event);
+}
+
+void AboutPanel::mouseMoveEvent(QMouseEvent *event)
+{
+    const QPoint pos = event->position().toPoint();
+    const bool isByHovered = m_byRect.contains(pos);
+    setCursor((isByHovered || (m_isStoryCut && m_storyRect.contains(pos))) ? Qt::PointingHandCursor : Qt::ArrowCursor);
+    if (isByHovered != m_isByHovered)
+    {
+        m_isByHovered = isByHovered;
+        update();
+    }
+    QWidget::mouseMoveEvent(event);
+}
+
+void AboutPanel::leaveEvent(QEvent *event)
+{
+    unsetCursor();
+    if (std::exchange(m_isByHovered, false))
+        update();
+    QWidget::leaveEvent(event);
+}
+
+void AboutPanel::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton)
+    {
+        const QPoint pos = event->position().toPoint();
+        if (m_isStoryCut && m_storyRect.contains(pos))
+            return showStory(event->globalPosition().toPoint());
+        if (m_byRect.contains(pos))
+        {
+            emit moreRequested({.subject = m_head.by, .user = {}, .site = {}});
+            return;
+        }
+    }
+    QWidget::mouseReleaseEvent(event);
+}
+
+// All of it, for as long as nobody clicks elsewhere
+void AboutPanel::showStory(const QPoint &globalPos)
+{
+    auto *popup = new QFrame(this, Qt::Popup);
+    popup->setAttribute(Qt::WA_DeleteOnClose);
+    auto *layout = new QVBoxLayout(popup);
+    layout->setContentsMargins(16, 14, 16, 14);
+    auto *label = new QLabel(m_head.story, popup);
+    label->setFont(fontOf(13));
+    label->setWordWrap(true);
+    label->setFixedWidth(430);
+    label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(label);
+    popup->adjustSize();
+    popup->move(globalPos.x() - 40, (mapToGlobal(m_storyRect.topLeft()).y() - popup->height() - 6));
+    popup->show();
+}
+
+void AboutPanel::contextMenuEvent(QContextMenuEvent *event)
+{
+    if (!m_id.isValid())
+        return;
+    QString label;
+    QString text;
+    if (const QPoint pos = m_factsView->viewport()->mapFromGlobal(event->globalPos()); m_factsView->isVisible() && m_factsView->viewport()->rect().contains(pos))
+    {
+        if (const int fact = factAt(m_factsView->toContent(pos)); fact >= 0)
+        {
+            label = m_facts[fact].label;
+            text = (m_facts[fact].link.startsWith(u"http") ? m_facts[fact].link : m_facts[fact].text);
+        }
+    }
+    else if (m_storyRect.contains(event->pos()))
+    {
+        label = tr("Description");
+        text = m_head.story;
+    }
+    else if (m_textRect.contains(event->pos()))
+    {
+        label = tr("Title");
+        text = m_head.title;
+    }
+    auto *choice = new AboutChoice(label, text, this);
+    connect(choice, &AboutChoice::changed, this, [this]
+    {
+        readContent();
+        readPictures();
+    });
+    choice->popup(event->globalPos());
+}

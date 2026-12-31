@@ -30,6 +30,7 @@ add_library(qbt_base STATIC
     bittorrent/portforwarderimpl.h
     bittorrent/resumedatastorage.h
     bittorrent/archiveinfofiles.h
+    bittorrent/sampleblocks.h
     bittorrent/sampletorrent.h
     bittorrent/seedersearch.h
     bittorrent/seedersearchtiming.h
@@ -165,6 +166,7 @@ add_library(qbt_base STATIC
     bittorrent/portforwarderimpl.cpp
     bittorrent/resumedatastorage.cpp
     bittorrent/archiveinfofiles.cpp
+    bittorrent/sampleblocks.cpp
     bittorrent/sampletorrent.cpp
     bittorrent/seedersearch.cpp
     bittorrent/sessionimpl.cpp

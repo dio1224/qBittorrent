@@ -51,7 +51,7 @@ function patch(a, b) {
   for (let i = 0; i < Math.max(x.length, y.length); i++) { if (!x[i]) a.append(y[i].cloneNode(true)); else if (!y[i]) x[i].remove(); else patch(x[i], y[i]); }
   if (a.nodeName === "SELECT") a.value = b.querySelector("[selected]")?.value ?? a.value;
 }
-function put(html) { const n = document.createElement("div"); n.id = "app"; n.innerHTML = html; patch($("#app"), n); const d = $("dialog"); if (d && !d.open) d.showModal(); if (V?.jump) { V.jump = false; slideTo(V.at, true); } }
+function put(html) { const n = document.createElement("div"); n.id = "app"; n.innerHTML = html; patch($("#app"), n); const d = $("dialog"); if (d && !d.open) d.showModal(); if (V?.jump) { V.jump = false; slideTo(V.at, true); } keepStrips(); }
 
 const picture = (u) => /^https?:/.test(u) && !pic[u] ? `<img class="pic" src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<div class="pic"></div>`;
 const bar = (p, still) => p >= 0 ? `<div class="bar ${still ? "still" : ""}"><i style="transform:scaleX(${Math.min(1, p)})"></i></div>` : "";
@@ -186,7 +186,7 @@ function torrentList() {
   return `<form class="ask" data-act="torrent"><input type="text" name="text" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste a magnet link" aria-label="A magnet link or the address of a torrent file"><button class="main">Add</button></form>
   <section style="margin-top:22px"><div class="head"><h2>${T.list.length} torrent${T.list.length === 1 ? "" : "s"}</h2><span class="d">↓ ${size(T.down)}/s · ↑ ${size(T.up)}/s</span></div><div class="links" style="margin-bottom:10px"><button class="link" data-act="tor.pause" data-id="all">Pause All</button><button class="link" data-act="tor.resume" data-id="all">Resume All</button>${sizer("tor")}</div>
   <div class="looks"><select data-act="torSort" aria-label="Order">${opts(Object.entries(ORDER).map(([k, v]) => [k, v[0]]), LK.tor.sort)}</select>${views("tor")}</div>
-  <div ${listOf("tor")}>${inOrder(T.list).map((t) => { const off = /^(paused|stopped)/.test(t.state), end = t.progress >= 1; return `<div class="item ${t.pics ? "" : "slim"}" data-key="${t.hash}">${t.pics ? shot("t", t.hash, t) : ""}<div><div class="t">${esc(t.name)}</div>${end ? "" : bar(t.progress, off)}<div class="d ${/error|missing/i.test(t.state) ? "bad" : end ? "good" : ""}">${[TS[t.state] || t.state, end ? size(t.size) : `${(t.progress * 100).toFixed(1)}% of ${size(t.size)}`, t.dlspeed > 1000 ? size(t.dlspeed) + "/s" : "", off || end ? "" : eta(t.eta), off || end ? "" : `${t.num_seeds} sources`].filter(Boolean).join(" · ")}</div>${t.nas ? `<div class="d ${/needs you/.test(t.nas) ? "bad" : ""}">${esc(t.nas)}</div>` : end && T.nas && !ONLY && !/missing/i.test(t.state) ? `<button class="plain" style="margin-top:9px" data-act="toNAS" data-id="${t.hash}">Send to NAS</button>` : ""}</div><div class="acts">${ic(off ? "play" : "pause", off ? "Resume" : "Pause", off ? "tor.resume" : "tor.pause", t.hash)}${ic("more", "More", "torMenu", t.hash)}</div></div>`; }).join("") || '<div class="none">No torrents</div>'}</div></section>`;
+  <div ${listOf("tor")}>${inOrder(T.list).map((t) => { const off = /^(paused|stopped)/.test(t.state), end = t.progress >= 1; return `<div class="item ${t.pics ? "" : "slim"}" data-key="${t.hash}">${t.pics ? shot("t", t.hash, t) : ""}<div><div class="t">${esc(t.name)}</div>${end ? "" : bar(t.progress, off)}<div class="d ${/error|missing/i.test(t.state) ? "bad" : end ? "good" : ""}">${[TS[t.state] || t.state, end ? size(t.size) : `${(t.progress * 100).toFixed(1)}% of ${size(t.size)}`, t.dlspeed > 1000 ? size(t.dlspeed) + "/s" : "", off || end ? "" : eta(t.eta), off || end ? "" : `${t.num_seeds} sources`].filter(Boolean).join(" · ")}</div>${t.doing ? `<div class="d" role="status">${t.busy ? '<span class="spin"></span>' : ""}${esc(t.doing)}</div>` : ""}${t.nas ? `<div class="d ${/needs you/.test(t.nas) ? "bad" : ""}">${esc(t.nas)}</div>` : (ONLY ? t.send : end && T.nas) && !/missing/i.test(t.state) ? `<button class="plain" style="margin-top:9px" data-act="toNAS" data-id="${t.hash}">Send to NAS</button>` : ""}</div><div class="acts">${ic(off ? "play" : "pause", off ? "Resume" : "Pause", off ? "tor.resume" : "tor.pause", t.hash)}${ic("more", "More", "torMenu", t.hash)}</div></div>`; }).join("") || '<div class="none">No torrents</div>'}</div></section>`;
 }
 
 // ---- Pictures of a torrent, and a sample of it before (or while) it's downloaded
@@ -194,27 +194,42 @@ function torrentList() {
 let V = null, tries = {};
 const clock = (s) => { s = Math.max(0, Math.floor(s || 0)); const m = Math.floor(s / 60), two = (n) => String(n).padStart(2, "0"); return (m >= 60 ? Math.floor(m / 60) + ":" + two(m % 60) : m) + ":" + two(s % 60); };
 const mark = (t) => svg(t.music ? "note" : t.play ? "film" : "file"), turning = '<span class="spin"></span>';
-const shot = (from, id, t) => `<button class="shot ${t.music ? "square" : ""}" data-act="view" data-id="${from}${id}" aria-label="${t.pics.length > 1 ? t.pics.length + " pictures" : t.pics.length ? "Picture" : "No pictures yet"}: ${esc(t.name)}">${t.pics.length ? `<img src="/api/pic/${t.pics[0]}/${wide(LK[from === "t" ? "tor" : "res"]) * devicePixelRatio > 640 ? "b" : "s"}" alt="" loading="lazy">${t.pics.length > 1 ? `<b>${t.pics.length}</b>` : ""}` : t.looking || t.making ? turning : mark(t)}</button>`;
+const AT = {};      // which picture of each one is shown in the list
+const shot = (from, id, t) => {
+  const key = from + id, P = t.pics, at = Math.max(0, P.indexOf(AT[key])), size = wide(LK[from === "t" ? "tor" : "res"]) * devicePixelRatio > 640 ? "b" : "s";
+  const img = (p) => `<img src="/api/pic/${p}/${size}" alt="" loading="lazy">`;
+  if (P.length < 2) return `<button class="shot ${t.music ? "square" : ""}" data-key="one" data-act="view" data-id="${key}" aria-label="${P.length ? "Picture" : "No pictures yet"}: ${esc(t.name)}">${P.length ? img(P[0]) : t.looking || t.making ? turning : mark(t)}</button>`;
+  return `<div class="shot many ${t.music ? "square" : ""}" data-key="many"><div class="strip" data-id="${key}" role="group" aria-roledescription="carousel" aria-label="${P.length} pictures: ${esc(t.name)}">${P.map((p, i) => `<button data-key="${p}" data-act="view" data-id="${key}" aria-label="Picture ${i + 1} of ${P.length}">${img(p)}</button>`).join("")}</div><b aria-hidden="true">${at + 1}/${P.length}</b></div>`;
+};
+// The list is drawn again all the time, and pictures arrive before the one you're at: it stays in view
+let held = 0;
+function keepStrips() {
+  if (Date.now() - held < 700) return;
+  for (const s of document.querySelectorAll(".strip")) {
+    const i = AT[s.dataset.id] ? [...s.children].findIndex((b) => b.dataset.key === AT[s.dataset.id]) : -1;
+    if (i >= 0 && s.clientWidth && Math.abs(s.scrollLeft - i * s.clientWidth) > s.clientWidth / 2) s.scrollLeft = i * s.clientWidth;
+  }
+}
 const rowOf = (row) => R?.rows.find((x) => x.row === +row) || (V?.from === "s" && V.id === +row ? V.last : null);
 const shown = () => (V.from === "s" ? R?.rows.find((x) => x.row === V.id && x.name === V.name) : T?.list?.find((x) => x.hash === V.id)) || V.last;
 const good = (t) => t.quality.filter((q) => q !== "SDR");
-const about = (t) => V.from === "s" ? [[t.size, t.seeds < 0 ? "" : `${t.seeds} seeder${t.seeds === 1 ? "" : "s"}`, t.site].filter(Boolean).join(" · "), good(t).join(" · ")] : [`${size(t.size)} · ${TS[t.state] || t.state}${t.progress < 1 ? `, ${(t.progress * 100).toFixed(1)}%` : ""}`, ""];
+const about = (t) => V.from === "s" ? [[t.size, t.seeds < 0 ? "" : `${t.seeds} seeder${t.seeds === 1 ? "" : "s"}`, t.site, t.user].filter(Boolean).join(" · "), good(t).join(" · ")] : [`${size(t.size)} · ${TS[t.state] || t.state}${t.progress < 1 ? `, ${(t.progress * 100).toFixed(1)}%` : ""}`, ""];
 function viewer() {
   const t = V.last = shown(), P = t.pics || [], X = V.sample, mine = V.from === "s", [line, more] = about(t), live = X && !X.why, film = live && X.video && X.src, wait = live && X.state === "loading";
   // the same picture stays in view when others arrive before it
   if (V.pic && P[V.at] !== V.pic && P.includes(V.pic)) { V.at = P.indexOf(V.pic); V.jump = true; }
   V.at = Math.max(0, Math.min(V.at, P.length - 1)); V.pic = P[V.at];
-  const note = X ? X.why || (wait ? X.text : X.over ? `That was the sample.${X.length > 12 ? " Move the slider for another part of it." : ""}` : "") : t.looking ? "Reading its page…" : t.making || t.hint || (P.length ? "" : mine ? "There are no pictures of it." : t.play ? "No pictures yet. They're taken from the video as soon as enough of it is there." : "There are no pictures of it.");
+  const note = X ? X.why || (wait ? X.text : X.over ? `That was the sample.${X.length > 12 ? " Move the slider for another part of it." : ""}` : "") : t.looking ? "Reading its page…" : t.making || t.doing || t.hint || (P.length ? "" : mine ? "There are no pictures of it." : t.play ? "No pictures yet. They're taken from the video as soon as enough of it is there." : "There are no pictures of it.");
   return `<section class="sheet view" aria-roledescription="carousel" aria-label="Pictures of ${esc(t.name)}"><div class="top"><button class="link" data-act="viewEnd">Close</button><span class="d" aria-live="polite">${P.length > 1 && !film ? `${V.at + 1} of ${P.length}` : ""}</span></div>
   <div class="stage ${t.music ? "square" : ""}">${P.length ? `<div class="swipe" data-key="swipe" tabindex="0" role="group" aria-label="Pictures" ${film ? "inert" : ""}>${P.map((p, i) => `<div data-key="${p}" role="group" aria-roledescription="slide" aria-label="${i + 1} of ${P.length}" style="background-image:url(/api/pic/${p}/s)"><img src="/api/pic/${p}/b" alt="" loading="lazy"></div>`).join("")}</div>` : `<div class="empty" data-key="empty">${mark(t)}</div>`}<video data-key="clip" playsinline controls ${film ? `src="${X.src}"` : "hidden"}></video><div class="wait" ${wait ? "" : "hidden"}>${turning}</div></div>
   <div class="body"><audio data-key="sound" controls ${live && !X.video && X.src ? `src="${X.src}"` : "hidden"}></audio>
-  ${note ? `<p class="d ${X?.why ? "bad" : ""}" role="status">${!X && (t.looking || t.making) ? turning : ""}${esc(note)}</p>` : ""}
+  ${note ? `<p class="d ${X?.why ? "bad" : ""}" role="status">${!X && (t.looking || t.making || t.busy) ? turning : ""}${esc(note)}</p>` : ""}
   ${X && X.length > 12 ? `<label class="spot"><input type="range" data-act="spot" min="0" max="${Math.floor(X.length - 6)}" step="1" value="${Math.floor(X.drag ?? X.at)}" aria-label="Part to play"><span class="d">From ${clock(X.drag ?? X.at)} of ${clock(X.length)}</span></label>` : ""}
   ${X?.files?.length > 1 ? `<select data-act="clipFile" aria-label="Which file">${opts(X.files, X.file)}</select>` : ""}
   ${!live && P.length > 1 ? `<div class="thumbs" data-key="thumbs">${P.map((p, i) => `<button data-key="${p}" data-act="viewAt" data-id="${i}" ${i === V.at ? 'aria-current="true"' : ""} aria-label="Picture ${i + 1}"><img src="/api/pic/${p}/s" alt="" loading="lazy"></button>`).join("")}</div>` : ""}
   <div><h2 style="font-size:18px;line-height:1.3">${esc(t.name)}</h2><p class="d" style="margin-top:4px">${esc(line)}</p>${more ? `<p class="d">${esc(more)}</p>` : ""}${t.warning ? `<p class="d warn">${esc(t.warning.replace(/\n/g, ". "))}</p>` : ""}${mine && t.added && !/^add(ed|ing)$/.test(t.added) ? `<p class="d bad">${esc(t.added)}</p>` : ""}</div>
   <div class="pair2">${mine ? (t.added === "added" ? '<span class="d good" style="padding:12px 0">Added to your downloads</span>' : `<button class="main" data-act="fetch" data-id="${V.id}" ${t.added === "adding" ? "disabled" : ""}>Download</button>`) : ""}${t.play ? live ? '<button class="plain" data-act="sampleEnd">Stop the Sample</button>' : `<button class="plain" data-act="sample">${X ? "Try the Sample Again" : "Play a Sample"}</button>` : ""}
-  ${mine && !live && t.page && (t.asks || !P.length) ? `<button class="plain" data-act="rowLook" data-id="${V.id}" ${t.looking ? "disabled" : ""}>Look Up Details</button>` : ""}${mine && !live && t.play && !t.music && P.length < 3 ? `<button class="plain" data-act="rowStills" data-id="${V.id}" ${t.making ? "disabled" : ""}>Get Stills From the File</button>` : ""}${mine && t.page ? `<button class="plain" data-act="page" data-id="${esc(t.page)}">Open Page</button>` : ""}</div></div></section>`;
+  ${mine && !live && t.page && (t.asks || !P.length) ? `<button class="plain" data-act="rowLook" data-id="${V.id}" ${t.looking ? "disabled" : ""}>Look Up Details</button>` : ""}${mine && !live && t.play && !t.music && P.length < 3 ? `<button class="plain" data-act="rowStills" data-id="${V.id}" ${t.making ? "disabled" : ""}>Get Stills From the File</button>` : ""}${t.page ? `<button class="plain" data-act="page" data-id="${esc(t.page)}">Open Page</button>` : ""}${!mine && !live && t.stills ? `<button class="plain" data-act="tor.stills" data-id="${V.id}" ${t.busy ? "disabled" : ""}>Get ${P.length ? "Other " : ""}Stills</button>` : ""}${!mine && !live && t.lookup ? `<button class="plain" data-act="tor.lookup" data-id="${V.id}" ${t.busy ? "disabled" : ""}>Look Up Screenshots</button>` : ""}</div></div></section>`;
 }
 // far away it's there at once, next to it it slides over
 function slideTo(i, now) {
@@ -285,7 +300,7 @@ function results() {
     <select data-act="sort2" aria-label="Then sort by">${opts([["", "Then sort by"], ...ways.filter((w) => w[0].split(":")[0] !== at(S1).split(":")[0])], at(S2))}</select>
     <label class="tick" style="padding:4px 0"><input type="checkbox" data-act="names" ${R.names ? "checked" : ""}><span>Only names with every word I typed</span></label></div>` : ""}
   <div class="looks" style="margin-top:10px">${sizer("res")}${views("res")}</div>
-  <div ${listOf("res")}>${R.rows.map((t) => `<div class="item ${t.pics ? "" : "slim"}" data-key="${t.row}">${t.pics ? shot("s", t.row, t) : ""}<div><div class="t">${esc(t.name)}</div>${good(t).length ? `<div class="d" style="color:var(--ink)">${esc(good(t).join(" · "))}</div>` : ""}<div class="d">${esc([t.size, `${t.seeds < 0 ? "?" : t.seeds} seeder${t.seeds === 1 ? "" : "s"}`, t.site, ago(t.date)].filter(Boolean).join(" · "))}</div>${t.have ? `<div class="d good">${esc(t.have)}</div>` : ""}${t.warning ? `<div class="d warn">${esc(t.warning.replace(/\n/g, ". "))}</div>` : ""}${t.added && !/^add(ed|ing)$/.test(t.added) ? `<div class="d bad">${esc(t.added)}</div>` : ""}</div>
+  <div ${listOf("res")}>${R.rows.map((t) => `<div class="item ${t.pics ? "" : "slim"}" data-key="${t.row}">${t.pics ? shot("s", t.row, t) : ""}<div><div class="t">${esc(t.name)}</div>${good(t).length ? `<div class="d" style="color:var(--ink)">${esc(good(t).join(" · "))}</div>` : ""}<div class="d">${esc([t.size, `${t.seeds < 0 ? "?" : t.seeds} seeder${t.seeds === 1 ? "" : "s"}`, t.site, t.user, ago(t.date)].filter(Boolean).join(" · "))}</div>${t.have ? `<div class="d good">${esc(t.have)}</div>` : ""}${t.warning ? `<div class="d warn">${esc(t.warning.replace(/\n/g, ". "))}</div>` : ""}${t.added && !/^add(ed|ing)$/.test(t.added) ? `<div class="d bad">${esc(t.added)}</div>` : ""}</div>
     <div class="acts" style="margin:0;flex-direction:column;align-items:center">${t.added === "added" ? '<span class="d good" style="padding:11px 0">Added</span>' : t.added === "adding" ? '<span style="padding:11px 0"><span class="spin"></span></span>' : ic("down", "Download " + esc(t.name), "fetch", t.row)}${t.pics ? ic("more", "More", "rowMenu", t.row) : t.page ? `<button class="link" style="font-size:14px;margin:0" data-act="page" data-id="${esc(t.page)}">Page</button>` : ""}</div></div>`).join("") || `<div class="none">${R.busy ? "Results show up here as the sites answer" : R.total ? "Nothing fits your filters" : "Nothing was found"}</div>`}</div>
   ${R.shown > R.rows.length ? '<p style="height:12px"></p><button class="plain" style="width:100%" data-act="moreFind">Show More</button>' : ""}</div>`;
 }
@@ -342,10 +357,12 @@ const does = {
   showF() { showF = !showF; draw(); },
   moreFind() { more += 100; tick(true); },
   async fetch(row) { const t = rowOf(row); if (!t) return; t.added = "adding"; draw(); const r = await ask("get", { id: F, row: +row, name: t.name }); if (r.ok) say("Downloading on your Mac"); else t.added = ""; tick(true); },
-  rowMenu(row) { const t = rowOf(row); menu = pick(t.name, [t.play && ["Play a Sample", "rowSample", row], t.pics.length && ["Look at the Pictures", "view", "s" + row], t.page && ["Look Up Details", "rowLook", row], t.play && !t.music && ["Get Stills From the File", "rowStills", row], t.page && ["Open Page", "page", t.page]]); draw(); },
-  view(id) { menu = null; const from = id[0], key = from === "s" ? +id.slice(1) : id.slice(1), t = from === "s" ? rowOf(key) : T.list.find((x) => x.hash === key); if (!t) return draw(); V = { from, id: key, name: t.name, at: 0, last: t, sample: null, beat: 0, jump: true }; draw(); $(".view").scrollTo(0, 0); $(".view .link").focus({ preventScroll: true }); },
+  rowMenu(row) { const t = rowOf(row); menu = pick(t.name, [t.play && ["Play a Sample", "rowSample", row], t.pics.length && ["Look at the Pictures", "view", "s" + row], t.page && ["Look Up Details", "rowLook", row], t.play && !t.music && ["Get Stills From the File", "rowStills", row], t.page && ["Open Page", "page", t.page], ...(t.more || []).map((m) => [m, "moreRow", row + ":" + m])]); draw(); },
+  async moreRow(id) { menu = null; const at = id.indexOf(":"), r = await ask("more", { id: F, row: +id.slice(0, at), which: id.slice(at + 1) }); if (r.ok) does.openMore(r.id); else draw(); },
+  openMore(id) { if (V) does.viewEnd(); finding = true; does.openFind(id); },
+  view(id) { menu = null; const from = id[0], key = from === "s" ? +id.slice(1) : id.slice(1), t = from === "s" ? rowOf(key) : T.list.find((x) => x.hash === key); if (!t) return draw(); V = { from, id: key, name: t.name, at: Math.max(0, (t.pics || []).indexOf(AT[id])), last: t, sample: null, beat: 0, jump: true }; draw(); $(".view").scrollTo(0, 0); $(".view .link").focus({ preventScroll: true }); },
   viewAt(i) { slideTo(+i); draw(); },
-  viewEnd() { does.sampleEnd(); const id = V.from + V.id; V = null; draw(); $(`[data-act=view][data-id="${id}"]`)?.focus({ preventScroll: true }); },
+  viewEnd() { does.sampleEnd(); const id = V.from + V.id; if (V.pic) AT[id] = V.pic; V = null; held = 0; draw(); $(`[data-act=view][data-id="${id}"]`)?.focus({ preventScroll: true }); },
   rowSample(row) { does.view("s" + row); does.sample(); },
   torSample(hash) { does.view("t" + hash); does.sample(); },
   async sample() {
@@ -370,8 +387,14 @@ const does = {
   jobMenu(id) { const d = byId(S.downloads, id); menu = pick(d.title, [!d.live && d.phase !== "waiting" && ["Start Over", "job.restart", id], d.phase === "failed" && ["Change Options", "job.options", id], ["Remove", "job.remove", id, true]]); draw(); },
   itemMenu(id) { const i = byId(S.items, id); menu = pick(i.name, [["Process Again", "item.again", id], ["Check Again", "item.recheck", id], ["Set Name", "nameIt", id], ["Move to Top", "item.top", id], ["Move to Bottom", "item.bottom", id], i.from && ["Download Again", "item.download", id], ["Remove from List", "item.remove", id, true]]); draw(); },
   nameIt(id) { const i = byId(S.items, id); menu = () => `<h3>${esc(i.name)}</h3><form class="pad" data-act="name" data-id="${id}"><p>Type the title and year, like Klaus (2019). For an episode, the show's name and year.</p><input type="text" name="text" aria-label="Name"><button class="main wide">Try This Name</button></form>`; draw(); $(".veil input")?.focus(); },
-  toNAS(id) { const t = T.list.find((x) => x.hash === id); menu = () => `<h3>${esc(t.name)}</h3><div class="pad"><p>Mediawright checks it, finishes it and copies it to the NAS. When every video in it is confirmed there, the torrent and all its files are deleted from your Mac.</p><button class="main wide" data-act="tor.nas" data-id="${id}">Send to NAS</button></div><div class="menu"><button data-act="shut">Cancel</button></div>`; draw(); },
-  torMenu(id) { const t = T.list.find((x) => x.hash === id); menu = pick(t.name, [t.play && ["Play a Sample", "torSample", id], t.pics?.length && ["Look at the Pictures", "view", "t" + id], ["Move to Top", "tor.top", id], ["Check Files", "tor.recheck", id], ["Remove, Keep the Files", "tor.remove", id, true]]); draw(); },
+  toNAS(id) { const t = T.list.find((x) => x.hash === id); menu = () => `<h3>${esc(t.name)}</h3><div class="pad"><p>Mediawright checks it, finishes it and copies it to the NAS. When every video in it is confirmed there, the torrent and all its files are deleted from your Mac.</p><button class="main wide" data-act="${ONLY ? "tor.tonas" : "tor.nas"}" data-id="${id}">Send to NAS</button></div><div class="menu"><button data-act="shut">Cancel</button></div>`; draw(); },
+  torMenu(id) { const t = T.list.find((x) => x.hash === id); menu = pick(t.name, [t.play && ["Play a Sample", "torSample", id], t.pics?.length && ["Look at the Pictures", "view", "t" + id], t.stills && ["Get Stills from the Video", "tor.stills", id], t.lookup && ["Look Up Screenshots and Details", "tor.lookup", id], t.page && ["Open Its Page", "page", t.page], T.search && t.lookup && ["More From…", "moreMenu", id], ["Move to Top", "tor.top", id], ["Check Files", "tor.recheck", id], ["Remove, Keep the Files", "tor.remove", id, true]]); draw(); },
+  async moreMenu(id) {
+    const t = T.list.find((x) => x.hash === id), r = await ask("who", { hash: id });
+    if (!r.ok) { menu = null; return draw(); }
+    menu = pick("More from", r.more.length ? r.more.map((m) => [m, "moreTor", id + ":" + m]) : [["Find Out Who Uploaded It", "tor.lookup", id]]); draw();
+  },
+  async moreTor(id) { menu = null; const at = id.indexOf(":"), r = await ask("more", { hash: id.slice(0, at), which: id.slice(at + 1) }); if (r.ok) does.openMore(r.id); else draw(); },
   pastMenu(id) { const e = byId(H, id); menu = pick(e.title, [e.from && ["Open Page", "page", e.from], e.from && ["Download Again", "history.again", id], ["Remove from History", "history.remove", id, true]]); draw(); },
   clearMenu() { menu = pick("Clear what was added in the", ["Last Hour", "Last 24 Hours", "Last 7 Days", "Last 30 Days", "Last Year", "All Time"].map((t) => [t, "clear", t, true])); draw(); },
   async clear(t) { menu = null; await act("history.clear", { text: t }, "Cleared"); H = null; tick(true); },
@@ -390,17 +413,17 @@ const does = {
 let last = null, pendingField = null;
 async function flush() { if (pendingField) { const [k, v] = pendingField; pendingField = null; await act("look.field", { id: open, field: k, text: v }); } }
 
+const said = { "tor.nas": "On its way to the NAS", "tor.tonas": "On its way to the NAS", "tor.stills": "Your Mac is getting stills", "tor.lookup": "Your Mac is looking for its page" };
 document.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-act]");
   if (!b || b.matches("form, input, select") || b.classList.contains("veil") && e.target !== b) return;
   const a = b.dataset.act, id = b.dataset.id || "";
   if (does[a]) return does[a](id);
   menu = null;
-  if (a.startsWith("tor.")) { const r = await api("torrents", { do: a.slice(4), hash: id }).catch(() => ({ why: "Your Mac didn't answer" })); if (!r.ok) say(r.why); else if (a === "tor.nas") say("On its way to the NAS"); draw(); return tick(true); }
+  if (a.startsWith("tor.")) { const r = await api("torrents", { do: a.slice(4), hash: id }).catch(() => ({ why: "Your Mac didn't answer" })); if (!r.ok) say(r.why); else if (said[a]) say(said[a]); draw(); return tick(true); }
   if (a.startsWith("look.")) { await flush(); draw(); return act(a, { id: open }); }
   draw();
-  const said = { "job.remove": "Removed", "item.remove": "Removed from the list", "history.again": "Added to Downloads", "item.download": "Added to Downloads" }[a];
-  await act(a, { id }, said);
+  await act(a, { id }, { "job.remove": "Removed", "item.remove": "Removed from the list", "history.again": "Added to Downloads", "item.download": "Added to Downloads" }[a]);
   if (a.startsWith("history.")) { H = null; tick(true); }
 });
 // Esc, or the phone's own way back
@@ -455,9 +478,17 @@ document.addEventListener("change", (e) => {
   if (a === "better") act("set.findBetter", { on: b.checked });
   if (a === "login") act("set.login", { text: b.checked ? "auto" : "" });
 });
+// The next pictures of a result are fetched as soon as a finger is on it
+document.addEventListener("pointerdown", (e) => { const s = e.target.closest?.(".strip"); if (s) for (const i of s.querySelectorAll("img[loading=lazy]")) i.loading = "eager"; }, { passive: true });
 let frame = 0;
 document.addEventListener("scroll", (e) => {
   const s = e.target;
+  if (s.classList?.contains("strip")) {
+    const i = s.clientWidth ? Math.round(s.scrollLeft / s.clientWidth) : 0, b = s.children[i], n = s.nextElementSibling;
+    held = Date.now();
+    if (b && b.dataset.key !== AT[s.dataset.id]) { AT[s.dataset.id] = b.dataset.key; if (n) n.textContent = `${i + 1}/${s.children.length}`; }
+    return;
+  }
   if (frame || !V || V.going != null || !s.classList?.contains("swipe")) return;
   frame = requestAnimationFrame(() => {
     frame = 0;

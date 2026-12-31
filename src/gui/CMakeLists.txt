@@ -76,15 +76,19 @@ add_library(qbt_gui STATIC
     pictures/listviews.h
     pictures/look.h
     pictures/phonepictures.h
+    pictures/pagefinder.h
     pictures/picturegrid.h
     pictures/picturelist.h
     pictures/picturepane.h
     pictures/picturerow.h
     pictures/pictures.h
+    pictures/pictureswipe.h
     pictures/resultstills.h
     pictures/sample.h
     pictures/sampleserver.h
     pictures/sampleview.h
+    pictures/titles.h
+    pictures/videoindex.h
     pictures/tilepictures.h
     pictures/viewbar.h
     pictures/viewoptions.h
@@ -93,6 +97,9 @@ add_library(qbt_gui STATIC
     previewlistdelegate.h
     previewselectdialog.h
     progressbarpainter.h
+    properties/aboutchoice.h
+    properties/aboutfacts.h
+    properties/aboutpanel.h
     properties/downloadedpiecesbar.h
     properties/peerlistsortmodel.h
     properties/peerlistwidget.h
@@ -112,6 +119,9 @@ add_library(qbt_gui STATIC
     rss/rsswidget.h
     search/dioextrasmenu.h
     search/searchfilterbuilder.h
+    search/listing.h
+    search/morefrom.h
+    search/naslibrary.h
     search/plexlibrary.h
     search/releaseinfo.h
     search/searchsynonyms.h
@@ -124,6 +134,7 @@ add_library(qbt_gui STATIC
     speedlimitdialog.h
     statsdialog.h
     statusbar.h
+    tomediawright.h
     torrentcategorydialog.h
     torrentcontentfiltermodel.h
     torrentcontentitemdelegate.h
@@ -204,14 +215,18 @@ add_library(qbt_gui STATIC
     pictures/listviews.cpp
     pictures/look.cpp
     pictures/phonepictures.cpp
+    pictures/pagefinder.cpp
     pictures/picturegrid.cpp
     pictures/picturelist.cpp
     pictures/picturepane.cpp
     pictures/picturerow.cpp
     pictures/pictures.cpp
+    pictures/pictureswipe.cpp
     pictures/resultstills.cpp
     pictures/sample.cpp
     pictures/sampleserver.cpp
+    pictures/titles.cpp
+    pictures/videoindex.cpp
     pictures/tilepictures.cpp
     pictures/viewbar.cpp
     pictures/viewoptions.cpp
@@ -220,6 +235,9 @@ add_library(qbt_gui STATIC
     previewlistdelegate.cpp
     previewselectdialog.cpp
     progressbarpainter.cpp
+    properties/aboutchoice.cpp
+    properties/aboutfacts.cpp
+    properties/aboutpanel.cpp
     properties/downloadedpiecesbar.cpp
     properties/peerlistsortmodel.cpp
     properties/peerlistwidget.cpp
@@ -239,6 +257,9 @@ add_library(qbt_gui STATIC
     rss/rsswidget.cpp
     search/dioextrasmenu.cpp
     search/searchfilterbuilder.cpp
+    search/listing.cpp
+    search/morefrom.cpp
+    search/naslibrary.cpp
     search/plexlibrary.cpp
     search/releaseinfo.cpp
     search/searchsynonyms.cpp
@@ -251,6 +272,7 @@ add_library(qbt_gui STATIC
     speedlimitdialog.cpp
     statsdialog.cpp
     statusbar.cpp
+    tomediawright.cpp
     torrentcategorydialog.cpp
     torrentcontentfiltermodel.cpp
     torrentcontentitemdelegate.cpp

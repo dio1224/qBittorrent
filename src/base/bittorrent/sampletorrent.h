@@ -39,15 +39,16 @@
 
 #include "base/path.h"
 #include "infohash.h"
+#include "sampleblocks.h"
 #include "torrentinfo.h"
 
 namespace BitTorrent
 {
     class SessionImpl;
 
-    // Dio: parts of a torrent on demand, for samples and stills. Either a torrent of its own, which is in no list, keeps its
-    // few parts in a temporary folder and is gone with this object; or one from the list, which only gets told what's
-    // needed first. Made by Session::openSample().
+    // Dio: parts of a torrent on demand, for samples and stills: just the bytes that are asked for, see SampleBlocks. Either a
+    // torrent of its own, which is in no list and is gone with this object, or one from the list. What that one has already is
+    // read from the disk, and if it's stopped, it's woken up for as long as this takes. Made by Session::openSample().
     class SampleTorrent final : public QObject
     {
         Q_OBJECT
@@ -56,7 +57,10 @@ namespace BitTorrent
     public:
         ~SampleTorrent() override;
 
+        using Part = SampleBlocks::Part;
+
         static Path folder();       // where they keep their parts; what an earlier run left there is cleared
+        static QStringList trackers();      // the big ones anybody can ask
 
         InfoHash infoHash() const;
         bool isHidden() const;      // not one from the list
@@ -64,25 +68,29 @@ namespace BitTorrent
         bool hasMetadata() const;
         TorrentInfo info() const;
 
-        // A part that is here. Empty when it isn't (yet): see want()
-        QByteArray piece(int index) const;
-        bool isComing(int index) const;     // it's here, or somebody may still send it
+        // What is here from this place in the torrent on, up to so many bytes. Empty when it isn't (yet): see want()
+        QByteArray read(qint64 from, qint64 most) const;
+        bool has(const Part &part) const;
+        bool isComing(qint64 from) const;   // it's here, or somebody may still send it
         // What's needed next, in this order. Everything else is left alone
-        void want(const QList<int> &pieces);
+        void want(const QList<Part> &parts);
+        void nudge();               // a few times a second, while something is waited for
 
         struct Traffic
         {
             int seeds = 0;
             int peers = 0;
+            int open = 0;           // of them, the ones who'd send something
             int known = 0;          // sources it has heard of
             qint64 speed = 0;
             qint64 received = 0;
         };
         Traffic traffic() const;
+        QString account() const;    // for tests
 
     signals:
         void metadataReceived();
-        void pieceReady(int index);
+        void arrived();
         void failed(const QString &reason);
         void replaced();            // it's being downloaded for real from now on, so this one is over
 
@@ -92,7 +100,9 @@ namespace BitTorrent
         SampleTorrent(SessionImpl *session, const InfoHash &infoHash, const Path &folder);
 
         void setHandle(const lt::torrent_handle &handle);
+        void handleMetadata();
         void handlePiece(const lt::read_piece_alert *alert);
+        bool isOnDisk(int piece);
         void close(const QString &reason);
         void giveWay();
 
@@ -100,10 +110,11 @@ namespace BitTorrent
         lt::torrent_handle m_handle;
         InfoHash m_infoHash;
         Path m_folder;              // empty for a torrent from the list
-        QList<int> m_wanted;
-        QSet<int> m_asked;
-        QHash<int, QByteArray> m_pieces;
-        QList<int> m_order;         // of m_pieces, the oldest first
-        qint64 m_held = 0;
+        std::shared_ptr<SampleBlocks> m_blocks;
+        QSet<int> m_raised;         // pieces that libtorrent was told about, so it's interested in the ones who have them
+        QHash<int, bool> m_onDisk;  // of a torrent from the list: pieces that are there already
+        QSet<int> m_reading;
+        QList<int> m_missing;       // pieces: what's wanted now, and isn't there
+        int m_nudges = 0;
     };
 }

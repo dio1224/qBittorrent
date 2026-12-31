@@ -28,13 +28,16 @@
 #include "picturelist.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include <QHelpEvent>
 #include <QMouseEvent>
 #include <QToolTip>
 #include <QTreeView>
+#include <QWheelEvent>
 
 #include "base/global.h"
+#include "pictureswipe.h"
 
 namespace
 {
@@ -56,10 +59,13 @@ PictureList::PictureList(QTreeView *view, const int column, const Source &source
     , m_view {view}
     , m_column {column}
     , m_source {source}
+    , m_swipe {new PictureSwipe(this)}
 {
     view->viewport()->setMouseTracking(true);
     view->viewport()->installEventFilter(this);
     connect(Pictures::instance(), &Pictures::pictureReady, view->viewport(), qOverload<>(&QWidget::update));
+    connect(m_swipe, &PictureSwipe::moved, view->viewport(), qOverload<>(&QWidget::update));
+    connect(m_swipe, &PictureSwipe::settled, this, &PictureList::setCurrent);
     connect(Pictures::instance(), &Pictures::switched, this, [this]
     {
         // the rows have another height now
@@ -106,12 +112,37 @@ void PictureList::fill(PictureRow::Content &content, const QModelIndex &index, c
         return;
 
     const int last = content.count - 1;
+    if (m_swipe->isMoving(entry.key))
+    {
+        const double position = std::clamp(m_swipe->position(), 0.0, static_cast<double>(last));
+        const int first = static_cast<int>(position);
+        content.current = std::min(static_cast<int>(std::lround(position)), last);
+        content.picture = small(entry.pictures[first].small, m_box, ratio);
+        content.moved = position - first;
+        if (first < last)
+            content.next = small(entry.pictures[first + 1].small, m_box, ratio);
+        if (!content.picture.isNull())
+            return;
+    }
     const int chosen = std::min(current(entry.key), last);
-    const bool isHovered = (m_hoveredPicture >= 0) && (m_hovered == index);
-    content.current = isHovered ? std::min(m_hoveredPicture, last) : chosen;
+    content.moved = 0;
+    content.current = shownOf(index, entry);
     content.picture = small(entry.pictures[content.current].small, m_box, ratio);
     if (content.picture.isNull() && (content.current != chosen))
         content.picture = small(entry.pictures[chosen].small, m_box, ratio);
+}
+
+// The mouse shows another one, unless this row was just moved with it
+int PictureList::shownOf(const QModelIndex &index, const Entry &entry) const
+{
+    const int last = std::max(0, (static_cast<int>(entry.pictures.size()) - 1));
+    const bool isHovered = (m_hoveredPicture >= 0) && (m_hovered == index) && (m_swipe->key() != entry.key);
+    return std::clamp((isHovered ? m_hoveredPicture : current(entry.key)), 0, last);
+}
+
+PictureSwipe *PictureList::swipe() const
+{
+    return m_swipe;
 }
 
 int PictureList::current(const QString &key) const
@@ -177,17 +208,42 @@ void PictureList::hover(const QModelIndex &index, const int picture)
 bool PictureList::eventFilter(QObject *watched, QEvent *event)
 {
     QRect box;
+    const auto under = [this, &box](const QPoint &pos)
+    {
+        const QModelIndex index = pictureUnder(pos, box);
+        if (!index.isValid())
+            return PictureSwipe::On();
+        const Entry entry = m_source(index);
+        return PictureSwipe::On {.key = entry.key, .count = static_cast<int>(entry.pictures.size()), .current = shownOf(index, entry), .width = box.width()};
+    };
     switch (event->type())
     {
+    case QEvent::Wheel:
+        {
+            auto *wheel = static_cast<QWheelEvent *>(event);
+            if (m_swipe->wheel(wheel, under(wheel->position().toPoint())))
+            {
+                wheel->accept();
+                return true;
+            }
+        }
+        break;
     case QEvent::MouseMove:
         {
-            const QPoint pos = static_cast<QMouseEvent *>(event)->position().toPoint();
+            const auto *mouse = static_cast<QMouseEvent *>(event);
+            const QPoint pos = mouse->position().toPoint();
+            if (mouse->buttons().testFlag(Qt::LeftButton) && m_swipe->move(mouse->position()))
+                return true;
             const QModelIndex index = pictureUnder(pos, box);
-            const int count = index.isValid() ? static_cast<int>(m_source(index).pictures.size()) : 0;
+            const Entry entry = index.isValid() ? m_source(index) : Entry();
+            const int count = static_cast<int>(entry.pictures.size());
+            if (entry.key != m_swipe->key())
+                m_swipe->leave();
             hover(((count > 0) ? index : QModelIndex()), ((count > 0) ? std::clamp((((pos.x() - box.left()) * count) / box.width()), 0, (count - 1)) : -1));
         }
         break;
     case QEvent::Leave:
+        m_swipe->leave();
         hover({}, -1);
         break;
     case QEvent::MouseButtonPress:
@@ -195,6 +251,7 @@ bool PictureList::eventFilter(QObject *watched, QEvent *event)
             const auto *mouse = static_cast<QMouseEvent *>(event);
             m_isPressed = (mouse->button() == Qt::LeftButton) && (mouse->modifiers() == Qt::NoModifier)
                 && pictureUnder(mouse->position().toPoint(), box).isValid();
+            m_swipe->press(mouse->position(), (m_isPressed ? under(mouse->position().toPoint()) : PictureSwipe::On()));
         }
         break;
     case QEvent::MouseButtonDblClick:
@@ -203,13 +260,17 @@ bool PictureList::eventFilter(QObject *watched, QEvent *event)
             return true;
         break;
     case QEvent::MouseButtonRelease:
-        if (m_isPressed)
+        if (m_swipe->release())
+        {
+            m_isPressed = false;
+        }
+        else if (m_isPressed)
         {
             m_isPressed = false;
             if (const QModelIndex index = pictureUnder(static_cast<QMouseEvent *>(event)->position().toPoint(), box); index.isValid())
             {
                 // after the list has dealt with the click itself
-                QMetaObject::invokeMethod(this, [this, index = QPersistentModelIndex(index), picture = std::max(0, m_hoveredPicture)]
+                QMetaObject::invokeMethod(this, [this, index = QPersistentModelIndex(index), picture = shownOf(index, m_source(index))]
                 {
                     if (index.isValid())
                         emit opened(index, picture);

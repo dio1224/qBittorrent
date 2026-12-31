@@ -42,6 +42,7 @@ public:
 
 private:
     void look();
+    static void hide();
     QJsonObject perform(const QJsonObject &step);
     QWidget *find(const QJsonObject &step) const;
 

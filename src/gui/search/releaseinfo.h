@@ -34,6 +34,36 @@ struct ReleaseInfo
     int season = -1;
     int episode = -1;           // -1 with season >= 0: a season pack
 
+    // The same for people: the title as it's written, every season and episode in it, and who released it. Less sure than what's
+    // above, so nothing is compared by it
+    enum class Kind
+    {
+        Other,
+        Video,
+        Music,
+        Audiobook,
+        Book,
+        Game
+    };
+
+    struct Names
+    {
+        Kind kind = Kind::Other;
+        QString title;          // "Game of Thrones", "Kind of Blue"
+        QString artist;         // or the author
+        int year = 0;
+        int season = -1;
+        int lastSeason = -1;    // "S01-S08"
+        int episode = -1;
+        int lastEpisode = -1;
+        QString group;          // "FraMeSToR"
+
+        QString seasonText() const;     // "1", "1-8"
+        QString episodeText() const;
+        QString wholeTitle() const;     // "Miles Davis - Kind of Blue"
+    };
+    Names names;
+
     bool isEpisode() const { return season >= 0; }
     bool isMovie() const { return (season < 0) && (year > 0) && !title.isEmpty(); }
 

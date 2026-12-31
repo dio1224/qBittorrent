@@ -39,10 +39,24 @@ This is qBittorrent (based on the official release 5.3.2) with a few additions:
   (slider, or pinching on the trackpad), groups, sorting, View Options (⌘J). `src/gui/pictures/listviews*` lays them over the list, so
   menus, keys and the selection are the list's own; `look*` holds the settings of each (`Dio/Look/...`).
 - **Pictures by themselves in Search.** Pages are read for every result as it comes in (`Pictures::readPages`), at most 2 at a time per
-  site with a short pause. A video whose page has none gets three stills from the file itself (`resultstills*`: 6 results at a time, 30 seconds
-  each; View menu > Stills from the File in Search Results). Sites that check for a robot are read in Chrome by Mediawright's
+  site with a short pause. Every video also gets six stills from the file itself (`resultstills*`: several results at a time, with a time limit
+  each; View menu > Stills from the File in Search Results). Only the pieces a still needs are fetched: `src/base/bittorrent/sampleblocks*` and
+  `videoindex*` find them for MKV, MP4, AVI, MPEG and videos inside stored zips and RARs. What was saved for a search is deleted when its tab
+  closes, except for torrents that were downloaded; theirs goes when the torrent is removed. Sites that check for a robot are read in Chrome by Mediawright's
   extension (`chromereader*`, pair word in `~/.sharewright/chrome.json`, one window, one page after another) until they show their check; from
   then on they're left alone until the next search. The Cloudflare helper isn't used for any of this.
+- **Pictures move sideways.** Two fingers, or click, hold and slide, on any picture with more than one (`pictureswipe*`); on the phone a swipe.
+- **What a download is.** The General tab is one panel (`src/gui/properties/about*`): artwork, title, story, episodes or tracks, and the figures
+  that were picked with a right-click (`Dio/PanelFacts` keeps what differs from the defaults). `titles*` keeps what `dio_titles.py` finds in open
+  services: Cinemeta, TVmaze, IMDb's suggestions, AniList, iTunes, Deezer, Audible, Open Library, Steam. Adult releases are never looked up.
+- **Stills and details for downloads.** Right-click a download: stills from its video, or its page looked up for screenshots and the uploader.
+  When the page isn't known, `pagefinder*` searches the enabled sites for the same torrent, without the Cloudflare helper.
+- **More from the same group or uploader** (`src/gui/search/morefrom*`): for a result or a download, as a search in a new tab. Title, Season,
+  Episode and User are columns in the results.
+- **Ownership knows the NAS** (`naslibrary*`): the folders set in Mediawright, or your own under Extras > NAS library. The files are read in the
+  background with ffprobe. The same or better there says Yes; something worse says what there is.
+- **Send to Mediawright** (`src/gui/tomediawright*`): a finished video goes through Mediawright to the NAS. Mediawright asks every few seconds
+  (`moves` in `phonecontrol.cpp`), confirms the copy, and then has the torrent and all its files removed here.
 - **No program update check.** The official app's own update check (startup, daily, menu item and
   setting) is removed, because it offers the official build, which would replace this one.
 

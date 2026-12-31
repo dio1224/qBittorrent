@@ -43,28 +43,6 @@
 #include "gui/pictures/pictures.h"
 #include "transferlistmodel.h"
 
-namespace
-{
-    bool isResting(const BitTorrent::TorrentState state)
-    {
-        using BitTorrent::TorrentState;
-        switch (state)
-        {
-        case TorrentState::Downloading:
-        case TorrentState::ForcedDownloading:
-        case TorrentState::Uploading:
-        case TorrentState::ForcedUploading:
-        case TorrentState::StalledUploading:
-        case TorrentState::CheckingDownloading:
-        case TorrentState::CheckingUploading:
-        case TorrentState::Moving:
-            return false;
-        default:
-            return true;
-        }
-    }
-}
-
 TransferListDelegate::TransferListDelegate(QObject *parent)
     : QStyledItemDelegate(parent)
 {
@@ -134,8 +112,7 @@ void TransferListDelegate::paint(QPainter *painter, const QStyleOptionViewItem &
             if (m_pictures && Pictures::instance()->isEnabled())
             {
                 initStyleOption(&customOption, index);
-                PictureRow::paintProgress(painter, customOption, (index.data(TransferListModel::UnderlyingDataRole).toReal() / 100), index.data().toString()
-                    , isResting(torrentState), index.data(Qt::ForegroundRole).value<QColor>());
+                PictureRow::paintProgress(painter, customOption, (index.data(TransferListModel::UnderlyingDataRole).toReal() / 100), index.data().toString());
                 break;
             }
 
@@ -172,8 +149,6 @@ PictureRow::Content TransferListDelegate::contentOf(const QModelIndex &index, QS
     PictureRow::Content content;
     content.title = index.siblingAtColumn(TransferListModel::TR_NAME).data().toString();
     content.kind = PictureRow::kindOf(content.title);
-    content.isResting = isResting(state);
-    content.color = index.data(Qt::ForegroundRole).value<QColor>();
     if (progress < 1)
     {
         if (size > 0)

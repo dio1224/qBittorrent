@@ -83,7 +83,12 @@ public:
     static void updateIconPath(SearchPluginInfo *plugin);
     void checkForUpdates();
 
-    SearchHandler *startSearch(const QString &pattern, const QString &category, const QStringList &usedPlugins);
+    // Plain: only ordinary requests, whatever the site answers
+    SearchHandler *startSearch(const QString &pattern, const QString &category, const QStringList &usedPlugins, bool isPlain = false);
+    // Whether it reads its site through the helper for sites that check for a robot
+    bool usesHelper(const QString &pluginName) const;
+    // Whether "user:NAME" gets what one person uploaded there
+    bool hasUserLists(const QString &pluginName) const;
     SearchDownloadHandler *downloadTorrent(const QString &pluginName, const QString &url);
 
     QProcessEnvironment proxyEnvironment() const;
@@ -117,11 +122,13 @@ private:
     void pluginDownloadFinished(const Net::DownloadResult &result);
 
     static Path pluginPath(const QString &name);
+    QByteArray pluginSource(const QString &name) const;
 
     static QPointer<SearchPluginManager> m_instance;
 
     const QString m_updateUrl;
 
     QHash<QString, SearchPluginInfo*> m_plugins;
+    mutable QHash<QString, QByteArray> m_sources;
     QProcessEnvironment m_proxyEnv;
 };

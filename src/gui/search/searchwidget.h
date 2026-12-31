@@ -46,6 +46,7 @@ class QJsonObject;
 class ListViews;
 class SearchFilterBuilder;
 class SearchJobWidget;
+struct MoreFrom;
 
 namespace Ui
 {
@@ -62,6 +63,8 @@ public:
     ~SearchWidget() override;
 
     void giveFocusToSearchInput();
+    // More from the same group or uploader, in a tab of its own
+    void showMore(const MoreFrom &more);
     // How the results of the tab that's open are shown; none when there's no tab
     ListViews *currentViews() const;
 
@@ -85,6 +88,9 @@ private:
     void closeTab(int index);
     void closeAllTabs();
     void refreshTab(SearchJobWidget *searchJobWidget);
+    SearchJobWidget *openMore(const MoreFrom &more);
+    // Either an ordinary search, or only what somebody put out when that's what the tab is for
+    void runTab(SearchJobWidget *tab, const QString &pattern, const QStringList &words, const QString &category, const QStringList &plugins) const;
     // The site searches for one search: with the filter's words, as typed, and synonym variants
     QStringList planQueries(const QString &pattern, const QStringList &words, bool matchAll) const;
     static void storeTabFilters(const SearchJobWidget *tab);

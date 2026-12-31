@@ -62,21 +62,22 @@ public:
     {
         enum class State
         {
-            Unknown,            // Plex not connected and nothing downloading
+            Unknown,            // neither Plex nor a NAS, and nothing downloading
             No,
             DownloadingWorse,
-            Worse,              // in Plex, worse than the listing
+            Worse,              // in Plex or on the NAS, worse than the listing
             Downloading,        // in qBittorrent, the same or better
-            Yes                 // in Plex, the same or better
+            Yes                 // in Plex or on the NAS, the same or better
         };
 
         State state = State::Unknown;
         QString text;           // what the Ownership column shows (Downloading shows an icon instead of a word)
         QString filterValue;    // what the column's value filter lists
+        QString phrase;         // the same where no heading says what it's about; nothing when it isn't there
         QString tooltip;
         int rank = 0;           // for sorting
         bool downloading = false;
-        bool owned = false;     // in Plex, the same or better
+        bool owned = false;     // the same or better
     };
 
     static PlexLibrary *instance();
@@ -106,6 +107,7 @@ private:
     void finishRefresh(const QList<Item> &items, const QString &error);
     void scheduleDownloadsRebuild();
     void rebuildDownloads();
+    void rebuildNas();
 
     struct Index
     {
@@ -123,6 +125,8 @@ private:
     Index m_index;
     QList<Item> m_downloads;                  // torrents in qBittorrent
     Index m_downloadsIndex;
+    QList<Item> m_nas;
+    Index m_nasIndex;
     class QTimer *m_downloadsTimer = nullptr;
     QDateTime m_updated;
     QString m_lastError;

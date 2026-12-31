@@ -38,10 +38,9 @@
 class QPushButton;
 class QTreeView;
 
-class DownloadedPiecesBar;
+class AboutPanel;
 class LineEdit;
 class PeerListWidget;
-class PieceAvailabilityBar;
 class PropTabBar;
 class TrackerListWidget;
 
@@ -76,6 +75,7 @@ public:
     QTreeView *getFilesList() const;
     PropTabBar *tabBar() const;
     LineEdit *contentFilterLine() const;
+    AboutPanel *aboutPanel() const;
 
 signals:
     void openAdvancedSettingsLinkActivated();
@@ -96,12 +96,9 @@ protected slots:
     void copySelectedWebSeedsToClipboard() const;
     void editWebSeed();
     void displayWebSeedListMenu();
-    void showPiecesDownloaded(bool show);
-    void showPiecesAvailability(bool show);
 
 private slots:
     void configure();
-    void updateSavePath(BitTorrent::Torrent *torrent);
 
 private:
     QPushButton *getButtonFromIndex(int index);
@@ -115,8 +112,7 @@ private:
     TrackerListWidget *m_trackerList = nullptr;
     QWidget *m_speedWidget = nullptr;
     QList<int> m_slideSizes;
-    DownloadedPiecesBar *m_downloadedPieces = nullptr;
-    PieceAvailabilityBar *m_piecesAvailability = nullptr;
+    AboutPanel *m_about = nullptr;
     PropTabBar *m_tabBar = nullptr;
     LineEdit *m_contentFilterLine = nullptr;
     int m_handleWidth = -1;

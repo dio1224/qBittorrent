@@ -41,8 +41,10 @@
 class QPoint;
 class QTreeView;
 
-// Dio: the pictures in a list's rows. Running the mouse across one flips through all of that row's, a click opens the
-// large view
+class PictureSwipe;
+
+// Dio: the pictures in a list's rows. Running the mouse across one flips through all of that row's, and so do two fingers or
+// pulling it with the button held down. A click opens the large view
 class PictureList final : public QObject
 {
     Q_OBJECT
@@ -72,6 +74,7 @@ public:
     int current(const QString &key) const;
     void setCurrent(const QString &key, int index);
     void clear();
+    PictureSwipe *swipe() const;        // the other ways of showing the same list use this one, too
 
 signals:
     void opened(const QModelIndex &index, int picture);
@@ -83,6 +86,7 @@ protected:
 private:
     QModelIndex pictureUnder(const QPoint &pos, QRect &box) const;
     void hover(const QModelIndex &index, int picture);
+    int shownOf(const QModelIndex &index, const Entry &entry) const;
 
     QTreeView *m_view = nullptr;
     int m_column = 0;
@@ -93,4 +97,5 @@ private:
     QPersistentModelIndex m_hovered;
     int m_hoveredPicture = -1;
     bool m_isPressed = false;
+    PictureSwipe *m_swipe = nullptr;
 };

@@ -37,8 +37,10 @@
 #include "base/bittorrent/infohash.h"
 #include "base/settingvalue.h"
 #include "guiapplicationcomponent.h"
+#include "search/morefrom.h"
 #include "transferlistmodel.h"
 
+class QMenu;
 class ListViews;
 class Path;
 class PictureList;
@@ -69,6 +71,7 @@ public:
     // Dio: the large view of the pictures, for the window to put next to this list
     PicturePane *viewer() const;
     void showViewer(bool shown);
+    bool canSendToMediawright() const;
     // As icons, as this list, or as a gallery
     ListViews *views() const;
 
@@ -102,6 +105,8 @@ public slots:
     void copySelectedComments() const;
     void openSelectedTorrentsFolder();
     void openDestinationFolder(const BitTorrent::Torrent *torrent);
+    void play(const BitTorrent::TorrentID &id);     // the film, or the first track
+    void sendToMediawright();                       // what's selected
     void recheckSelectedTorrents();
     void reannounceSelectedTorrents();
     void setTorrentOptions();
@@ -119,6 +124,7 @@ public slots:
 signals:
     void currentTorrentChanged(BitTorrent::Torrent *torrent);
     void viewerShown(bool shown);
+    void moreRequested(const MoreFrom &more);
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
@@ -160,6 +166,10 @@ private:
     BitTorrent::Torrent *currentTorrent() const;
     void updateViewer();
     void playSample();
+    void addPictureActions(QMenu *menu);
+    void makeStills(const QList<BitTorrent::TorrentID> &ids);
+    void lookUpPages(const QList<BitTorrent::TorrentID> &ids);
+    void openPage(const BitTorrent::TorrentID &id);
 
     TransferListModel *m_listModel = nullptr;
     TransferListSortModel *m_sortFilterModel = nullptr;

@@ -32,6 +32,7 @@
 
 #include "extensiondata.h"
 #include "nativetorrentextension.h"
+#include "sampleblocks.h"
 
 namespace
 {
@@ -60,6 +61,13 @@ lt::feature_flags_t NativeSessionExtension::implemented_features()
 
 std::shared_ptr<lt::torrent_plugin> NativeSessionExtension::new_torrent(const lt::torrent_handle &torrentHandle, LTClientData clientData)
 {
+    // Dio: one that's only opened for samples. The ordinary extension stops every torrent once it's known what is in it, and
+    // with that, for a minute, loses exactly the ones who share it
+    if (auto *tag = static_cast<BitTorrent::SampleTag *>(clientData))
+    {
+        const std::unique_ptr<BitTorrent::SampleTag> owned {tag};
+        return std::make_shared<BitTorrent::SampleExtension>(owned->blocks);
+    }
     return std::make_shared<NativeTorrentExtension>(torrentHandle, static_cast<ExtensionData *>(clientData));
 }
 

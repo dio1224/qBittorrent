@@ -30,8 +30,11 @@
 
 #include <objc/objc.h>
 
+#include <QtTypes>
+
 #include "base/pathfwd.h"
 
+class QColor;
 class QMenu;
 class QPixmap;
 class QSize;
@@ -56,8 +59,13 @@ namespace MacUtils
     void setupWindowMenu(QMenu *windowMenu);
 
     QPixmap qrCode(const QString &text, int size);
+    // One of the system's own symbols, by its name. Weight: as for a font, 400 to 700
+    QPixmap symbol(const QString &name, qreal points, int weight, const QColor &color, qreal ratio);
+    bool isMotionReduced();
 
+    bool isInstalled(const QString &bundleID);
     bool isRunning(const QString &bundleID);
+    void launchQuietly(const QString &bundleID);
     // Without bringing it to the front
     void openQuietly(const QString &address, const QString &bundleID);
 }

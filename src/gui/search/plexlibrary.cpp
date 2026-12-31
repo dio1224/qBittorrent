@@ -42,6 +42,7 @@
 #include "base/path.h"
 #include "base/profile.h"
 #include "base/settingsstorage.h"
+#include "naslibrary.h"
 
 namespace
 {
@@ -376,6 +377,8 @@ PlexLibrary::PlexLibrary(QObject *parent)
         connect(session, &BitTorrent::Session::torrentMetadataReceived, this, &PlexLibrary::scheduleDownloadsRebuild);
     }
     rebuildDownloads();
+    connect(NasLibrary::instance(), &NasLibrary::changed, this, &PlexLibrary::rebuildNas);
+    rebuildNas();
 
     // don't leave the reader running while the app closes
     connect(qApp, &QCoreApplication::aboutToQuit, this, [this]()
@@ -581,7 +584,7 @@ void PlexLibrary::connectAccount(QWidget *parent)
     m_updated = {};
     refresh();
     QMessageBox::information(parent, tr("Connect to Plex"), tr("Connected to %1. Your library is being read in the background; "
-        "search results you already own in the same or better quality will show in the In Plex column.").arg(chosen.name));
+        "search results you already own in the same or better quality say so in the Ownership column.").arg(chosen.name));
 }
 
 void PlexLibrary::disconnectAccount()
@@ -714,6 +717,13 @@ void PlexLibrary::rebuildDownloads()
     emit indexChanged();
 }
 
+void PlexLibrary::rebuildNas()
+{
+    m_nas = NasLibrary::instance()->items();
+    buildIndex(m_nas, m_nasIndex);
+    emit indexChanged();
+}
+
 bool PlexLibrary::bestMatch(const QList<Item> &items, const Index &index, const QString &releaseName, const ReleaseInfo &release
     , Quality &best, QString &description, bool &exact)
 {
@@ -765,50 +775,62 @@ bool PlexLibrary::bestMatch(const QList<Item> &items, const Index &index, const 
 
 PlexLibrary::Match PlexLibrary::lookup(const QString &releaseName, const ReleaseInfo &release) const
 {
+    struct Copy
+    {
+        QString where;
+        bool isThere = false;
+        bool isExact = false;
+        Quality quality;
+        QString what;
+    };
+    const auto find = [&releaseName, &release](const QString &where, const QList<Item> &items, const Index &index)
+    {
+        Copy copy {.where = where};
+        copy.isThere = bestMatch(items, index, releaseName, release, copy.quality, copy.what, copy.isExact);
+        return copy;
+    };
+
     Match match;
     const Quality wanted {release.resolution, release.hdr, release.sourceTier()};
+    const auto isEnough = [&wanted](const Copy &copy) { return copy.isThere && (copy.isExact || copy.quality.isAtLeast(wanted)); };
 
-    Quality plexBest;
-    QString plexWhat;
-    bool plexExact = false;
-    const bool inPlex = bestMatch(m_items, m_index, releaseName, release, plexBest, plexWhat, plexExact);
+    const Copy inPlex = find(tr("Plex"), m_items, m_index);
+    const Copy onNas = find(tr("Your NAS"), m_nas, m_nasIndex);
+    const Copy download = find(tr("Sharewright"), m_downloads, m_downloadsIndex);
+    // the better one of the two
+    const Copy owned = (onNas.isThere && (!inPlex.isThere || onNas.isExact || (!inPlex.isExact && onNas.quality.isAtLeast(inPlex.quality)))) ? onNas : inPlex;
 
-    Quality downloadBest;
-    QString downloadWhat;
-    bool downloadExact = false;
-    const bool downloading = bestMatch(m_downloads, m_downloadsIndex, releaseName, release, downloadBest, downloadWhat, downloadExact);
-
-    const bool plexGood = inPlex && (plexExact || plexBest.isAtLeast(wanted));
-    const bool downloadGood = downloading && (downloadExact || downloadBest.isAtLeast(wanted));
-
-    if (plexGood)
+    if (isEnough(owned))
     {
         match.state = Match::State::Yes;
-        match.tooltip = plexExact
-            ? tr("Plex already has this exact release: %1 (%2).").arg(plexWhat, plexBest.text())
-            : tr("Plex has %1 in %2, the same or better than this listing.").arg(plexWhat, plexBest.text());
+        match.tooltip = owned.isExact
+            ? tr("%1 already has this exact release: %2 (%3).").arg(owned.where, owned.what, owned.quality.text())
+            : tr("%1 has %2 in %3, the same or better than this listing.").arg(owned.where, owned.what, owned.quality.text());
     }
-    else if (downloadGood)
+    else if (isEnough(download))
     {
         match.state = Match::State::Downloading;
-        match.tooltip = tr("Already in qBittorrent, the same or better: %1 (%2).").arg(downloadWhat, downloadBest.text());
+        match.tooltip = tr("Already in your downloads, the same or better: %1 (%2).").arg(download.what, download.quality.text());
     }
-    else if (inPlex && (!downloading || plexBest.isAtLeast(downloadBest)))
+    else if (owned.isThere && (!download.isThere || owned.quality.isAtLeast(download.quality)))
     {
         match.state = Match::State::Worse;
-        match.tooltip = tr("Plex has %1 in %2, worse than this listing, so this would be an upgrade.").arg(plexWhat, plexBest.text());
+        match.text = owned.quality.text();
+        match.tooltip = tr("%1 has %2 in %3, worse than this listing, so this would be an upgrade.").arg(owned.where, owned.what, owned.quality.text());
     }
-    else if (downloading)
+    else if (download.isThere)
     {
         match.state = Match::State::DownloadingWorse;
-        match.tooltip = tr("qBittorrent has %1 (%2), worse than this listing, so this would be an upgrade.").arg(downloadWhat, downloadBest.text());
-        if (inPlex)
-            match.tooltip += u'\n' + tr("Plex has %1 in %2.").arg(plexWhat, plexBest.text());
+        match.text = download.quality.text();
+        match.tooltip = tr("Your downloads have %1 (%2), worse than this listing, so this would be an upgrade.").arg(download.what, download.quality.text());
+        if (owned.isThere)
+            match.tooltip += u'\n' + tr("%1 has %2 in %3.").arg(owned.where, owned.what, owned.quality.text());
     }
-    else if (!m_items.isEmpty())
+    else if (!m_items.isEmpty() || !m_nas.isEmpty())
     {
         match.state = Match::State::No;
-        match.tooltip = tr("Not in your Plex library or in qBittorrent.");
+        match.tooltip = m_items.isEmpty() ? tr("Not on your NAS and not in your downloads.")
+            : m_nas.isEmpty() ? tr("Not in your Plex library and not in your downloads.") : tr("Not on your NAS, in your Plex library or in your downloads.");
     }
 
     switch (match.state)
@@ -816,22 +838,26 @@ PlexLibrary::Match PlexLibrary::lookup(const QString &releaseName, const Release
     case Match::State::Yes:
         match.text = tr("Yes");
         match.filterValue = match.text;
+        match.phrase = tr("In Your Library");
         match.rank = 5;
         match.owned = true;
         break;
     case Match::State::Downloading:
         match.filterValue = tr("Downloading");
+        match.phrase = tr("In Your Downloads");
         match.downloading = true;
         match.rank = 4;
         break;
     case Match::State::Worse:
-        match.text = tr("Worse");
-        match.filterValue = match.text;
+        match.phrase = match.text.isEmpty() ? tr("You Have a Worse One") : tr("You Have It in %1").arg(match.text);
+        match.text = match.text.isEmpty() ? tr("No, only a worse one") : tr("No, only %1").arg(match.text);
+        match.filterValue = tr("Only a worse one");
         match.rank = 3;
         break;
     case Match::State::DownloadingWorse:
-        match.text = tr("Worse");
-        match.filterValue = tr("Downloading worse");
+        match.phrase = match.text.isEmpty() ? tr("Downloading a Worse One") : tr("Downloading It in %1").arg(match.text);
+        match.text = match.text.isEmpty() ? tr("A worse one") : match.text;
+        match.filterValue = tr("Downloading a worse one");
         match.downloading = true;
         match.rank = 2;
         break;

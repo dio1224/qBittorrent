@@ -42,6 +42,7 @@
 #include "base/utils/fs.h"
 #include "base/utils/misc.h"
 #include "base/utils/string.h"
+#include "tomediawright.h"
 #include "uithememanager.h"
 
 using namespace Qt::Literals::StringLiterals;
@@ -381,6 +382,11 @@ QString TransferListModel::displayValue(const BitTorrent::Torrent *torrent, cons
     case TR_PROGRESS:
         return progressString(torrent->progress());
     case TR_STATUS:
+        if (const ToMediawright *moves = ToMediawright::instance())
+        {
+            if (const QString line = moves->line(torrent->id()); !line.isEmpty())
+                return line;
+        }
         return statusString(torrent->state(), torrent->error());
     case TR_SEEDS:
         return amountString(torrent->seedsCount(), torrent->totalSeedsCount());

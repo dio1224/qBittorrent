@@ -1,4 +1,4 @@
-# VERSION: 1.01
+# VERSION: 1.02
 # Dio's build: artwork for a download that has no pictures of its own: the album's cover, the show's or film's poster, or
 # the episode's own still. Only services that are open to everyone: iTunes and Deezer (albums), TVmaze (shows), AniList
 # (anime), Cinemeta and Wikipedia (films). Nothing comes back unless the title, and the year when there is one, fit.
@@ -6,6 +6,7 @@
 import json
 import re
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -127,11 +128,17 @@ def ask(url, body=None):
         return json.loads(response.read(4_000_000))
 
 
+UNREACHED = [0]     # how often a service couldn't be reached, which isn't the same as not knowing it
+
+
 def tried(*args):
     try:
         return ask(*args)
-    except Exception:  # noqa: BLE001  (a service that is down is the same as one that knows nothing)
-        return None
+    except urllib.error.HTTPError as e:
+        UNREACHED[0] += e.code >= 429
+    except Exception:  # noqa: BLE001
+        UNREACHED[0] += 1
+    return None
 
 
 def got(picture, title, where):

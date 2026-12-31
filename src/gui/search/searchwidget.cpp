@@ -56,6 +56,8 @@
 #include <QStringListModel>
 #include <QThread>
 
+#include "base/bittorrent/session.h"
+#include "base/bittorrent/torrent.h"
 #include "base/global.h"
 #include "base/logger.h"
 #include "base/phonecontrol.h"
@@ -72,9 +74,13 @@
 #include "base/utils/io.h"
 #include "gui/desktopintegration.h"
 #include "gui/interfaces/iguiapplication.h"
+#include "gui/pictures/pictures.h"
 #include "gui/uithememanager.h"
 #include "dioextrasmenu.h"
+#include "morefrom.h"
+#include "naslibrary.h"
 #include "plexlibrary.h"
+#include "releaseinfo.h"
 #include "searchfilterbuilder.h"
 #include "searchjobwidget.h"
 #include "searchpluginselectdialog.h"
@@ -102,6 +108,8 @@ const QString KEY_RESULT_ENGINENAME = u"EngineName"_s;
 const QString KEY_RESULT_SITEURL = u"SiteURL"_s;
 const QString KEY_RESULT_DESCRLINK = u"DescrLink"_s;
 const QString KEY_RESULT_PUBDATE = u"PubDate"_s;
+const QString KEY_RESULT_UPLOADER = u"Uploader"_s;
+const QString KEY_RESULT_UPLOADERURL = u"UploaderURL"_s;
 
 namespace
 {
@@ -324,6 +332,9 @@ namespace
                 searchResult.pubDate = QDateTime::fromSecsSinceEpoch(pubDateVal.toInteger());
             else
                 return nonstd::make_unexpected(formatErrorMsg);
+
+            searchResult.uploader = resultObj[KEY_RESULT_UPLOADER].toString();
+            searchResult.uploaderUrl = resultObj[KEY_RESULT_UPLOADERURL].toString();
         }
 
         return searchResults;
@@ -439,7 +450,11 @@ SearchWidget::SearchWidget(IGUIApplication *app, QWidget *parent)
     });
 
     // What's already in Plex (read in the background, at most every few hours)
-    QMetaObject::invokeMethod(this, []() { PlexLibrary::instance()->refreshIfStale(); }, Qt::QueuedConnection);
+    QMetaObject::invokeMethod(this, []()
+    {
+        PlexLibrary::instance()->refreshIfStale();
+        NasLibrary::instance()->refreshIfStale();
+    }, Qt::QueuedConnection);
 
     // Extras: Cloudflare helper and RuTracker login for the bundled plugins
     auto *extrasButton = new QPushButton(tr("Extras"), this);
@@ -675,6 +690,7 @@ int SearchWidget::addTab(const QString &tabID, SearchJobWidget *searchJobWdget)
     connect(searchJobWdget, &SearchJobWidget::statusChanged, this, [this, searchJobWdget]() { tabStatusChanged(searchJobWdget); });
     connect(searchJobWdget, &SearchJobWidget::refreshRequested, this, [this, searchJobWdget]() { refreshTab(searchJobWdget); });
     connect(searchJobWdget, &SearchJobWidget::filtersChanged, this, [searchJobWdget]() { storeTabFilters(searchJobWdget); });
+    connect(searchJobWdget, &SearchJobWidget::moreRequested, this, &SearchWidget::showMore);
     m_tabWidgets.insert(tabID, searchJobWdget);
     return m_ui->tabWidget->addTab(searchJobWdget, makeTabName(searchJobWdget));
 }
@@ -955,8 +971,8 @@ void SearchWidget::searchButtonClicked()
     const QString newTabID = generateTabID();
     auto *newTab = new SearchJobWidget(newTabID, app(), this);
     newTab->setSearchFilters(m_filterBuilder->serializedRows(), m_filterBuilder->matchAll());
-    newTab->runSearches(pattern, planQueries(pattern, m_filterBuilder->searchWords(), m_filterBuilder->matchAll())
-        , selectedCategory(), selectedPlugins());
+    newTab->setOnlyFrom(MoreFrom::fromPattern(pattern));
+    runTab(newTab, pattern, m_filterBuilder->searchWords(), selectedCategory(), selectedPlugins());
     const int tabIndex = addTab(newTabID, newTab);
     storeTabFilters(newTab);
     m_ui->tabWidget->setTabToolTip(tabIndex, newTab->statusTip());
@@ -1005,7 +1021,8 @@ QJsonObject SearchWidget::answerPhone(const QJsonObject &request)
         auto *tab = new SearchJobWidget(tabID, app(), this);
         tab->setSearchFilters(texts(u"rows"_s), matchAll);
         const QStringList words = request[u"send"_s].toBool(true) ? tab->filterWords() : QStringList();
-        tab->runSearches(pattern, planQueries(pattern, words, matchAll), (category.isEmpty() ? u"all"_s : category), sites);
+        tab->setOnlyFrom(MoreFrom::fromPattern(pattern));
+        runTab(tab, pattern, words, (category.isEmpty() ? u"all"_s : category), sites);
         const int index = addTab(tabID, tab);
         storeTabFilters(tab);
         m_ui->tabWidget->setTabToolTip(index, tab->statusTip());
@@ -1050,6 +1067,23 @@ QJsonObject SearchWidget::answerPhone(const QJsonObject &request)
         };
     }
 
+    // More like a download
+    if ((what == u"who") || ((what == u"more") && request.contains(u"hash"_s)))
+    {
+        const BitTorrent::Torrent *torrent = BitTorrent::Session::instance()->getTorrent(BitTorrent::TorrentID::fromString(request[u"hash"_s].toString()));
+        if (!torrent)
+            return no(tr("That torrent isn't in the list any more"));
+        const auto choices = MoreFrom::choices(parseRelease(torrent->name()).names, Pictures::instance()->uploadersOf(torrent->id()));
+        QJsonArray labels;
+        for (const auto &[label, more] : choices)
+        {
+            if ((what == u"more") && (label == request[u"which"_s].toString()))
+                return {{u"ok"_s, true}, {u"id"_s, openMore(more)->id()}};
+            labels.append(label);
+        }
+        return (what == u"who") ? QJsonObject {{u"ok"_s, true}, {u"more"_s, labels}} : no(tr("That changed. Try again"));
+    }
+
     SearchJobWidget *tab = m_tabWidgets.value(request[u"id"_s].toString());
     if (!tab)
         return {{u"ok"_s, false}, {u"gone"_s, true}, {u"why"_s, tr("That search was closed")}};
@@ -1070,9 +1104,17 @@ QJsonObject SearchWidget::answerPhone(const QJsonObject &request)
     {
         const QStringList words = request[u"send"_s].toBool(true) ? tab->filterWords() : QStringList();
         const QStringList sites = tab->plugins().isEmpty() ? plugins->enabledPlugins() : tab->plugins();
-        tab->runSearches(tab->searchPattern(), planQueries(tab->searchPattern(), words, tab->searchFiltersMatchAll())
-            , (tab->category().isEmpty() ? u"all"_s : tab->category()), sites);
+        runTab(tab, tab->searchPattern(), words, (tab->category().isEmpty() ? u"all"_s : tab->category()), sites);
         return {{u"ok"_s, true}};
+    }
+    if (what == u"more")
+    {
+        for (const auto &choice : tab->moreOf(request[u"row"_s].toInt(-1)))
+        {
+            if (choice.first == request[u"which"_s].toString())
+                return {{u"ok"_s, true}, {u"id"_s, openMore(choice.second)->id()}};
+        }
+        return no(tr("The results changed. Try again"));
     }
     return tab->phoneAct(what, request);
 }
@@ -1142,8 +1184,47 @@ void SearchWidget::refreshTab(SearchJobWidget *searchJobWidget)
     // Re-launch search, with this tab's own filters
     const QString pattern = searchJobWidget->searchPattern();
     const QStringList words = m_filterBuilder->sendsWordsToSites() ? searchJobWidget->filterWords() : QStringList();
-    searchJobWidget->runSearches(pattern, planQueries(pattern, words, searchJobWidget->searchFiltersMatchAll())
-        , selectedCategory(), selectedPlugins());
+    runTab(searchJobWidget, pattern, words, selectedCategory(), selectedPlugins());
+}
+
+void SearchWidget::runTab(SearchJobWidget *tab, const QString &pattern, const QStringList &words, const QString &category, const QStringList &plugins) const
+{
+    NasLibrary::instance()->refreshIfStale();
+    if (const MoreFrom more = tab->onlyFrom(); !more.isEmpty())
+    {
+        const MoreFrom::Plan plan = more.plan(plugins);
+        tab->runSearches(pattern, plan.queries, category, plan.plugins, plan.sitesOf);
+        return;
+    }
+    tab->runSearches(pattern, planQueries(pattern, words, tab->searchFiltersMatchAll()), category, plugins);
+}
+
+SearchJobWidget *SearchWidget::openMore(const MoreFrom &more)
+{
+    const QString tabID = generateTabID();
+    auto *tab = new SearchJobWidget(tabID, app(), this);
+    tab->setOnlyFrom(more);
+    runTab(tab, more.pattern(), {}, u"all"_s, SearchPluginManager::instance()->enabledPlugins());
+    const int index = addTab(tabID, tab);
+    m_ui->tabWidget->setTabToolTip(index, tab->statusTip());
+    m_ui->tabWidget->setTabIcon(index, UIThemeManager::instance()->getIcon(statusIconName(tab->status())));
+    updateHistory(more.pattern());
+    saveSession();
+    return tab;
+}
+
+void SearchWidget::showMore(const MoreFrom &more)
+{
+    if (!Utils::ForeignApps::pythonInfo().isValid())
+    {
+        app()->desktopIntegration()->showNotification(tr("Search Engine"), tr("Please install Python to use the Search Engine."));
+        return;
+    }
+    m_ui->tabWidget->setCurrentWidget(openMore(more));
+    // to change it from here, when a name was read wrong
+    m_ui->lineEditSearchPattern->setText(more.pattern());
+    m_isNewQueryString = false;
+    adjustSearchButton();
 }
 
 void SearchWidget::storeTabFilters(const SearchJobWidget *tab)
@@ -1348,7 +1429,9 @@ void SearchWidget::DataStorage::storeTab(const QString &tabID, const QList<Searc
             {KEY_RESULT_ENGINENAME, searchResult.engineName},
             {KEY_RESULT_SITEURL, searchResult.siteUrl},
             {KEY_RESULT_DESCRLINK, searchResult.descrLink},
-            {KEY_RESULT_PUBDATE, Utils::DateTime::toSecsSinceEpoch(searchResult.pubDate)}
+            {KEY_RESULT_PUBDATE, Utils::DateTime::toSecsSinceEpoch(searchResult.pubDate)},
+            {KEY_RESULT_UPLOADER, searchResult.uploader},
+            {KEY_RESULT_UPLOADERURL, searchResult.uploaderUrl}
         });
     }
 

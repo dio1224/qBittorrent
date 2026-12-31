@@ -108,6 +108,8 @@
 #include "gui/mainwindow.h"
 #include "gui/pictures/phonepictures.h"
 #include "gui/pictures/pictures.h"
+#include "gui/pictures/titles.h"
+#include "gui/tomediawright.h"
 #ifdef DIO_TEST_HOOK
 #include "../../dio-extras/tests/testhook.h"
 #endif
@@ -1153,6 +1155,8 @@ int Application::exec()
                 ? WindowState::Minimized : WindowState::Normal;
 #endif
         Pictures::initInstance(m_addTorrentManager);
+        new Titles(this);
+        new ToMediawright(this);
         new PhonePictures(this);
         m_window = new MainWindow(this, windowState, instanceName());
 #ifdef DIO_TEST_HOOK
@@ -1640,6 +1644,8 @@ void Application::cleanup()
     delete PhoneControl::instance();
 #ifndef DISABLE_GUI
     delete PhonePictures::instance();
+    delete ToMediawright::instance();
+    delete Titles::instance();
     Pictures::freeInstance();
 #endif
 

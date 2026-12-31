@@ -35,6 +35,7 @@
 #include <QList>
 #include <QMetaObject>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QTimer>
 #include <QUrl>
 
@@ -60,6 +61,8 @@ namespace
         PL_ENGINE_URL,
         PL_DESC_LINK,
         PL_PUB_DATE,
+        PL_UPLOADER,
+        PL_UPLOADER_URL,
         NB_PLUGIN_COLUMNS
     };
 
@@ -84,7 +87,7 @@ namespace
     };
 }
 
-SearchHandler::SearchHandler(const QString &pattern, const QString &category, const QStringList &usedPlugins, SearchPluginManager *manager)
+SearchHandler::SearchHandler(const QString &pattern, const QString &category, const QStringList &usedPlugins, SearchPluginManager *manager, const bool isPlain)
     : QObject(manager)
     , m_pattern {pattern}
     , m_category {category}
@@ -94,7 +97,10 @@ SearchHandler::SearchHandler(const QString &pattern, const QString &category, co
     , m_searchTimeout {new QTimer(this)}
 {
     // Load environment variables (proxy)
-    m_searchProcess->setProcessEnvironment(m_manager->proxyEnvironment());
+    QProcessEnvironment environment = m_manager->proxyEnvironment();
+    if (isPlain)
+        environment.insert(u"DIO_NO_HELPER"_s, u"1"_s);
+    m_searchProcess->setProcessEnvironment(environment);
     m_searchProcess->setProgram(Utils::ForeignApps::pythonInfo().executablePath.data());
 #ifdef Q_OS_UNIX
     m_searchProcess->setUnixProcessParameters(QProcess::UnixProcessFlag::CloseFileDescriptors);
@@ -266,6 +272,11 @@ bool SearchHandler::parseSearchResult(const QByteArrayView line, SearchResult &s
         if (ok && (secs > 0))
             searchResult.pubDate = QDateTime::fromSecsSinceEpoch(secs); // Date
     }
+
+    if (nbFields > PL_UPLOADER)
+        searchResult.uploader = QUrl::fromPercentEncoding(Utils::ByteArray::asQByteArray(parts.at(PL_UPLOADER).trimmed())).simplified().left(80);
+    if (nbFields > PL_UPLOADER_URL)
+        searchResult.uploaderUrl = QUrl::fromPercentEncoding(Utils::ByteArray::asQByteArray(parts.at(PL_UPLOADER_URL).trimmed()));
 
     return true;
 }

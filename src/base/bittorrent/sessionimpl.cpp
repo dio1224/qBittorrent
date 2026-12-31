@@ -132,6 +132,7 @@ const std::chrono::seconds FREEDISKSPACE_CHECK_TIMEOUT = 30s;
 namespace
 {
     const char PEER_ID[] = "qB";
+    const int MOST_SAMPLE_CONNECTIONS = 50;     // Dio: of one that's only opened for samples
     const auto USER_AGENT = QStringLiteral("qBittorrent/" QBT_VERSION_2);
     const QString DEFAULT_DHT_BOOTSTRAP_NODES = u"dht.libtorrent.org:25401, dht.transmissionbt.com:6881, router.bt.ouinet.work:6881"_s;
 
@@ -2300,6 +2301,9 @@ lt::settings_pack SessionImpl::loadLTSettings() const
         break;
     }
 
+    if (m_isKeepingSources)
+        hurry(settingsPack);
+
     return settingsPack;
 }
 
@@ -3404,31 +3408,40 @@ SampleTorrent *SessionImpl::openSample(const TorrentDescriptor &torrentDescr)
     }
 
     lt::add_torrent_params p = torrentDescr.ltAddTorrentParams();
-    if (isAddTrackersEnabled() && !(torrentDescr.info() && torrentDescr.info()->isPrivate()))
+    if (!(torrentDescr.info() && torrentDescr.info()->isPrivate()))
     {
+        // the ones it came with are often gone
         p.tracker_tiers.resize(p.trackers.size(), 0);
-        for (const TrackerEntry &trackerEntry : asConst(m_additionalTrackerEntries))
+        QStringList more = SampleTorrent::trackers();
+        if (isAddTrackersEnabled())
         {
-            p.trackers.emplace_back(trackerEntry.url.toStdString());
-            p.tracker_tiers.emplace_back(trackerEntry.tier);
+            for (const TrackerEntry &trackerEntry : asConst(m_additionalTrackerEntries))
+                more.append(trackerEntry.url);
+        }
+        int tier = p.tracker_tiers.empty() ? 0 : (*std::ranges::max_element(p.tracker_tiers) + 1);
+        for (const QString &tracker : asConst(more))
+        {
+            std::string url = tracker.toStdString();
+            if (std::ranges::find(p.trackers, url) != p.trackers.end())
+                continue;
+            p.trackers.push_back(std::move(url));
+            p.tracker_tiers.push_back(tier++);
         }
     }
 
     const Path folder = SampleTorrent::folder() / Path(infoHash.toTorrentID().toString());
     p.save_path = folder.toString().toStdString();
     p.storage_mode = lt::storage_mode_sparse;
-    p.max_connections = maxConnectionsPerTorrent();
+    const int most = maxConnectionsPerTorrent();
+    p.max_connections = (most > 0) ? std::min(most, MOST_SAMPLE_CONNECTIONS) : MOST_SAMPLE_CONNECTIONS;
     p.max_uploads = maxUploadsPerTorrent();
-    // it runs right away, and fetches nothing until it's told what
-    p.flags &= ~(lt::torrent_flags::paused | lt::torrent_flags::auto_managed | lt::torrent_flags::need_save_resume);
-    p.flags |= lt::torrent_flags::default_dont_download;
-    if (torrentDescr.info())
-        p.file_priorities.assign(static_cast<std::size_t>(p.ti->files().num_files()), lt::dont_download);
-#ifndef QBT_USES_LIBTORRENT2
-    p.storage = customStorageConstructor;
-#endif
+    // it runs right away. What libtorrent itself would load is held back by the extension, but it has to believe that there is
+    // something to load: the others hang up on one that is finished
+    p.flags &= ~(lt::torrent_flags::paused | lt::torrent_flags::auto_managed | lt::torrent_flags::need_save_resume
+        | lt::torrent_flags::default_dont_download);
 
     auto *sample = new SampleTorrent(this, infoHash, folder);
+    p.userdata = LTClientData(new SampleTag {.blocks = sample->m_blocks});
     m_samples.append(sample);
     keepSources();
     m_nativeSession->async_add_torrent(p);
@@ -3457,8 +3470,60 @@ SampleTorrent *SessionImpl::openSample(const Torrent *torrent)
     auto *sample = new SampleTorrent(this, torrent->infoHash(), {});
     m_samples.append(sample);
     keepSources();
-    sample->setHandle(static_cast<const TorrentImpl *>(torrent)->nativeHandle());
+    lt::torrent_handle handle = static_cast<const TorrentImpl *>(torrent)->nativeHandle();
+    if (handle.is_valid() && !torrent->isFinished())
+    {
+        // it's among the connections it has as long as it's needed. One that's stopped is woken up for that, and then nothing
+        // but what the sample needs is loaded: it stays as it is in the list
+        const bool isStopped = static_cast<bool>(handle.flags() & lt::torrent_flags::paused);
+        const bool isAsleep = isStopped || m_awake.contains(torrent->id());
+        sample->m_blocks->setKind(isAsleep ? SampleBlocks::Kind::Asleep : SampleBlocks::Kind::Downloading);
+        handle.add_extension([blocks = sample->m_blocks](const lt::torrent_handle &, LTClientData) -> std::shared_ptr<lt::torrent_plugin>
+        {
+            return std::make_shared<SampleExtension>(blocks);
+        });
+        if (isAsleep)
+        {
+            Awake &awake = m_awake[torrent->id()];
+            if (++awake.count == 1)
+            {
+                awake.isManaged = static_cast<bool>(handle.flags() & lt::torrent_flags::auto_managed);
+                handle.unset_flags(lt::torrent_flags::auto_managed);
+                handle.resume();
+            }
+        }
+    }
+    sample->setHandle(handle);
     return sample;
+}
+
+void SessionImpl::letSleep(const SampleTorrent *sample)
+{
+    const TorrentID id = sample->infoHash().toTorrentID();
+    const auto iter = m_awake.find(id);
+    if ((iter == m_awake.end()) || (--iter->count > 0))
+        return;
+    const bool isManaged = iter->isManaged;
+    m_awake.erase(iter);
+    const Torrent *torrent = findTorrent(sample->infoHash());
+    if (!torrent || !sample->m_handle.is_valid())
+        return;
+    if (torrent->isStopped())
+        sample->m_handle.pause();
+    else if (isManaged && !torrent->isForced())
+        sample->m_handle.set_flags(lt::torrent_flags::auto_managed);
+}
+
+// Somebody started it for real meanwhile
+void SessionImpl::stayAwake(const Torrent *torrent)
+{
+    if (!m_awake.remove(torrent->id()))
+        return;
+    for (const SampleTorrent *sample : asConst(m_samples))
+    {
+        if (!sample->isHidden() && (sample->infoHash() == torrent->infoHash()))
+            sample->m_blocks->setKind(SampleBlocks::Kind::Downloading);
+    }
 }
 
 void SessionImpl::closeSample(SampleTorrent *sample)
@@ -3466,7 +3531,9 @@ void SessionImpl::closeSample(SampleTorrent *sample)
     if (!m_samples.removeOne(sample))
         return;
 
-    sample->want({});
+    sample->m_blocks->stop();
+    if (!sample->isHidden())
+        letSleep(sample);
     if (sample->isHidden())
     {
         if (sample->m_handle.is_valid())
@@ -3483,8 +3550,8 @@ void SessionImpl::closeSample(SampleTorrent *sample)
     keepSources();
 }
 
-// Between two parts of a sample nothing is wanted for a moment. Its torrent counts as finished then, and every source
-// would be let go of
+// While samples are open. Between two parts of one nothing is wanted for a moment: its torrent counts as finished then, and
+// every source would be let go of
 void SessionImpl::keepSources()
 {
     const bool isKeeping = !m_samples.isEmpty();
@@ -3492,8 +3559,42 @@ void SessionImpl::keepSources()
         return;
     m_isKeepingSources = isKeeping;
     lt::settings_pack settings;
-    settings.set_bool(lt::settings_pack::close_redundant_connections, !isKeeping);
+    if (isKeeping)
+    {
+        hurry(settings);
+    }
+    else
+    {
+        const lt::settings_pack usual = lt::default_settings();
+        settings = loadLTSettings();
+        for (const int name : {static_cast<int>(lt::settings_pack::torrent_connect_boost), static_cast<int>(lt::settings_pack::min_reconnect_time)
+            , static_cast<int>(lt::settings_pack::peer_connect_timeout), static_cast<int>(lt::settings_pack::handshake_timeout)
+            , static_cast<int>(lt::settings_pack::utp_connect_timeout), static_cast<int>(lt::settings_pack::utp_syn_resends)})
+        {
+            settings.set_int(name, usual.get_int(name));
+        }
+        for (const int name : {static_cast<int>(lt::settings_pack::close_redundant_connections), static_cast<int>(lt::settings_pack::smooth_connects)})
+            settings.set_bool(name, usual.get_bool(name));
+    }
     m_nativeSession->apply_settings(settings);
+}
+
+// Somebody is waiting for a picture, so finding the ones who have it can't take a minute
+void SessionImpl::hurry(lt::settings_pack &settings) const
+{
+    settings.set_bool(lt::settings_pack::close_redundant_connections, false);
+    settings.set_bool(lt::settings_pack::announce_to_all_trackers, true);
+    settings.set_bool(lt::settings_pack::announce_to_all_tiers, true);
+    settings.set_bool(lt::settings_pack::smooth_connects, false);
+    settings.set_int(lt::settings_pack::connection_speed, std::max(connectionSpeed(), 400));
+    settings.set_int(lt::settings_pack::torrent_connect_boost, 60);
+    settings.set_int(lt::settings_pack::min_reconnect_time, 8);
+    settings.set_int(lt::settings_pack::peer_connect_timeout, 7);
+    settings.set_int(lt::settings_pack::handshake_timeout, 7);
+    settings.set_int(lt::settings_pack::utp_connect_timeout, 1500);
+    settings.set_int(lt::settings_pack::utp_syn_resends, 1);
+    if (maxConnections() > 0)
+        settings.set_int(lt::settings_pack::connections_limit, std::max(maxConnections(), 2000));
 }
 
 void SessionImpl::generateResumeData()
@@ -5776,6 +5877,7 @@ void SessionImpl::handleTorrentStopped(TorrentImpl *const torrent)
 
 void SessionImpl::handleTorrentStarted(TorrentImpl *const torrent)
 {
+    stayAwake(torrent);
     LogMsg(tr("Torrent resumed. Torrent: \"%1\"").arg(torrent->name()));
     emit torrentStarted(torrent);
 }
@@ -6508,8 +6610,7 @@ void SessionImpl::handleMetadataReceivedAlert(const lt::metadata_received_alert 
         if (sample->isHidden() && (sample->m_handle == alert->handle))
         {
             sample->m_infoHash = getInfoHash(alert->handle);
-            sample->m_handle.resume();  // our own extension stops every torrent at this point
-            emit sample->metadataReceived();
+            sample->handleMetadata();
             return;
         }
     }

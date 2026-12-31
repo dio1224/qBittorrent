@@ -87,6 +87,12 @@ public:
     static void setMediaHandler(MediaHandler handler);
     using TorrentHandler = std::function<QJsonObject (const BitTorrent::Torrent *torrent)>;
     static void setTorrentHandler(TorrentHandler handler);
+    // What only the window can do for a torrent. It says what's wrong, or nothing
+    using ActionHandler = std::function<QString (const QString &what, BitTorrent::Torrent *torrent)>;
+    static void setActionHandler(ActionHandler handler);
+    // Mediawright says how far it is with what it got, and gets what else there is for it
+    using MovesHandler = std::function<QJsonObject (const QJsonObject &body)>;
+    static void setMovesHandler(MovesHandler handler);
     // The web page a torrent comes from, as the browser shows it. The torrent is there when it was in the list already
     using PageHandler = std::function<void (const QString &source, BitTorrent::Torrent *torrent, const QString &page, const QString &html)>;
     static void setPageHandler(PageHandler handler);
@@ -125,6 +131,8 @@ private:
     static SearchHandler m_searchHandler;
     static MediaHandler m_mediaHandler;
     static TorrentHandler m_torrentHandler;
+    static ActionHandler m_actionHandler;
+    static MovesHandler m_movesHandler;
     static PageHandler m_pageHandler;
 
     AddTorrentManager *m_addTorrentManager = nullptr;

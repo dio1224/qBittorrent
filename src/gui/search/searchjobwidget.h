@@ -41,6 +41,7 @@
 #include "gui/guiaddtorrentmanager.h"
 #include "gui/guiapplicationcomponent.h"
 #include "gui/pictures/resultstills.h"
+#include "morefrom.h"
 #include "releaseinfo.h"
 #include "searchsortmodel.h"
 
@@ -110,7 +111,14 @@ public:
 
     // Runs several site searches into this tab: the typed search, the search with
     // the filter's words, and synonym variants. A few run at a time.
-    void runSearches(const QString &pattern, const QStringList &queries, const QString &category, const QStringList &plugins);
+    // sitesOf: the ones that aren't for every site
+    void runSearches(const QString &pattern, const QStringList &queries, const QString &category, const QStringList &plugins
+            , const QHash<QString, QStringList> &sitesOf = {});
+    // Only what's from this group or person, about this. Before runSearches()
+    void setOnlyFrom(const MoreFrom &more);
+    MoreFrom onlyFrom() const;
+    // What else there is from the ones who made a result, by its row in the list as it came
+    QList<std::pair<QString, MoreFrom>> moreOf(int row) const;
     // The synonym list or duplicate merging changed
     void applySearchOptions();
 
@@ -136,6 +144,7 @@ signals:
     void statusChanged();
     void refreshRequested();
     void filtersChanged();
+    void moreRequested(const MoreFrom &more);
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
@@ -164,7 +173,8 @@ private:
         QStringList extraWarnings;
         QSet<int> fromPage;         // columns filled in from the torrent's page
         QStringList pages;          // of every listing, the one used for downloading first; "link:..." when a site has none
-        QString stillsTrouble;      // why no stills could be made from the file
+        QHash<QString, QString> siteOfPage;
+        QList<MoreFrom::Uploader> uploaders;
     };
 
     void loadSettings();
@@ -187,21 +197,29 @@ private:
     void clearResults();
     void setCell(int row, int column, const QString &display, const QVariant &underlying, const QString &tooltip = {});
     void updateQualityColumns(int row);
+    void updateNameColumns(int row);
+    void updateUserColumn(int row);
+    bool addUploader(int row, const MoreFrom::Uploader &uploader);
+    void findUploader(int row);
+    void uploaderFound(const QString &page);
+    QJsonObject comesWith(int row) const;       // what a download of it should remember
     void updateWarningColumn(int row);
     void updatePlexColumn(int row);
     void updateAllPlexColumns();
     void checkSameNameSizes(int row);
     void placeQualityColumns();
+    void placeNameColumns();
     void onEngineStatuses(const QList<SearchEngineStatus> &statuses);
     void updateSiteStatus(bool searchFinished);
     void retryFailedSites();
     void updateColumnFilterTitles();
+    QList<std::pair<QString, int>> valuesOf(int column) const;     // and how many rows have each
     void lookUpDetails();
     void lookUpRows(const QList<int> &rows);
     void readDetailsOutput();
     void applyDetails(const class QJsonObject &details);
     void stopDetailsLookup();
-    bool addDetails(int row, const QJsonObject &details);
+    bool addDetails(int row, const QJsonObject &details, const QString &page);
     void updateResultsCount();
 
     // Pictures and samples. A row is one of the source model here
@@ -211,7 +229,9 @@ private:
     QString bestPage(int row) const;
     QList<Picture> picturesOf(int row) const;
     QString pageToRead(int row) const;
-    bool wantsStills(int row, ResultStills::Wish &wish) const;
+    bool hasStills(int row) const;                  // it's a video, so they can come from the file
+    ResultStills::Wish stillsOf(int row) const;     // without a link and a hash there's no way to them yet
+    void forgetPictures();
     QString pictureHint(int row) const;
     void readPagesSoon();
     void readPages();
@@ -258,6 +278,11 @@ private:
     QList<RowInfo> m_rowInfo;                   // one per source-model row
     QHash<QString, int> m_rowByHash;
     QHash<QString, QList<int>> m_rowsByNameKey;  // first 20 chars of the normalized name
+    QHash<QString, QString> m_titles;           // normalized -> as it's written in this tab
+    MoreFrom m_onlyFrom;
+    QHash<QString, QStringList> m_sitesOf;      // query -> plugins
+    QString m_uploaderWanted;                   // the page that is read to find out who it is
+    QObject m_uploaderAsk;                      // wants that page
     int m_mergedCount = 0;
 
     QHash<QString, SearchEngineStatus> m_siteStatus;   // plugin -> best status across this tab's searches
@@ -289,8 +314,6 @@ private:
     QTimer *m_pagesTimer = nullptr;
     bool m_isFresh = false;                 // searched for just now, not left from the last time
     QHash<QString, QList<int>> m_rowsByPage;
-    QPointer<Sample> m_stillMaker;
-    int m_stillRow = -1;
     QElapsedTimer m_phoneAsked;             // for this tab, and how much of it
     int m_phoneRows = 0;
     SettingValue<bool> m_storeViewerShown;

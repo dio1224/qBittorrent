@@ -175,11 +175,21 @@ qint64 SearchSortModel::maxSize() const
     return m_maxSize;
 }
 
-int SearchSortModel::compareColumn(const int column, const QModelIndex &left, const QModelIndex &right) const
+int SearchSortModel::compareColumn(const int column, const Qt::SortOrder order, const QModelIndex &left, const QModelIndex &right) const
 {
     const QModelIndex l = left.siblingAtColumn(column);
     const QModelIndex r = right.siblingAtColumn(column);
-    if ((column == NAME) || (column == ENGINE_URL) || (column == ENGINE_NAME) || (column == CODEC))
+    if (column >= USER)
+    {
+        // the ones without come last, whichever way it's sorted
+        const bool isLeftEmpty = l.data(sortRole()).toString().isEmpty();
+        const bool isRightEmpty = r.data(sortRole()).toString().isEmpty();
+        if (isLeftEmpty && isRightEmpty)
+            return 0;
+        if (isLeftEmpty || isRightEmpty)
+            return (isLeftEmpty == (order == Qt::AscendingOrder)) ? 1 : -1;
+    }
+    if ((column == NAME) || (column == ENGINE_URL) || (column == ENGINE_NAME) || (column == CODEC) || (column == USER) || (column == TITLE) || (column == ARTIST))
     {
         const QString strL = l.data(sortRole()).toString();
         const QString strR = r.data(sortRole()).toString();
@@ -191,10 +201,10 @@ int SearchSortModel::compareColumn(const int column, const QModelIndex &left, co
     const QVariant vR = r.data(sortRole());
     if (!vL.isValid() || !vR.isValid())
         return (vL.isValid() == vR.isValid()) ? 0 : (vL.isValid() ? 1 : -1);  // blanks count as lowest
-    const QPartialOrdering order = QVariant::compare(vL, vR);
-    if (order == QPartialOrdering::Less)
+    const QPartialOrdering result = QVariant::compare(vL, vR);
+    if (result == QPartialOrdering::Less)
         return -1;
-    if (order == QPartialOrdering::Greater)
+    if (result == QPartialOrdering::Greater)
         return 1;
     return 0;
 }
@@ -218,7 +228,7 @@ bool SearchSortModel::lessThan(const QModelIndex &left, const QModelIndex &right
             }
             else
             {
-                result = compareColumn(key.column, left, right);
+                result = compareColumn(key.column, key.order, left, right);
             }
             if (result == 0)
                 continue;
@@ -237,6 +247,13 @@ bool SearchSortModel::lessThan(const QModelIndex &left, const QModelIndex &right
             return m_naturalLessThan(strL, strR);
         }
         break;
+    case USER:
+    case TITLE:
+    case SEASON:
+    case EPISODE:
+    case YEAR:
+    case ARTIST:
+        return compareColumn(sortColumn(), sortOrder(), left, right) < 0;
     default:
         return base::lessThan(left, right);
     };
@@ -601,6 +618,37 @@ void SearchSortModel::clearColumnValueFilters()
     invalidateRowsFilter();
 }
 
+void SearchSortModel::setUserFilter(const QString &user, const QString &subject)
+{
+    static const QStringList littleWords {u"the"_s, u"a"_s, u"an"_s, u"of"_s, u"and"_s, u"&"_s, u"-"_s};
+    m_user = user;
+    m_subjectRegexes.clear();
+    for (const QString &word : asConst(SearchSynonyms::splitTerms(subject)))
+    {
+        if (!littleWords.contains(word, Qt::CaseInsensitive))
+        {
+            m_subjectRegexes.append(QRegularExpression(SearchSynonyms::namePattern(word)
+                , QRegularExpression::CaseInsensitiveOption | QRegularExpression::UseUnicodePropertiesOption));
+        }
+    }
+    invalidateRowsFilter();
+}
+
+QString SearchSortModel::userFilter() const
+{
+    return m_user;
+}
+
+QStringList SearchSortModel::filterValues(const QAbstractItemModel *model, const int sourceRow, const int column, const QModelIndex &parent)
+{
+    if ((column == ENGINE_NAME) || (column == USER))
+    {
+        if (const QStringList values = model->data(model->index(sourceRow, column, parent), SourcesRole).toStringList(); !values.isEmpty())
+            return values;
+    }
+    return {filterValue(model, sourceRow, column, parent)};
+}
+
 QString SearchSortModel::filterValue(const QAbstractItemModel *model, const int sourceRow, const int column, const QModelIndex &parent)
 {
     const QModelIndex index = model->index(sourceRow, column, parent);
@@ -626,20 +674,28 @@ bool SearchSortModel::filterAcceptsRow(const int sourceRow, const QModelIndex &s
     {
         if (it.key() == m_ignoredValueColumn)
             continue;
-        if (it.key() == ENGINE_NAME)
-        {
-            // a merged row passes when any site that listed it is allowed
-            const QStringList sites = sourceModel->data(sourceModel->index(sourceRow, ENGINE_NAME, sourceParent), SourcesRole).toStringList();
-            bool allowed = it.value().contains(filterValue(sourceModel, sourceRow, ENGINE_NAME, sourceParent));
-            for (const QString &site : sites)
-                allowed = allowed || it.value().contains(site);
-            if (!allowed)
-                return false;
-        }
-        else if (!it.value().contains(filterValue(sourceModel, sourceRow, it.key(), sourceParent)))
-        {
+        // a merged row passes when any site that listed it is allowed
+        const QStringList values = filterValues(sourceModel, sourceRow, it.key(), sourceParent);
+        if (std::ranges::none_of(values, [&it](const QString &value) { return it.value().contains(value); }))
             return false;
-        }
+    }
+
+    if (!m_user.isEmpty())
+    {
+        const QStringList users = filterValues(sourceModel, sourceRow, USER, sourceParent);
+        if (std::ranges::none_of(users, [this](const QString &user) { return user.compare(m_user, Qt::CaseInsensitive) == 0; }))
+            return false;
+    }
+
+    if (!m_subjectRegexes.isEmpty())
+    {
+        const auto cell = [sourceModel, sourceRow, &sourceParent](const int column)
+        {
+            return sourceModel->data(sourceModel->index(sourceRow, column, sourceParent), Qt::DisplayRole).toString();
+        };
+        const QString text = cell(NAME) + u" | "_s + cell(TITLE) + u" | "_s + cell(ARTIST);
+        if (std::ranges::any_of(m_subjectRegexes, [&text](const QRegularExpression &word) { return !word.match(text).hasMatch(); }))
+            return false;
     }
 
     if (!rulesPass(m_filterRules, m_filterRulesMatchAll, sourceRow, sourceParent)

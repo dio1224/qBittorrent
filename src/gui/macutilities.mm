@@ -35,12 +35,18 @@
 #import <UserNotifications/UserNotifications.h>
 #include <objc/message.h>
 
+#include <cmath>
+
+#include <QColor>
 #include <QCoreApplication>
+#include <QHash>
+#include <QImage>
 #include <QMenu>
 #include <QPixmap>
 #include <QSize>
 #include <QString>
 
+#include "base/global.h"
 #include "base/logger.h"
 #include "base/path.h"
 
@@ -255,6 +261,54 @@ namespace MacUtils
         }
     }
 
+    QPixmap symbol(const QString &name, const qreal points, const int weight, const QColor &color, const qreal ratio)
+    {
+        static QHash<QString, QPixmap> known;
+        const QString key = u"%1 %2 %3 %4 %5"_s.arg(name, QString::number(points), QString::number(weight), color.name(QColor::HexArgb), QString::number(ratio));
+        if (const auto iter = known.constFind(key); iter != known.cend())
+            return *iter;
+
+        @autoreleasepool
+        {
+            NSImage *image = [NSImage imageWithSystemSymbolName:name.toNSString() accessibilityDescription:nil];
+            const NSFontWeight thickness = (weight >= 700) ? NSFontWeightBold : (weight >= 600) ? NSFontWeightSemibold : (weight >= 500) ? NSFontWeightMedium : NSFontWeightRegular;
+            image = [image imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:points weight:thickness scale:NSImageSymbolScaleMedium]];
+            if (!image)
+                return {};
+
+            const NSSize size = image.size;
+            QImage canvas {static_cast<int>(std::ceil(size.width * ratio)), static_cast<int>(std::ceil(size.height * ratio)), QImage::Format_ARGB32_Premultiplied};
+            canvas.fill(Qt::transparent);
+            CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            CGContextRef context = CGBitmapContextCreate(canvas.bits(), canvas.width(), canvas.height(), 8, canvas.bytesPerLine(), space
+                , (static_cast<uint32_t>(kCGImageAlphaPremultipliedFirst) | static_cast<uint32_t>(kCGBitmapByteOrder32Host)));
+            CGColorSpaceRelease(space);
+            if (!context)
+                return {};
+            CGContextScaleCTM(context, ratio, ratio);
+            [NSGraphicsContext saveGraphicsState];
+            NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:context flipped:NO];
+            const NSRect whole = NSMakeRect(0, 0, size.width, size.height);
+            [image drawInRect:whole];
+            [[NSColor colorWithSRGBRed:color.redF() green:color.greenF() blue:color.blueF() alpha:color.alphaF()] set];
+            NSRectFillUsingOperation(whole, NSCompositingOperationSourceIn);
+            [NSGraphicsContext restoreGraphicsState];
+            CGContextRelease(context);
+
+            QPixmap pixmap = QPixmap::fromImage(canvas);
+            pixmap.setDevicePixelRatio(ratio);
+            if (known.size() > 300)
+                known.clear();
+            known.insert(key, pixmap);
+            return pixmap;
+        }
+    }
+
+    bool isMotionReduced()
+    {
+        return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    }
+
     QPixmap qrCode(const QString &text, const int size)
     {
         @autoreleasepool
@@ -272,6 +326,27 @@ namespace MacUtils
             const QImage modules = qt_mac_toQImage(image);
             CGImageRelease(image);
             return QPixmap::fromImage(modules.scaled(size, size, Qt::KeepAspectRatio, Qt::FastTransformation));
+        }
+    }
+
+    bool isInstalled(const QString &bundleID)
+    {
+        @autoreleasepool
+        {
+            return [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:bundleID.toNSString()] != nil;
+        }
+    }
+
+    void launchQuietly(const QString &bundleID)
+    {
+        @autoreleasepool
+        {
+            NSURL *app = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:bundleID.toNSString()];
+            if (!app)
+                return;
+            NSWorkspaceOpenConfiguration *how = [NSWorkspaceOpenConfiguration configuration];
+            how.activates = NO;
+            [NSWorkspace.sharedWorkspace openApplicationAtURL:app configuration:how completionHandler:nil];
         }
     }
 

@@ -170,6 +170,8 @@ PhoneControl *PhoneControl::m_instance = nullptr;
 PhoneControl::SearchHandler PhoneControl::m_searchHandler;
 PhoneControl::MediaHandler PhoneControl::m_mediaHandler;
 PhoneControl::TorrentHandler PhoneControl::m_torrentHandler;
+PhoneControl::ActionHandler PhoneControl::m_actionHandler;
+PhoneControl::MovesHandler PhoneControl::m_movesHandler;
 PhoneControl::PageHandler PhoneControl::m_pageHandler;
 
 PhoneControl *PhoneControl::instance()
@@ -313,6 +315,16 @@ void PhoneControl::setMediaHandler(MediaHandler handler)
     m_mediaHandler = std::move(handler);
 }
 
+void PhoneControl::setActionHandler(ActionHandler handler)
+{
+    m_actionHandler = std::move(handler);
+}
+
+void PhoneControl::setMovesHandler(MovesHandler handler)
+{
+    m_movesHandler = std::move(handler);
+}
+
 void PhoneControl::setTorrentHandler(TorrentHandler handler)
 {
     m_torrentHandler = std::move(handler);
@@ -448,6 +460,8 @@ QString PhoneControl::act(const QString &what, const QString &hash, const QStrin
         session->topTorrentsQueuePos({torrents.first()->id()});
         return {};
     }
+    if ((what == u"stills") || (what == u"lookup") || (what == u"tonas"))
+        return (m_actionHandler && (hash != u"all")) ? m_actionHandler(what, torrents.first()) : tr("Unknown");
 
     for (BitTorrent::Torrent *torrent : asConst(torrents))
     {
@@ -620,6 +634,8 @@ void PhoneControl::processRequest(const Http::Request &request, const Http::Envi
                 const QString problem = addFromPage(body);
                 return answer(200, (problem.isEmpty() ? toJson({{u"ok"_s, true}}) : refusal(problem)));
             }
+            if (m_movesHandler && (body[u"do"_s].toString() == u"moves"))
+                return answer(200, toJson(m_movesHandler(body)));
             if (const QByteArray result = actForMediawright(body[u"do"_s].toString(), body[u"hash"_s].toString()); !result.isEmpty())
                 return answer(200, result);
         }

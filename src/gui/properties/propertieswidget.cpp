@@ -30,9 +30,9 @@
 #include "propertieswidget.h"
 
 #include <QClipboard>
-#include <QDateTime>
 #include <QDebug>
 #include <QFuture>
+#include <QLabel>
 #include <QListWidgetItem>
 #include <QMenu>
 #include <QMessageBox>
@@ -58,9 +58,8 @@
 #include "gui/uithememanager.h"
 #include "gui/utils.h"
 #include "gui/utils/keysequence.h"
-#include "downloadedpiecesbar.h"
+#include "aboutpanel.h"
 #include "peerlistwidget.h"
-#include "pieceavailabilitybar.h"
 #include "proptabbar.h"
 #include "speedwidget.h"
 #include "ui_propertieswidget.h"
@@ -95,25 +94,16 @@ PropertiesWidget::PropertiesWidget(QWidget *parent)
     connect(m_ui->selectNoneButton, &QPushButton::clicked, m_ui->filesList, &TorrentContentWidget::checkNone);
     connect(m_ui->listWebSeeds, &QWidget::customContextMenuRequested, this, &PropertiesWidget::displayWebSeedListMenu);
     connect(m_ui->stackedProperties, &QStackedWidget::currentChanged, this, &PropertiesWidget::loadDynamicData);
-    connect(BitTorrent::Session::instance(), &BitTorrent::Session::torrentSavePathChanged, this, &PropertiesWidget::updateSavePath);
+    connect(BitTorrent::Session::instance(), &BitTorrent::Session::torrentSavePathChanged, this, [this](const BitTorrent::Torrent *torrent)
+    {
+        if (torrent == m_torrent)
+            m_about->refresh();
+    });
     connect(m_ui->filesList, &TorrentContentWidget::stateChanged, this, &PropertiesWidget::saveSettings);
 
-    // set bar height relative to screen dpi
-    const int barHeight = 18;
-
-    // Downloaded pieces progress bar
-    m_ui->tempProgressBarArea->setVisible(false);
-    m_downloadedPieces = new DownloadedPiecesBar(this);
-    m_ui->groupBarLayout->addWidget(m_downloadedPieces, 0, 1);
-    m_downloadedPieces->setFixedHeight(barHeight);
-    m_downloadedPieces->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-
-    // Pieces availability bar
-    m_ui->tempAvailabilityBarArea->setVisible(false);
-    m_piecesAvailability = new PieceAvailabilityBar(this);
-    m_ui->groupBarLayout->addWidget(m_piecesAvailability, 1, 1);
-    m_piecesAvailability->setFixedHeight(barHeight);
-    m_piecesAvailability->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    // Dio: what it is and how far it has come
+    m_about = new AboutPanel(this);
+    m_ui->generalLayout->addWidget(m_about);
 
     // Tracker list
     m_trackerList = new TrackerListWidget(this);
@@ -150,24 +140,6 @@ PropertiesWidget::~PropertiesWidget()
 {
     delete m_tabBar;
     delete m_ui;
-}
-
-void PropertiesWidget::showPiecesAvailability(bool show)
-{
-    m_ui->labelPiecesAvailability->setVisible(show);
-    m_piecesAvailability->setVisible(show);
-    m_ui->labelAverageAvailabilityVal->setVisible(show);
-    if (show || !m_downloadedPieces->isVisible())
-        m_ui->lineBelowBars->setVisible(show);
-}
-
-void PropertiesWidget::showPiecesDownloaded(bool show)
-{
-    m_ui->labelDownloadedPieces->setVisible(show);
-    m_downloadedPieces->setVisible(show);
-    m_ui->labelProgressVal->setVisible(show);
-    if (show || !m_piecesAvailability->isVisible())
-        m_ui->lineBelowBars->setVisible(show);
 }
 
 void PropertiesWidget::setVisibility(const bool visible)
@@ -208,38 +180,7 @@ void PropertiesWidget::setVisibility(const bool visible)
 void PropertiesWidget::clear()
 {
     qDebug("Clearing torrent properties");
-    m_ui->labelSavePathVal->clear();
-    m_ui->labelCreatedOnVal->clear();
-    m_ui->labelTotalPiecesVal->clear();
-    m_ui->labelPrivateVal->clear();
-    m_ui->labelInfohash1Val->clear();
-    m_ui->labelInfohash2Val->clear();
-    m_ui->labelCommentVal->clear();
-    m_ui->labelProgressVal->clear();
-    m_ui->labelAverageAvailabilityVal->clear();
-    m_ui->labelWastedVal->clear();
-    m_ui->labelUpTotalVal->clear();
-    m_ui->labelDlTotalVal->clear();
-    m_ui->labelUpLimitVal->clear();
-    m_ui->labelDlLimitVal->clear();
-    m_ui->labelElapsedVal->clear();
-    m_ui->labelConnectionsVal->clear();
-    m_ui->labelReannounceInVal->clear();
-    m_ui->labelShareRatioVal->clear();
-    m_ui->labelPopularityVal->clear();
     m_ui->listWebSeeds->clear();
-    m_ui->labelETAVal->clear();
-    m_ui->labelSeedsVal->clear();
-    m_ui->labelPeersVal->clear();
-    m_ui->labelDlSpeedVal->clear();
-    m_ui->labelUpSpeedVal->clear();
-    m_ui->labelTotalSizeVal->clear();
-    m_ui->labelCompletedOnVal->clear();
-    m_ui->labelLastSeenCompleteVal->clear();
-    m_ui->labelCreatedByVal->clear();
-    m_ui->labelAddedOnVal->clear();
-    m_downloadedPieces->clear();
-    m_piecesAvailability->clear();
     m_peerList->clear();
     m_contentFilterLine->clear();
 }
@@ -274,10 +215,9 @@ LineEdit *PropertiesWidget::contentFilterLine() const
     return m_contentFilterLine;
 }
 
-void PropertiesWidget::updateSavePath(BitTorrent::Torrent *const torrent)
+AboutPanel *PropertiesWidget::aboutPanel() const
 {
-    if (torrent == m_torrent)
-        m_ui->labelSavePathVal->setText(m_torrent->savePath().toString());
+    return m_about;
 }
 
 void PropertiesWidget::showContentFilterContextMenu()
@@ -306,38 +246,14 @@ void PropertiesWidget::loadTorrentInfos(BitTorrent::Torrent *const torrent)
 {
     clear();
     m_torrent = torrent;
-    m_downloadedPieces->setTorrent(m_torrent);
-    m_piecesAvailability->setTorrent(m_torrent);
+    m_about->setTorrent(m_torrent);
     m_trackerList->setTorrent(m_torrent);
     m_ui->filesList->setContentHandler(m_torrent);
     if (!m_torrent)
         return;
 
-    // Save path
-    updateSavePath(m_torrent);
-    // Info hashes
-    m_ui->labelInfohash1Val->setText(m_torrent->infoHash().v1().isValid() ? m_torrent->infoHash().v1().toString() : tr("N/A"));
-    m_ui->labelInfohash2Val->setText(m_torrent->infoHash().v2().isValid() ? m_torrent->infoHash().v2().toString() : tr("N/A"));
     // URL seeds
     loadUrlSeeds();
-    if (m_torrent->hasMetadata())
-    {
-        // Creation date
-        m_ui->labelCreatedOnVal->setText(QLocale().toString(m_torrent->creationDate(), QLocale::ShortFormat));
-
-        m_ui->labelTotalSizeVal->setText(Utils::Misc::friendlyUnit(m_torrent->totalSize()));
-
-        // Comment
-        m_ui->labelCommentVal->setText(Utils::Misc::parseHtmlLinks(m_torrent->comment().toHtmlEscaped()));
-
-        m_ui->labelCreatedByVal->setText(m_torrent->creator());
-
-        m_ui->labelPrivateVal->setText(m_torrent->isPrivate() ? tr("Yes") : tr("No"));
-    }
-    else
-    {
-        m_ui->labelPrivateVal->setText(tr("N/A"));
-    }
 
     // Load dynamic data
     loadDynamicData();
@@ -398,111 +314,7 @@ void PropertiesWidget::loadDynamicData()
     switch (m_ui->stackedProperties->currentIndex())
     {
     case PropTabBar::MainTab:
-        {
-            m_ui->labelWastedVal->setText(Utils::Misc::friendlyUnit(m_torrent->wastedSize()));
-
-            m_ui->labelUpTotalVal->setText(tr("%1 (%2 this session)").arg(Utils::Misc::friendlyUnit(m_torrent->totalUpload())
-                , Utils::Misc::friendlyUnit(m_torrent->totalPayloadUpload())));
-
-            m_ui->labelDlTotalVal->setText(tr("%1 (%2 this session)").arg(Utils::Misc::friendlyUnit(m_torrent->totalDownload())
-                , Utils::Misc::friendlyUnit(m_torrent->totalPayloadDownload())));
-
-            m_ui->labelUpLimitVal->setText(m_torrent->uploadLimit() <= 0 ? C_INFINITY : Utils::Misc::friendlyUnit(m_torrent->uploadLimit(), true));
-
-            m_ui->labelDlLimitVal->setText(m_torrent->downloadLimit() <= 0 ? C_INFINITY : Utils::Misc::friendlyUnit(m_torrent->downloadLimit(), true));
-
-            QString elapsedString;
-            if (m_torrent->isFinished())
-            {
-                elapsedString = tr("%1 (seeded for %2)", "e.g. 4m39s (seeded for 3m10s)")
-                        .arg(Utils::Misc::userFriendlyDuration(m_torrent->activeTime())
-                                , Utils::Misc::userFriendlyDuration(m_torrent->finishedTime()));
-            }
-            else
-            {
-                elapsedString = Utils::Misc::userFriendlyDuration(m_torrent->activeTime());
-            }
-            m_ui->labelElapsedVal->setText(elapsedString);
-
-            m_ui->labelConnectionsVal->setText(tr("%1 (%2 max)", "%1 and %2 are numbers, e.g. 3 (10 max)")
-                                           .arg(m_torrent->connectionsCount())
-                                           .arg(m_torrent->connectionsLimit() < 0 ? C_INFINITY : QString::number(m_torrent->connectionsLimit())));
-
-            m_ui->labelETAVal->setText(Utils::Misc::userFriendlyDuration(m_torrent->eta(), MAX_ETA));
-
-            // Update next announce time
-            m_ui->labelReannounceInVal->setText(Utils::Misc::userFriendlyDuration(m_torrent->nextAnnounce()));
-
-            // Update ratio info
-            const qreal ratio = m_torrent->realRatio();
-            m_ui->labelShareRatioVal->setText(ratio >= BitTorrent::Torrent::MAX_RATIO ? C_INFINITY : Utils::String::fromDouble(ratio, 2));
-
-            const qreal popularity = m_torrent->popularity();
-            m_ui->labelPopularityVal->setText(popularity >= BitTorrent::Torrent::MAX_RATIO ? C_INFINITY : Utils::String::fromDouble(popularity, 2));
-
-            m_ui->labelSeedsVal->setText(tr("%1 (%2 total)", "%1 and %2 are numbers, e.g. 3 (10 total)")
-                .arg(QString::number(m_torrent->seedsCount())
-                    , QString::number(m_torrent->totalSeedsCount())));
-
-            m_ui->labelPeersVal->setText(tr("%1 (%2 total)", "%1 and %2 are numbers, e.g. 3 (10 total)")
-                .arg(QString::number(m_torrent->leechsCount())
-                    , QString::number(m_torrent->totalLeechersCount())));
-
-            const qlonglong dlDuration = m_torrent->activeTime() - m_torrent->finishedTime();
-            const QString dlAvg = Utils::Misc::friendlyUnit((m_torrent->totalDownload() / ((dlDuration == 0) ? -1 : dlDuration)), true);
-            m_ui->labelDlSpeedVal->setText(tr("%1 (%2 avg.)", "%1 and %2 are speed rates, e.g. 200KiB/s (100KiB/s avg.)")
-                .arg(Utils::Misc::friendlyUnit(m_torrent->downloadPayloadRate(), true), dlAvg));
-
-            const qlonglong ulDuration = m_torrent->activeTime();
-            const QString ulAvg = Utils::Misc::friendlyUnit((m_torrent->totalUpload() / ((ulDuration == 0) ? -1 : ulDuration)), true);
-            m_ui->labelUpSpeedVal->setText(tr("%1 (%2 avg.)", "%1 and %2 are speed rates, e.g. 200KiB/s (100KiB/s avg.)")
-                .arg(Utils::Misc::friendlyUnit(m_torrent->uploadPayloadRate(), true), ulAvg));
-
-            m_ui->labelLastSeenCompleteVal->setText(m_torrent->lastSeenComplete().isValid() ? QLocale().toString(m_torrent->lastSeenComplete(), QLocale::ShortFormat) : tr("Never"));
-
-            m_ui->labelCompletedOnVal->setText(m_torrent->completedTime().isValid() ? QLocale().toString(m_torrent->completedTime(), QLocale::ShortFormat) : QString {});
-
-            m_ui->labelAddedOnVal->setText(QLocale().toString(m_torrent->addedTime(), QLocale::ShortFormat));
-
-            if (m_torrent->hasMetadata())
-            {
-                m_ui->labelTotalPiecesVal->setText(tr("%1 x %2 (have %3)", "(torrent pieces) eg 152 x 4MB (have 25)").arg(m_torrent->piecesCount()).arg(Utils::Misc::friendlyUnit(m_torrent->pieceLength())).arg(m_torrent->piecesHave()));
-
-                if (!m_torrent->isFinished() && !m_torrent->isStopped() && !m_torrent->isQueued() && !m_torrent->isChecking())
-                {
-                    // Pieces availability
-                    showPiecesAvailability(true);
-
-                    m_torrent->fetchPieceAvailability().then(this
-                            , [this, torrent = QPointer(m_torrent)](const QList<int> &pieceAvailability)
-                    {
-                        if (m_torrent && (m_torrent == torrent))
-                            m_piecesAvailability->setAvailability(pieceAvailability);
-                    });
-
-                    m_ui->labelAverageAvailabilityVal->setText(Utils::String::fromDouble(m_torrent->distributedCopies(), 3));
-                }
-                else
-                {
-                    showPiecesAvailability(false);
-                }
-
-                // Progress
-                qreal progress = m_torrent->progress() * 100.;
-                m_ui->labelProgressVal->setText(Utils::String::fromDouble(progress, 1) + u'%');
-
-                m_torrent->fetchDownloadingPieces().then(this
-                        , [this, torrent = QPointer(m_torrent)](const QBitArray &downloadingPieces)
-                {
-                    if (m_torrent && (m_torrent == torrent))
-                        m_downloadedPieces->setProgress(m_torrent->pieces(), downloadingPieces);
-                });
-            }
-            else
-            {
-                showPiecesAvailability(false);
-            }
-        }
+        m_about->refresh();
         break;
     case PropTabBar::PeersTab:
         // Load peers

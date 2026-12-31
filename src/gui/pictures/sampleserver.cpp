@@ -45,7 +45,11 @@ namespace
     const qint64 MOST_WAITING = 4 * 1024 * 1024;    // written, but not taken yet
     const qint64 CHUNK = 1024 * 1024;
     const qint64 READ_AHEAD = 12 * 1024 * 1024;
-    const qint64 STILL_AHEAD = 3 * 1024 * 1024;
+    // a still only needs a little, right there; what's sent and not used was loaded for nothing
+    const qint64 STILL_WAITING = 48 * 1024;
+    const qint64 STILL_CHUNK = 32 * 1024;
+    const qint64 STILL_AHEAD = 224 * 1024;
+    const qint64 STILL_FARTHEST = 2 * 1024 * 1024;
 
     QByteArray head(const QByteArray &status, const QByteArray &type, const qint64 length, const QByteArray &more = {})
     {
@@ -82,6 +86,11 @@ QString SampleServer::partsAddress(const Sample *sample, const int file) const
     return u"http://127.0.0.1:%1/%2/parts/%3/%4"_s.arg(QString::number(m_server->serverPort()), m_key, sample->key(), QString::number(file));
 }
 
+QString SampleServer::windowAddress(const Sample *sample, const int file, const qint64 head, const VideoIndex::Part &part) const
+{
+    return partsAddress(sample, file) + u"-%1-%2-%3"_s.arg(QString::number(head), QString::number(part.from), QString::number(part.to));
+}
+
 QString SampleServer::clipAddress(const Sample *sample) const
 {
     return u"http://127.0.0.1:%1/%2/clip/%3/index.m3u8"_s.arg(QString::number(m_server->serverPort()), m_key, sample->key());
@@ -111,7 +120,7 @@ void SampleServer::read(QTcpSocket *socket)
         socket->disconnectFromHost();
     };
 
-    static const QRegularExpression first {u"^(GET|HEAD) /(\\w+)/(parts|clip)/(\\w+)/([\\w.]+)(?:\\?\\S*)? HTTP"_s};
+    static const QRegularExpression first {u"^(GET|HEAD) /(\\w+)/(parts|clip)/(\\w+)/([\\w.-]+)(?:\\?\\S*)? HTTP"_s};
     const QString text = QString::fromLatin1(asked);
     const QRegularExpressionMatch match = first.match(text);
     if (!match.hasMatch() || (match.captured(2) != m_key))
@@ -154,33 +163,53 @@ void SampleServer::read(QTcpSocket *socket)
         return;
     }
 
-    const int file = match.captured(5).toInt();
-    const QList<Sample::File> files = sample->files();
-    const auto iter = std::ranges::find(files, file, &Sample::File::index);
-    if (iter == files.cend())
+    const QStringList wanted = match.captured(5).split(u'-');
+    const int file = wanted.first().toInt();
+    const Sample::File *found = sample->fileOf(file);
+    if (!found)
         return refuse("404 Not Found");
+    qint64 size = 0;
+    for (const VideoIndex::Part &part : asConst(found->parts))
+        size += part.to - part.from;
+
+    if (sample->m_work == Sample::Work::Stills)
+        socket->setSocketOption(QAbstractSocket::SendBufferSizeSocketOption, 65536);
+
+    if (wanted.size() == 4)
+    {
+        const qint64 begin = std::clamp<qint64>(wanted[1].toLongLong(), 0, size);
+        const VideoIndex::Part window {.from = std::clamp<qint64>(wanted[2].toLongLong(), 0, size), .to = std::clamp<qint64>(wanted[3].toLongLong(), 0, size)};
+        if (window.from >= window.to)
+            return refuse("404 Not Found");
+        // no "Accept-Ranges": it only goes forward
+        socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n");
+        if (onlyHead)
+            socket->disconnectFromHost();
+        else
+            new PartsReader(sample, file, {{.from = 0, .to = begin}, window}, socket);
+        return;
+    }
 
     static const QRegularExpression range {u"\\r\\nRange: *bytes=(\\d+)-(\\d*)"_s, QRegularExpression::CaseInsensitiveOption};
     const QRegularExpressionMatch part = range.match(text);
     const qint64 from = part.hasMatch() ? part.captured(1).toLongLong() : 0;
-    const qint64 to = (part.hasMatch() && !part.captured(2).isEmpty()) ? std::min(part.captured(2).toLongLong(), (iter->size - 1)) : (iter->size - 1);
+    const qint64 to = (part.hasMatch() && !part.captured(2).isEmpty()) ? std::min(part.captured(2).toLongLong(), (size - 1)) : (size - 1);
     if (from > to)
         return refuse("416 Range Not Satisfiable");
     socket->write(head((part.hasMatch() ? "206 Partial Content" : "200 OK"), "application/octet-stream", (to - from + 1)
-        , (part.hasMatch() ? ("Content-Range: bytes " + QByteArray::number(from) + '-' + QByteArray::number(to) + '/' + QByteArray::number(iter->size) + "\r\n") : QByteArray())));
+        , (part.hasMatch() ? ("Content-Range: bytes " + QByteArray::number(from) + '-' + QByteArray::number(to) + '/' + QByteArray::number(size) + "\r\n") : QByteArray())));
     if (onlyHead)
         socket->disconnectFromHost();
     else
-        new PartsReader(sample, file, from, to, socket);
+        new PartsReader(sample, file, {{.from = from, .to = (to + 1)}}, socket);
 }
 
-PartsReader::PartsReader(Sample *sample, const int file, const qint64 from, const qint64 to, QTcpSocket *socket)
+PartsReader::PartsReader(Sample *sample, const int file, const QList<VideoIndex::Part> &parts, QTcpSocket *socket)
     : QObject(socket)
     , m_sample {sample}
     , m_socket {socket}
     , m_file {file}
-    , m_at {from}
-    , m_end {to}
+    , m_parts {parts}
 {
     sample->m_readers.append(this);
     connect(socket, &QIODevice::bytesWritten, this, &PartsReader::feed);
@@ -191,35 +220,32 @@ PartsReader::PartsReader(Sample *sample, const int file, const qint64 from, cons
 void PartsReader::attach()
 {
     if (m_sample && m_sample->m_torrent)
-        connect(m_sample->m_torrent, &BitTorrent::SampleTorrent::pieceReady, this, &PartsReader::feed);
+        connect(m_sample->m_torrent, &BitTorrent::SampleTorrent::arrived, this, &PartsReader::feed);
     feed();
 }
 
 PartsReader::~PartsReader()
 {
     if (m_sample && m_sample->m_readers.removeOne(this))
-        m_sample->updateWants();
+        m_sample->wantSoon();
 }
 
-qint64 PartsReader::fileStart() const
+QList<VideoIndex::Part> PartsReader::needs() const
 {
-    return m_sample->m_info.fileOffset(m_file);
-}
-
-QList<int> PartsReader::needs() const
-{
-    if (!m_sample || (m_at > m_end))
+    if (!m_sample)
         return {};
-    const qint64 length = m_sample->m_info.pieceLength();
-    const int now = static_cast<int>((fileStart() + m_at) / length);
-    const int last = static_cast<int>((fileStart() + m_end) / length);
-    // a still only needs a little, right there
-    const qint64 ahead = (m_sample->m_work == Sample::Work::Clip) ? std::clamp<qint64>((READ_AHEAD / length), 1, 32)
-        : std::clamp<qint64>((STILL_AHEAD / length), 0, 6);
-    QList<int> pieces;
-    for (int index = now; (index <= last) && (index <= (now + ahead)); ++index)
-        pieces.append(index);
-    return pieces;
+    // the longer it goes on reading, the more it will still want
+    qint64 left = (m_sample->m_work == Sample::Work::Clip) ? READ_AHEAD : std::clamp((m_sent / 2), STILL_AHEAD, STILL_FARTHEST);
+    QList<VideoIndex::Part> places;
+    for (const VideoIndex::Part &part : m_parts)
+    {
+        if (left <= 0)
+            break;
+        const qint64 to = std::min(part.to, (part.from + left));
+        places += m_sample->neededFor(m_file, part.from, to);
+        left -= to - part.from;
+    }
+    return places;
 }
 
 void PartsReader::feed()
@@ -227,26 +253,27 @@ void PartsReader::feed()
     if (!m_sample || !m_sample->m_torrent || (m_socket->state() != QAbstractSocket::ConnectedState))
         return;
 
-    const qint64 length = m_sample->m_info.pieceLength();
-    while ((m_at <= m_end) && (m_socket->bytesToWrite() < MOST_WAITING))
+    const bool isStill = (m_sample->m_work == Sample::Work::Stills);
+    while (!m_parts.isEmpty() && (m_socket->bytesToWrite() < (isStill ? STILL_WAITING : MOST_WAITING)))
     {
-        const qint64 place = fileStart() + m_at;
-        const int index = static_cast<int>(place / length);
-        const QByteArray data = m_sample->m_torrent->piece(index);
+        VideoIndex::Part &part = m_parts.first();
+        if (part.from >= part.to)
+        {
+            m_parts.removeFirst();
+            continue;
+        }
+        const QByteArray data = m_sample->shownAt(m_file, part.from, std::min((isStill ? STILL_CHUNK : CHUNK), (part.to - part.from)));
         if (data.isEmpty())
         {
-            if (!m_sample->m_torrent->isComing(index))
+            if (!m_sample->isComing(m_file, part.from))
                 m_socket->disconnectFromHost();     // that's all there is
             break;
         }
-        const qint64 from = place - (index * length);
-        const qint64 count = std::min({(data.size() - from), (m_end - m_at + 1), CHUNK});
-        if (count <= 0)
-            break;
-        m_socket->write(data.constData() + from, count);
-        m_at += count;
+        m_socket->write(data);
+        part.from += data.size();
+        m_sent += data.size();
     }
-    m_sample->updateWants();
-    if (m_at > m_end)
+    m_sample->wantSoon();
+    if (m_parts.isEmpty())
         m_socket->disconnectFromHost();
 }

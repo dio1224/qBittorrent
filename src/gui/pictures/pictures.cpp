@@ -28,6 +28,8 @@
 #include "pictures.h"
 
 #include <algorithm>
+#include <memory>
+#include <utility>
 
 #include <QBuffer>
 #include <QCryptographicHash>
@@ -41,6 +43,7 @@
 #include <QJsonDocument>
 #include <QPainter>
 #include <QProcess>
+#include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -62,6 +65,8 @@
 #include "base/utils/foreignapps.h"
 #include "base/utils/fs.h"
 #include "chromereader.h"
+#include "pagefinder.h"
+#include "picturerow.h"
 #include "sample.h"
 
 using namespace std::chrono_literals;
@@ -73,9 +78,12 @@ namespace
     const int MOST_PER_SITE = 2;
     const int MOST_FETCHED = 6;
     const qint64 LARGEST_PICTURE = 15 * 1024 * 1024;
-    const qint64 MOST_KEPT = 400LL * 1024 * 1024;
     const int SMALL_SIDE = 480;
     const int STILLS = 6;
+    const int MOST_STILL_MAKERS = 3;        // by themselves. The ones that somebody asked for don't wait
+    const auto LONGEST_ASKED = 120s;
+    const int MOST_LOOKED_AT = 4;           // pages of the same download
+    const auto LONGEST_READ = 40s;          // each
 
     // Nobody outside gets to make this computer ask something of the router
     bool isOutside(const QUrl &url)
@@ -128,7 +136,13 @@ namespace
 
     bool isVideo(const QString &name)
     {
-        static const QRegularExpression pattern {u"\\.(mkv|mp4|avi|m4v|mov|wmv|ts|m2ts|mts|webm|flv|mpe?g|vob|ogv|divx)$"_s, QRegularExpression::CaseInsensitiveOption};
+        static const QRegularExpression pattern {u"\\.(mkv|mp4|avi|m4v|mov|wmv|ts|m2ts|mts|m2t|webm|flv|f4v|mpe?g|vob|evo|tp|ogv|divx|rm|rmvb|asf|3gp|mk3d)$"_s, QRegularExpression::CaseInsensitiveOption};
+        return pattern.match(name).hasMatch();
+    }
+
+    bool isArchive(const QString &name)
+    {
+        static const QRegularExpression pattern {u"\\.(zip|rar|[r-s]\\d\\d|zip\\.\\d{3})$"_s, QRegularExpression::CaseInsensitiveOption};
         return pattern.match(name).hasMatch();
     }
 
@@ -177,6 +191,15 @@ namespace
             }
         }
         return (most - least) < 10;
+    }
+
+    void deleteAllBut(const Path &folder, const QSet<QString> &needed)
+    {
+        for (const QString &name : asConst(QDir(folder.data()).entryList(QDir::Files)))
+        {
+            if (!needed.contains(name))
+                QFile::remove((folder / Path(name)).data());
+        }
     }
 
     // Checks what came, keeps the original (unless it already is where it belongs) and makes the small one
@@ -261,7 +284,8 @@ Pictures::Pictures(AddTorrentManager *addTorrentManager, QObject *parent)
     m_pool.setMaxThreadCount(3);
     Utils::Fs::mkpath(m_folder);
     load();
-    tidyUp();
+    // what a search left behind, should it not have ended the usual way
+    deleteAllBut(m_folder, neededFiles());
 
     m_restTimer->setSingleShot(true);
     connect(m_restTimer, &QTimer::timeout, this, &Pictures::readNext);
@@ -287,6 +311,7 @@ Pictures::Pictures(AddTorrentManager *addTorrentManager, QObject *parent)
         for (const QString &page : asConst(changed))
             emit pageChanged(page);
     });
+    connect(this, &Pictures::pageChanged, this, &Pictures::pageArrived, Qt::QueuedConnection);
     m_saveTimer->setSingleShot(true);
     connect(m_saveTimer, &QTimer::timeout, this, &Pictures::save);
     connect(m_lookTimer, &QTimer::timeout, this, &Pictures::lookAgain);
@@ -304,10 +329,12 @@ Pictures::Pictures(AddTorrentManager *addTorrentManager, QObject *parent)
     });
     connect(addTorrentManager, &AddTorrentManager::torrentAdded, this, [this](const QString &source, BitTorrent::Torrent *torrent)
     {
-        QString page = m_sources.take(source);
-        if (page.isEmpty())
-            page = m_sources.take(torrent->id().toString());
-        setPageOf(torrent, page);
+        Origin origin = m_sources.take(source);
+        if (origin.page.isEmpty() && origin.with.isEmpty())
+            origin = m_sources.take(torrent->id().toString());
+        if (!origin.with.isEmpty())
+            m_torrents[torrent->id()].with = origin.with;
+        setPageOf(torrent, origin.page);
     });
     for (BitTorrent::Torrent *torrent : asConst(session->torrents()))
         consider(torrent);
@@ -317,7 +344,9 @@ Pictures::~Pictures()
 {
     if (m_saveTimer->isActive())
         save();
-    delete m_stillMaker.data();
+    qDeleteAll(std::exchange(m_stillMakers, {}));
+    for (const LookUp &lookUp : asConst(m_lookUps))
+        delete lookUp.finder;
     if (m_reader)
     {
         m_reader->disconnect(this);
@@ -327,6 +356,8 @@ Pictures::~Pictures()
     }
     m_pool.clear();
     m_pool.waitForDone();
+    // pictures of search results only last as long as their search
+    deleteAllBut(m_folder, neededFiles());
 }
 
 bool Pictures::isEnabled() const
@@ -350,7 +381,8 @@ void Pictures::setEnabled(const bool enabled)
         m_toFetch.clear();
         m_queued.clear();
         m_stillQueue.clear();
-        delete m_stillMaker.data();
+        qDeleteAll(std::exchange(m_stillMakers, {}));
+        m_stillsAsked.clear();
     }
     emit switched();
 }
@@ -410,6 +442,8 @@ void Pictures::ask(const QJsonObject &question)
             m_reading.clear();
             for (const QString &page : lost)
                 m_pages[page].state = Page::Unknown;
+            for (const QString &key : std::exchange(m_abouts, {}))
+                emit aboutKnown(key, {}, false);
             m_restTimer->start(2s);
         });
         const Path script = SearchPluginManager::engineLocation() / Path(u"dio_details.py"_s);
@@ -417,6 +451,17 @@ void Pictures::ask(const QJsonObject &question)
             , Utils::ForeignApps::PYTHON_UTF8_MODE_FLAG, script.data(), u"--serve"_s});
     }
     m_reader->write(QJsonDocument(question).toJson(QJsonDocument::Compact) + '\n');
+}
+
+void Pictures::askAbout(const QString &key, const QString &name, const QString &kind, const QStringList &files)
+{
+    m_abouts.insert(key);
+    ask({{u"do"_s, u"about"_s}, {u"key"_s, key}, {u"name"_s, name}, {u"kind"_s, kind}, {u"files"_s, QJsonArray::fromStringList(files)}});
+    if (!m_reader)
+    {
+        m_abouts.remove(key);
+        QTimer::singleShot(0, this, [this, key] { emit aboutKnown(key, {}, false); });
+    }
 }
 
 void Pictures::readAnswers()
@@ -474,11 +519,14 @@ void Pictures::handleAnswer(const QJsonObject &answer)
             info.state = Page::Failed;
         }
         emit pageChanged(page);
+        const QList<Picture> pictures = m_pages.value(page).pictures;
+        const QJsonObject uploader = MoreFrom::Uploader {.name = answer[u"uploader"].toString(), .page = answer[u"uploaderUrl"].toString(), .site = MoreFrom::Uploader::siteOf(page)}.toJson();
         for (auto iter = m_torrents.begin(); iter != m_torrents.end(); ++iter)
         {
             if ((iter->page == page) && isGood)
             {
-                iter->fromPage = info.pictures;
+                iter->fromPage = pictures;
+                addUploader(*iter, uploader);
                 changed(iter.key());
             }
         }
@@ -496,6 +544,13 @@ void Pictures::handleAnswer(const QJsonObject &answer)
         if (isGood && isOutside(QUrl(answer[u"big"].toString())))
             m_bigTries[small].prepend(answer[u"big"].toString());
         tryBig(small);
+    }
+    else if (what == u"about")
+    {
+        const QString key = answer[u"key"].toString();
+        m_abouts.remove(key);
+        // it's an error when the services couldn't be asked, not when they don't know it
+        emit aboutKnown(key, answer[u"about"].toObject(), (isGood || !answer.contains(u"error")));
     }
     else if (what == u"art")
     {
@@ -614,10 +669,12 @@ QJsonObject Pictures::pageDetails(const QString &page) const
     return m_pages.value(page).details;
 }
 
+// Stills say more than what somebody chose for the page, so they come first
 QList<Picture> Pictures::ofPage(const QString &page) const
 {
     QList<Picture> pictures = m_pages.value(page).pictures;
     pictures.removeIf([this](const Picture &p) { return m_missing.contains(p.small); });
+    std::ranges::stable_partition(pictures, [](const Picture &p) { return p.small.startsWith(u"file:"); });
     return pictures;
 }
 
@@ -658,23 +715,78 @@ void Pictures::readGiven(const QString &page, const QString &html)
     }
 }
 
-void Pictures::addStill(const QString &page, const Path &file)
+void Pictures::setStills(const QString &page, const QList<Path> &files)
 {
-    const QString address = QUrl::fromLocalFile(file.data()).toString();
     PageInfo &info = m_pages[page];
-    if (std::ranges::none_of(asConst(info.pictures), [&address](const Picture &p) { return p.small == address; }))
+    QStringList had;
+    info.pictures.removeIf([&had](const Picture &p)
     {
-        // in the order of the film, whichever came first
-        const auto place = std::ranges::find_if(info.pictures, [&address](const Picture &p) { return p.small.startsWith(u"file:") && (p.small > address); });
-        info.pictures.insert(place, {.small = address, .big = {}, .via = {}});
+        const bool isStill = p.small.startsWith(u"file:");
+        if (isStill)
+            had.append(p.small);
+        return isStill;
+    });
+    for (const Path &file : files)
+    {
+        const QString address = QUrl::fromLocalFile(file.data()).toString();
+        info.pictures.append({.small = address, .big = {}, .via = {}});
+        if (!had.contains(address))
+            fetch(address);
     }
-    fetch(address);
     emit pageChanged(page);
 }
 
 Path Pictures::stillFolder() const
 {
     return m_folder;
+}
+
+void Pictures::forgetPages(const QStringList &pages)
+{
+    QSet<QString> addresses;
+    for (const QString &page : pages)
+    {
+        const PageInfo info = m_pages.take(page);
+        for (const Picture &p : info.pictures)
+        {
+            addresses.insert(p.small);
+            if (const QString big = m_bigFound.value(p.small); !big.isEmpty())
+                addresses.insert(big);
+        }
+    }
+    deleteUnused(addresses);
+}
+
+void Pictures::deleteUnused(const QSet<QString> &addresses)
+{
+    if (addresses.isEmpty())
+        return;
+    const QSet<QString> needed = neededFiles();
+    QSet<QString> shown;
+    for (const PageInfo &info : asConst(m_pages))
+    {
+        for (const Picture &p : info.pictures)
+            shown.insert(p.small);
+    }
+    QStringList files;
+    for (const QString &address : addresses)
+    {
+        const QString name = fileName(address);
+        if (shown.contains(address) || needed.contains(name + u".s.jpg"_s))
+            continue;
+        files << (name + u".s.jpg"_s) << (name + u".img"_s) << (name.left(16) + u".p.jpg"_s);
+        if (const QUrl url {address}; url.isLocalFile() && !needed.contains(url.fileName()))
+            files << url.fileName();
+        m_missing.remove(address);
+        m_bigFound.remove(address);
+        if (m_queued.remove(address))
+            m_toFetch.removeOne(address);
+    }
+    m_pool.start([folder = m_folder, files]
+    {
+        for (const QString &file : files)
+            QFile::remove((folder / Path(file)).data());
+    });
 }
 
 // ---- The pictures themselves
@@ -914,7 +1026,8 @@ void Pictures::tryBig(const QString &small)
     emit bigReady(small);
 }
 
-void Pictures::tidyUp()
+// What the downloads show
+QSet<QString> Pictures::neededFiles() const
 {
     QSet<QString> needed;
     for (auto iter = m_torrents.cbegin(); iter != m_torrents.cend(); ++iter)
@@ -929,32 +1042,22 @@ void Pictures::tidyUp()
         if (!iter->artwork.isEmpty())
             needed.insert(fileName(iter->artwork) + u".s.jpg"_s);
     }
-    m_pool.start([folder = m_folder, needed]
-    {
-        qint64 size = 0;
-        const QFileInfoList files = QDir(folder.data()).entryInfoList(QDir::Files, QDir::Time);     // the newest first
-        for (const QFileInfo &file : files)
-        {
-            size += file.size();
-            if ((size > MOST_KEPT) && !needed.contains(file.fileName()))
-                QFile::remove(file.absoluteFilePath());
-        }
-    });
+    return needed;
 }
 
 // ---- Downloads
 
-void Pictures::comesFrom(const QString &source, const QString &page)
+void Pictures::comesFrom(const QString &source, const QString &page, const QJsonObject &with)
 {
-    if (page.isEmpty() || source.isEmpty())
+    if ((page.isEmpty() && with.isEmpty()) || source.isEmpty())
         return;
     if (m_sources.size() > 500)
         m_sources.clear();
-    m_sources[source] = page;
+    m_sources[source] = {.page = page, .with = with};
     if (source.startsWith(u"magnet:", Qt::CaseInsensitive))
     {
         if (const auto descriptor = BitTorrent::TorrentDescriptor::parse(source))
-            m_sources[descriptor.value().infoHash().toTorrentID().toString()] = page;
+            m_sources[descriptor.value().infoHash().toTorrentID().toString()] = {.page = page, .with = with};
     }
 }
 
@@ -965,11 +1068,38 @@ void Pictures::setPageOf(BitTorrent::Torrent *torrent, const QString &page)
         TorrentPictures &entry = m_torrents[torrent->id()];
         entry.page = page;
         entry.fromPage = ofPage(page);
+        const QJsonObject details = m_pages.value(page).details;
+        addUploader(entry, MoreFrom::Uploader {.name = details[u"uploader"].toString(), .page = details[u"uploaderUrl"].toString(), .site = MoreFrom::Uploader::siteOf(page)}.toJson());
+        takeStills(torrent->id(), entry);
         if (pageState(page) == Page::Unknown)
             readPages(this, (m_wanted.value(this).pages << page));
         changed(torrent->id());
     }
     consider(torrent);
+}
+
+// The stills that were made for the search result go on with the download, and stay when the search is closed
+void Pictures::takeStills(const TorrentID &id, TorrentPictures &entry)
+{
+    QStringList stills;
+    entry.fromPage.removeIf([this, &id, &stills](const Picture &p)
+    {
+        if (!p.small.startsWith(u"file:"))
+            return false;
+        const QString name = u"%1-still-%2.jpg"_s.arg(id.toString(), QString::number(stills.size()));
+        const Path copy = m_folder / Path(name);
+        QFile::remove(copy.data());
+        if (QFile::copy(QUrl(p.small).toLocalFile(), copy.data()))
+        {
+            stills.append(name);
+            fetch(QUrl::fromLocalFile(copy.data()).toString());
+        }
+        return true;
+    });
+    if (stills.isEmpty())
+        return;
+    entry.stills = stills;
+    entry.stillsDone = true;
 }
 
 bool Pictures::hasOwn(const TorrentPictures &entry) const
@@ -988,10 +1118,11 @@ QList<Picture> Pictures::ofTorrent(const TorrentID &id) const
     QList<Picture> own;
     for (const QString &name : iter->own)
         own.append({.small = QUrl::fromLocalFile((m_folder / Path(name)).data()).toString(), .big = {}, .via = {}});
-    // an album is known by its cover, a film by what its page shows
-    QList<Picture> pictures = iter->isMusic ? (own + iter->fromPage) : (iter->fromPage + own);
+    // an album is known by its cover, a film by what's in it
+    QList<Picture> pictures;
     for (const QString &name : iter->stills)
         pictures.append({.small = QUrl::fromLocalFile((m_folder / Path(name)).data()).toString(), .big = {}, .via = {}});
+    pictures += iter->isMusic ? (own + iter->fromPage) : (iter->fromPage + own);
     pictures.removeIf([this](const Picture &p) { return m_missing.contains(p.small); });
     if (pictures.isEmpty() && !iter->artwork.isEmpty() && isArtworkEnabled() && !m_missing.contains(iter->artwork))
         pictures.append({.small = iter->artwork, .big = {}, .via = {}});
@@ -1021,6 +1152,7 @@ void Pictures::consider(BitTorrent::Torrent *torrent)
     {
         qint64 sound = 0;
         qint64 video = 0;
+        qint64 packed = 0;
         for (int i = 0; i < torrent->filesCount(); ++i)
         {
             const QString name = torrent->filePath(i).toString();
@@ -1028,15 +1160,13 @@ void Pictures::consider(BitTorrent::Torrent *torrent)
                 sound += torrent->fileSize(i);
             else if (isVideo(name))
                 video += torrent->fileSize(i);
+            else if (isArchive(name))
+                packed += torrent->fileSize(i);
         }
         entry.isMusic = (sound > video);
         if (!entry.ownDone)
             entry.ownDone = takeOwn(torrent, entry);
-        const bool isPlentiful = std::ranges::count_if(asConst(entry.fromPage), [this](const Picture &p) { return !m_missing.contains(p.small); }) >= 3;
-        const Page page = entry.page.isEmpty() ? Page::Read : pageState(entry.page);
-        const bool isPageComing = isEnabled() && ((page == Page::Unknown) || (page == Page::Waiting)) && m_wanted.value(this).pages.contains(entry.page);
-        if ((video > 0) && !entry.isMusic && !entry.stillsDone && !isPlentiful && !isPageComing && (entry.stillTries < 3) && Sample::isPossible()
-            && !m_stillQueue.contains(id))
+        if (((video > 0) || (packed > sound)) && !entry.isMusic && !entry.stillsDone && (entry.stillTries < 3) && Sample::isPossible() && !m_stillQueue.contains(id))
         {
             m_stillQueue.append(id);
             makeStills();
@@ -1176,66 +1306,353 @@ void Pictures::takeCover(BitTorrent::Torrent *torrent)
     }
 }
 
+// By themselves: a few at a time, when it's on its way or all there
 void Pictures::makeStills()
 {
-    if (m_stillMaker || !isEnabled())
+    if (!isEnabled())
         return;
 
-    for (qsizetype i = 0; i < m_stillQueue.size(); ++i)
+    for (qsizetype i = 0; (i < m_stillQueue.size()) && ((m_stillMakers.size() - m_stillsAsked.size()) < MOST_STILL_MAKERS); ++i)
     {
         const TorrentID id = m_stillQueue[i];
         BitTorrent::Torrent *torrent = BitTorrent::Session::instance()->getTorrent(id);
-        if (!torrent || !m_torrents.contains(id))
+        if (!torrent || !m_torrents.contains(id) || m_stillMakers.contains(id))
         {
             m_stillQueue.removeAt(i--);
             continue;
         }
-        // on its way and moving, or all there
         const bool isMoving = (torrent->state() == BitTorrent::TorrentState::Downloading) || (torrent->state() == BitTorrent::TorrentState::ForcedDownloading);
         if (!isMoving && !(torrent->isFinished() && (torrent->state() != BitTorrent::TorrentState::MissingFiles)))
             continue;
 
-        m_stillQueue.removeAt(i);
+        m_stillQueue.removeAt(i--);
         ++m_torrents[id].stillTries;
-        auto *maker = new Sample(this);
-        m_stillMaker = maker;
-        connect(maker, &Sample::stillReady, this, [this, id](const Path &file)
+        beginStills(torrent, false);
+    }
+}
+
+void Pictures::makeStillsOf(BitTorrent::Torrent *torrent)
+{
+    const TorrentID id = torrent->id();
+    if (!Sample::isPossible())
+        return setNote(id, tr("Stills need ffmpeg on this Mac"), true);
+    if (m_stillMakers.contains(id))
+    {
+        m_stillsAsked.insert(id);
+        return setNote(id, m_stillMakers.value(id)->message());
+    }
+    m_stillQueue.removeAll(id);
+    beginStills(torrent, true);
+}
+
+bool Pictures::canMakeStills(const BitTorrent::Torrent *torrent)
+{
+    if (!Sample::isPossible())
+        return false;
+    if (torrent->hasMetadata())
+        return std::ranges::any_of(asConst(torrent->filePaths()), [](const Path &path) { return isVideo(path.data()) || isArchive(path.data()); });
+    const PictureRow::Kind kind = PictureRow::kindOf(torrent->name());
+    return (kind == PictureRow::Kind::Video) || (kind == PictureRow::Kind::Other);
+}
+
+bool Pictures::isVideoFile(const QString &name)
+{
+    return isVideo(name);
+}
+
+bool Pictures::isSoundFile(const QString &name)
+{
+    return isSound(name);
+}
+
+bool Pictures::hasMedia(const BitTorrent::Torrent *torrent)
+{
+    return torrent->hasMetadata() && std::ranges::any_of(asConst(torrent->filePaths()), [](const Path &path) { return isVideo(path.data()) || isSound(path.data()); });
+}
+
+bool Pictures::isMakingStills(const TorrentID &id) const
+{
+    return m_stillMakers.contains(id);
+}
+
+void Pictures::beginStills(BitTorrent::Torrent *torrent, const bool isAsked)
+{
+    const TorrentID id = torrent->id();
+    auto *maker = new Sample(this);
+    m_stillMakers.insert(id, maker);
+    if (isAsked)
+        m_stillsAsked.insert(id);
+
+    // the new ones come first. The ones that were there make room for them at the end
+    const auto made = std::make_shared<QStringList>();
+    const QStringList old = m_torrents.value(id).stills;
+    connect(maker, &Sample::stillReady, this, [this, id, made, old](const Path &file)
+    {
+        const auto iter = m_torrents.find(id);
+        if (iter == m_torrents.end())
+            return;
+        if (const QString name = file.filename(); !made->contains(name))
         {
-            const auto iter = m_torrents.find(id);
-            if (iter == m_torrents.end())
-                return;
-            if (const QString name = file.filename(); !iter->stills.contains(name))
-            {
-                iter->stills.append(name);
-                iter->stills.sort();
-            }
-            fetch(QUrl::fromLocalFile(file.data()).toString());
+            made->append(name);
+            made->sort();
+        }
+        iter->stills = *made + old;
+        iter->stills.removeDuplicates();
+        fetch(QUrl::fromLocalFile(file.data()).toString());
+        changed(id);
+    });
+    const auto done = [this, id, maker](const int count, const QString &why)
+    {
+        if (m_stillMakers.value(id) != maker)
+            return;
+        m_stillMakers.remove(id);
+        maker->disconnect(this);
+        maker->deleteLater();
+        const bool wasAsked = m_stillsAsked.remove(id);
+        if (const auto iter = m_torrents.find(id); iter != m_torrents.end())
+        {
+            while (iter->stills.size() > STILLS)
+                deleteUnused({QUrl::fromLocalFile((m_folder / Path(iter->stills.takeLast())).data()).toString()});
+            iter->stillsDone = iter->stillsDone || (count > 0);
+            if (!iter->stillsDone && (iter->stillTries < 3))
+                m_stillQueue.append(id);
+            if (wasAsked)
+                setNote(id, ((count > 0) ? QString() : why), true);
             changed(id);
-        });
-        const auto done = [this, id, maker](const int count)
-        {
-            if (m_stillMaker != maker)
-                return;
-            m_stillMaker = nullptr;
-            maker->deleteLater();
-            if (const auto iter = m_torrents.find(id); iter != m_torrents.end())
-            {
-                iter->stillsDone = (count > 0);
-                if ((count == 0) && (iter->stillTries < 3))
-                    m_stillQueue.append(id);
-                changed(id);
-            }
-            QTimer::singleShot(2s, this, &Pictures::makeStills);
-        };
-        connect(maker, &Sample::stillsDone, this, done);
-        connect(maker, &Sample::changed, this, [maker, done]
-        {
-            if (maker->state() == Sample::State::Failed)
-                done(0);
-        });
-        maker->openTorrent(torrent);
-        maker->makeStills(STILLS, m_folder, u"%1-still"_s.arg(id.toString()));
+        }
+        QTimer::singleShot(2s, this, &Pictures::makeStills);
+    };
+    connect(maker, &Sample::stillsDone, this, [done, maker](const int count)
+    {
+        if (maker->state() != Sample::State::Failed)
+            done(count, tr("No picture could be made from it"));
+    });
+    connect(maker, &Sample::changed, this, [this, id, maker, done]
+    {
+        if (maker->state() == Sample::State::Failed)
+            done(maker->stillsMade(), maker->message());
+        else if (m_stillsAsked.contains(id))
+            setNote(id, maker->message());
+    });
+    if (isAsked)
+    {
+        setNote(id, tr("Getting stills..."));
+        QTimer::singleShot(LONGEST_ASKED, maker, [maker, done] { done(maker->stillsMade(), tr("Nobody who's connected right now has enough of it")); });
+    }
+
+    maker->openTorrent(torrent);
+    if (m_stillMakers.value(id) != maker)
         return;
+    const bool isAgain = !m_torrents[id].stills.isEmpty();
+    const QString prefix = isAgain ? u"%1-still%2"_s.arg(id.toString(), QString::number(QDateTime::currentSecsSinceEpoch() % 100'000)) : u"%1-still"_s.arg(id.toString());
+    maker->makeStills(STILLS, m_folder, prefix, (isAgain ? QRandomGenerator::global()->bounded(1.0) : 0));
+}
+
+// ---- Its page
+
+QString Pictures::pageOf(const TorrentID &id) const
+{
+    const QString page = m_torrents.value(id).page;
+    return page.startsWith(u"http", Qt::CaseInsensitive) ? page : QString();
+}
+
+QList<MoreFrom::Uploader> Pictures::uploadersOf(const TorrentID &id) const
+{
+    QList<MoreFrom::Uploader> uploaders;
+    for (const QJsonValue &uploader : asConst(m_torrents.value(id).with[u"uploaders"].toArray()))
+        uploaders.append(MoreFrom::Uploader::fromJson(uploader.toObject()));
+    return uploaders;
+}
+
+bool Pictures::isLookingUp(const TorrentID &id) const
+{
+    return m_lookUps.contains(id);
+}
+
+void Pictures::lookUp(BitTorrent::Torrent *torrent)
+{
+    const TorrentID id = torrent->id();
+    if (m_lookUps.contains(id))
+        return;
+
+    LookUp &lookUp = m_lookUps[id];
+    if (const QString page = pageOf(id); !page.isEmpty())
+        lookUp.pages.append(page);
+    // many say in their comment where they're from
+    static const QRegularExpression link {u"https?://[^\\s\"'<>]+"_s, QRegularExpression::CaseInsensitiveOption};
+    if (const QString page = link.match(torrent->comment()).captured(0); (QUrl(page).path().size() > 1) && !lookUp.pages.contains(page))
+        lookUp.pages.append(page);
+    lookUp.pages.removeIf([](const QString &page) { return !isOutside(QUrl(page)); });
+    readNextPage(id);
+}
+
+void Pictures::readNextPage(const TorrentID &id)
+{
+    const auto iter = m_lookUps.find(id);
+    if (iter == m_lookUps.end())
+        return;
+    BitTorrent::Torrent *torrent = BitTorrent::Session::instance()->getTorrent(id);
+    if (!torrent)
+        return endLookUp(id, {});
+
+    if (!iter->pages.isEmpty())
+    {
+        const QString page = iter->pages.takeFirst();
+        iter->page = page;
+        setNote(id, tr("Reading its page on %1...").arg(QUrl(page).host()));
+        // whatever it said before
+        if (!m_reading.contains(page))
+            m_pages[page].state = Page::Unknown;
+        QStringList pages;
+        for (const LookUp &other : asConst(m_lookUps))
+        {
+            if (!other.page.isEmpty())
+                pages.append(other.page);
+        }
+        readPages(&m_lookUpAsk, pages, true);
+        QTimer::singleShot(LONGEST_READ, this, [this, id, page]
+        {
+            if (const auto iter = m_lookUps.constFind(id); (iter != m_lookUps.cend()) && (iter->page == page))
+                readNextPage(id);
+        });
+        return;
+    }
+
+    iter->page.clear();
+    if (iter->isSearched)
+    {
+        const bool isRead = !iter->best.isEmpty();
+        const bool isAsking = !iter->asks.isEmpty();
+        // one that's known stays, unless this one is more use
+        if (isRead || (isAsking && pageOf(id).isEmpty()))
+            setPageOf(torrent, (isRead ? iter->best : iter->asks));
+        return endLookUp(id, (isRead ? tr("Its page has no screenshots")
+            : (isAsking ? tr("Its page wants to check for a robot first. \"Open Its Page\" shows it in your browser") : tr("None of the search sites lists it"))));
+    }
+
+    iter->isSearched = true;
+    setNote(id, tr("Looking for its page..."));
+    auto *finder = new PageFinder(torrent, this);
+    iter->finder = finder;
+    connect(finder, &PageFinder::done, this, [this, id, finder](const QList<PageFinder::Found> &found)
+    {
+        finder->deleteLater();
+        const auto iter = m_lookUps.find(id);
+        if ((iter == m_lookUps.end()) || (iter->finder != finder))
+            return;
+        iter->finder = nullptr;
+        const QString known = pageOf(id);
+        for (const PageFinder::Found &one : found)
+        {
+            if ((one.page != known) && (iter->pages.size() < MOST_LOOKED_AT))
+                iter->pages.append(one.page);
+            if (!one.uploader.name.isEmpty())
+                iter->uploaders.insert(one.page, one.uploader.toJson());
+        }
+        // what the lists say is worth something, too, should no page open
+        if (const auto entry = m_torrents.find(id); entry != m_torrents.end())
+        {
+            for (const PageFinder::Found &one : found)
+            {
+                if (one.isSure && iter->uploaders.contains(one.page))
+                    addUploader(*entry, iter->uploaders.value(one.page));
+            }
+        }
+        readNextPage(id);
+    });
+}
+
+// One of the pages that were looked for
+void Pictures::pageArrived(const QString &page)
+{
+    const Page state = m_pages.value(page).state;
+    if ((state == Page::Unknown) || (state == Page::Waiting))
+        return;
+    QList<TorrentID> ids;
+    for (auto iter = m_lookUps.cbegin(); iter != m_lookUps.cend(); ++iter)
+    {
+        if (iter->page == page)
+            ids.append(iter.key());
+    }
+    for (const TorrentID &id : asConst(ids))
+    {
+        LookUp &lookUp = m_lookUps[id];
+        BitTorrent::Torrent *torrent = BitTorrent::Session::instance()->getTorrent(id);
+        if (torrent && (state == Page::Read))
+        {
+            if (const auto entry = m_torrents.find(id); (entry != m_torrents.end()) && lookUp.uploaders.contains(page))
+                addUploader(*entry, lookUp.uploaders.value(page));
+            if (!ofPage(page).isEmpty())
+            {
+                lookUp.page.clear();
+                setPageOf(torrent, page);
+                endLookUp(id, {});
+                continue;
+            }
+            if (lookUp.best.isEmpty())
+                lookUp.best = page;
+        }
+        if ((state == Page::Asks) && lookUp.asks.isEmpty())
+            lookUp.asks = page;
+        readNextPage(id);
+    }
+}
+
+void Pictures::endLookUp(const TorrentID &id, const QString &why)
+{
+    const LookUp lookUp = m_lookUps.take(id);
+    delete lookUp.finder;
+    QStringList pages;
+    for (const LookUp &other : asConst(m_lookUps))
+    {
+        if (!other.page.isEmpty())
+            pages.append(other.page);
+    }
+    readPages(&m_lookUpAsk, pages, true);
+    setNote(id, why, true);
+    changed(id);
+}
+
+void Pictures::addUploader(TorrentPictures &entry, const QJsonObject &uploader) const
+{
+    if (uploader[u"name"].toString().isEmpty())
+        return;
+    QJsonArray uploaders = entry.with[u"uploaders"].toArray();
+    for (const QJsonValue &other : asConst(uploaders))
+    {
+        if ((other[u"name"].toString().compare(uploader[u"name"].toString(), Qt::CaseInsensitive) == 0) && (other[u"site"] == uploader[u"site"]))
+            return;
+    }
+    uploaders.append(uploader);
+    entry.with[u"uploaders"_s] = uploaders;
+}
+
+QString Pictures::doing(const TorrentID &id) const
+{
+    return m_notes.value(id).text;
+}
+
+void Pictures::setNote(const TorrentID &id, const QString &text, const bool isOver)
+{
+    if (text.isEmpty())
+    {
+        if (m_notes.remove(id))
+            emit torrentChanged(id);
+        return;
+    }
+    const qint64 until = isOver ? (QDateTime::currentMSecsSinceEpoch() + 30'000) : 0;
+    Note &note = m_notes[id];
+    if ((note.text == text) && (note.until == until))
+        return;
+    note = {.text = text, .until = until};
+    emit torrentChanged(id);
+    if (isOver)
+    {
+        QTimer::singleShot(30s, this, [this, id, until]
+        {
+            if (m_notes.value(id).until == until)
+                setNote(id, {});
+        });
     }
 }
 
@@ -1259,12 +1676,22 @@ void Pictures::forget(const TorrentID &id)
 {
     const TorrentPictures entry = m_torrents.take(id);
     m_stillQueue.removeAll(id);
+    delete m_stillMakers.take(id);
+    m_stillsAsked.remove(id);
+    delete m_lookUps.take(id).finder;
+    m_notes.remove(id);
+    QSet<QString> addresses;
     for (const QString &name : (entry.own + entry.stills))
+        addresses.insert(QUrl::fromLocalFile((m_folder / Path(name)).data()).toString());
+    for (const Picture &p : entry.fromPage)
     {
-        const Path file = m_folder / Path(name);
-        QFile::remove((m_folder / Path(fileName(QUrl::fromLocalFile(file.data()).toString()) + u".s.jpg"_s)).data());
-        QFile::remove(file.data());
+        addresses.insert(p.small);
+        if (const QString big = m_bigFound.value(p.small); !big.isEmpty())
+            addresses.insert(big);
     }
+    if (!entry.artwork.isEmpty())
+        addresses.insert(entry.artwork);
+    deleteUnused(addresses);
     if (!m_saveTimer->isActive())
         m_saveTimer->start(3s);
 }
@@ -1290,9 +1717,13 @@ void Pictures::load()
         entry.ownDone = o[u"ownDone"].toBool() && (entry.own.removeIf(isGone) == 0);
         entry.stillsDone = o[u"stillsDone"].toBool() && (entry.stills.removeIf(isGone) == 0);
         entry.artwork = o[u"artwork"].toString();
+        if (entry.stills.isEmpty())
+            takeStills(id, entry);
+        entry.fromPage.removeIf([](const Picture &p) { return p.small.startsWith(u"file:"); });
         entry.artworkAsked = entry.artwork.isEmpty() ? 0 : 2;     // what nobody knew last time may be known by now
         entry.isMusic = o[u"music"].toBool();
         entry.raised = o[u"raised"].toBool();
+        entry.with = o[u"with"].toObject();
     }
 }
 
@@ -1304,7 +1735,7 @@ void Pictures::save()
         all[iter.key().toString()] = QJsonObject {
             {u"page"_s, iter->page}, {u"fromPage"_s, toJson(iter->fromPage)}, {u"own"_s, QJsonArray::fromStringList(iter->own)}
             , {u"stills"_s, QJsonArray::fromStringList(iter->stills)}, {u"ownDone"_s, iter->ownDone}, {u"stillsDone"_s, iter->stillsDone}
-            , {u"artwork"_s, iter->artwork}, {u"music"_s, iter->isMusic}, {u"raised"_s, iter->raised}};
+            , {u"artwork"_s, iter->artwork}, {u"music"_s, iter->isMusic}, {u"raised"_s, iter->raised}, {u"with"_s, iter->with}};
     }
     QSaveFile file {(specialFolderLocation(SpecialFolder::Data) / Path(u"pictures.json"_s)).data()};
     if (file.open(QIODevice::WriteOnly))

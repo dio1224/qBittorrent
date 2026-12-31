@@ -53,6 +53,7 @@
 #include "base/global.h"
 #include "gui/uithememanager.h"
 #include "picturerow.h"
+#include "pictureswipe.h"
 #include "sampleview.h"
 
 using namespace std::chrono_literals;
@@ -170,8 +171,11 @@ public:
         : QWidget(pane)
         , m_pane {pane}
         , m_view {SampleView::create(this)}
+        , m_swipe {new PictureSwipe(this)}
     {
         m_view->hide();
+        connect(m_swipe, &PictureSwipe::moved, this, qOverload<>(&QWidget::update));
+        connect(m_swipe, &PictureSwipe::settled, this, [this](const QString &, const int index) { m_pane->setCurrent(index); });
         setMouseTracking(true);
         QSizePolicy policy {QSizePolicy::Expanding, QSizePolicy::Fixed};
         policy.setHeightForWidth(true);
@@ -183,7 +187,7 @@ public:
         });
         connect(Pictures::instance(), &Pictures::pictureReady, this, [this](const QString &address)
         {
-            if (address == m_picture.small)
+            if ((address == m_picture.small) || m_swipe->isMoving(KEY))
                 update();
         });
     }
@@ -211,10 +215,12 @@ public:
         updateGeometry();
     }
 
-    void setPicture(const Picture &picture, const int index, const int count, const PictureRow::Kind kind)
+    void setPicture(const QList<Picture> &pictures, const int index, const PictureRow::Kind kind)
     {
+        const Picture picture = pictures.value(index);
+        m_pictures = pictures;
         m_index = index;
-        m_count = count;
+        m_count = static_cast<int>(pictures.size());
         m_kind = kind;
         if (picture == m_picture)
         {
@@ -265,13 +271,33 @@ protected:
         painter.fillPath(frame, back);
         painter.setClipPath(frame);
 
-        QPixmap picture = m_big;
-        if (picture.isNull() && !m_picture.small.isEmpty())
-            picture = Pictures::instance()->pixmap(m_picture.small, size(), devicePixelRatioF());
-        if (!picture.isNull())
+        const auto pictureAt = [this](const int index)
+        {
+            if ((index == m_index) && !m_big.isNull())
+                return m_big;
+            const QString small = m_pictures.value(index).small;
+            return small.isEmpty() ? QPixmap() : Pictures::instance()->pixmap(small, size(), devicePixelRatioF());
+        };
+        const auto paintPicture = [this, &painter](const QPixmap &picture, const int by)
         {
             const QSize fitted = picture.deviceIndependentSize().toSize().scaled(size(), Qt::KeepAspectRatio);
-            painter.drawPixmap(QRect(QPoint(((width() - fitted.width()) / 2), ((height() - fitted.height()) / 2)), fitted), picture);
+            painter.drawPixmap(QRect(QPoint((((width() - fitted.width()) / 2) + by), ((height() - fitted.height()) / 2)), fitted), picture);
+        };
+        const bool isMoving = m_swipe->isMoving(KEY) && (m_count > 1);
+        const double position = isMoving ? m_swipe->position() : m_index;
+        const int first = std::clamp(static_cast<int>(std::floor(position)), 0, std::max(0, (m_count - 1)));
+        const QPixmap picture = pictureAt(first);
+        if (isMoving)
+        {
+            const int by = qRound((position - first) * (width() + 12));
+            if (!picture.isNull())
+                paintPicture(picture, -by);
+            if (const QPixmap next = (first < (m_count - 1)) ? pictureAt(first + 1) : QPixmap(); !next.isNull())
+                paintPicture(next, (width() + 12 - by));
+        }
+        else if (!picture.isNull())
+        {
+            paintPicture(picture, 0);
         }
         else
         {
@@ -327,6 +353,8 @@ protected:
 
     void mouseMoveEvent(QMouseEvent *event) override
     {
+        if (event->buttons().testFlag(Qt::LeftButton) && m_swipe->move(event->position()))
+            return;
         const double x = event->position().x();
         const int hover = (m_count < 2) ? 0 : (x < 60) ? -1 : (x > (width() - 60)) ? 1 : 0;
         setCursor(((m_count > 1) || m_pane->isSampling()) ? Qt::PointingHandCursor : Qt::ArrowCursor);
@@ -345,7 +373,13 @@ protected:
 
     void mousePressEvent(QMouseEvent *event) override
     {
-        if (event->button() != Qt::LeftButton)
+        if (event->button() == Qt::LeftButton)
+            m_swipe->press(event->position(), under());
+    }
+
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if ((event->button() != Qt::LeftButton) || m_swipe->release() || !rect().contains(event->position().toPoint()))
             return;
         if (m_view->isVisible())
             m_pane->togglePlaying();
@@ -353,7 +387,23 @@ protected:
             m_pane->step((event->position().x() < (width() / 3.0)) ? -1 : 1);
     }
 
+    void wheelEvent(QWheelEvent *event) override
+    {
+        if (m_swipe->wheel(event, under()))
+            event->accept();
+        else
+            QWidget::wheelEvent(event);
+    }
+
 private:
+    static inline const QString KEY = u"stage"_s;
+
+    PictureSwipe::On under() const
+    {
+        // a sample has its own bar to move along
+        return m_view->isVisible() ? PictureSwipe::On() : PictureSwipe::On {.key = KEY, .count = m_count, .current = m_index, .width = width()};
+    }
+
     // read at the size it's shown, away from the window's own thread
     void loadBig()
     {
@@ -384,6 +434,8 @@ private:
 
     PicturePane *m_pane = nullptr;
     SampleView *m_view = nullptr;
+    PictureSwipe *m_swipe = nullptr;
+    QList<Picture> m_pictures;
     Picture m_picture;
     QPixmap m_big;
     QString m_text;
@@ -725,7 +777,7 @@ void PicturePane::updatePicture()
     const QList<Picture> &pictures = m_subject.pictures;
     const PictureRow::Kind kind = m_subject.isMusic ? PictureRow::Kind::Music : PictureRow::kindOf(m_subject.title);
     m_stage->setShape(m_subject.isMusic ? 1.0 : 0.5625);
-    m_stage->setPicture(pictures.value(m_current), m_current, static_cast<int>(pictures.size()), kind);
+    m_stage->setPicture(pictures, m_current, kind);
     m_strip->setPictures(pictures, m_current);
     if (!m_sample)
         m_stage->setText(pictures.isEmpty() ? m_subject.note : QString());

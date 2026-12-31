@@ -94,6 +94,7 @@
 #include "phonedialog.h"
 #include "powermanagement/powermanagement.h"
 #include "properties/peerlistwidget.h"
+#include "properties/aboutpanel.h"
 #include "properties/propertieswidget.h"
 #include "properties/proptabbar.h"
 #include "rss/rsswidget.h"
@@ -101,6 +102,7 @@
 #include "speedlimitdialog.h"
 #include "statsdialog.h"
 #include "statusbar.h"
+#include "tomediawright.h"
 #include "torrentcreatordialog.h"
 #include "trackerlist/trackerlistwidget.h"
 #include "transferlistfilterswidget.h"
@@ -291,6 +293,14 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     m_transferListWidget = new TransferListWidget(app, this);
     m_propertiesWidget = new PropertiesWidget(hSplitter);
     connect(m_transferListWidget, &TransferListWidget::currentTorrentChanged, m_propertiesWidget, &PropertiesWidget::loadTorrentInfos);
+    const AboutPanel *about = m_propertiesWidget->aboutPanel();
+    connect(about, &AboutPanel::playRequested, m_transferListWidget, &TransferListWidget::play);
+    connect(about, &AboutPanel::moreRequested, m_transferListWidget, &TransferListWidget::moreRequested);
+    connect(about, &AboutPanel::folderRequested, m_transferListWidget, [this](const BitTorrent::TorrentID &id)
+    {
+        if (const BitTorrent::Torrent *torrent = BitTorrent::Session::instance()->getTorrent(id))
+            m_transferListWidget->openDestinationFolder(torrent);
+    });
     connect(m_propertiesWidget, &PropertiesWidget::openAdvancedSettingsLinkActivated, this, [this]
     {
         on_actionOptions_triggered();
@@ -359,6 +369,20 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     connect(m_ui->actionPauseSession, &QAction::triggered, m_transferListWidget, &TransferListWidget::pauseSession);
     connect(m_ui->actionResumeSession, &QAction::triggered, m_transferListWidget, &TransferListWidget::resumeSession);
     connect(m_ui->actionOpenDestinationFolder, &QAction::triggered, m_transferListWidget, &TransferListWidget::openSelectedTorrentsFolder);
+    if (const ToMediawright *moves = ToMediawright::instance(); moves && moves->isThere())
+    {
+        auto *send = new QAction(UIThemeManager::instance()->getIcon(u"upload"_s), tr("Send to Mediawright"), this);
+        send->setObjectName(u"actionSendToMediawright"_s);
+        send->setToolTip(tr("Send to Mediawright: it's finished there and copied to the NAS, then the torrent and its files are deleted from this Mac"));
+        m_ui->toolBar->insertAction(m_ui->actionTopQueuePos, send);
+        m_ui->menuEdit->insertAction(m_ui->actionDelete, send);
+        connect(send, &QAction::triggered, m_transferListWidget, &TransferListWidget::sendToMediawright);
+        const auto update = [this, send] { send->setEnabled(m_transferListWidget->canSendToMediawright()); };
+        connect(m_transferListWidget->selectionModel(), &QItemSelectionModel::selectionChanged, send, update);
+        connect(moves, &ToMediawright::changed, send, update);
+        connect(BitTorrent::Session::instance(), &BitTorrent::Session::torrentFinished, send, update);
+        update();
+    }
     connect(m_ui->actionDelete, &QAction::triggered, m_transferListWidget, &TransferListWidget::softDeleteSelectedTorrents);
     connect(m_ui->actionTopQueuePos, &QAction::triggered, m_transferListWidget, &TransferListWidget::topQueuePosSelectedTorrents);
     connect(m_ui->actionIncreaseQueuePos, &QAction::triggered, m_transferListWidget, &TransferListWidget::increaseQueuePosSelectedTorrents);
@@ -806,6 +830,11 @@ void MainWindow::displaySearchTab(bool enable)
         {
             m_searchWidget = new SearchWidget(app(), this);
             connect(m_searchWidget, &SearchWidget::currentViewsChanged, this, &MainWindow::updateViewBar);
+            connect(m_transferListWidget, &TransferListWidget::moreRequested, m_searchWidget, [this](const MoreFrom &more)
+            {
+                m_tabs->setCurrentWidget(m_searchWidget);
+                m_searchWidget->showMore(more);
+            });
             connect(m_searchWidget, &SearchWidget::searchFinished, this, [this](const bool failed)
             {
                 if (app()->desktopIntegration()->isNotificationsEnabled() && (currentTabWidget() != m_searchWidget))

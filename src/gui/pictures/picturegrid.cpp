@@ -119,6 +119,7 @@ PictureGrid::PictureGrid(PictureList *pictures, const int column, const bool isS
     connect(Pictures::instance(), &Pictures::pageChanged, viewport(), qOverload<>(&QWidget::update));
     connect(Pictures::instance(), &Pictures::torrentChanged, viewport(), qOverload<>(&QWidget::update));
     connect(pictures, &PictureList::currentChanged, viewport(), qOverload<>(&QWidget::update));
+    connect(pictures->swipe(), &PictureSwipe::moved, viewport(), qOverload<>(&QWidget::update));
 }
 
 void PictureGrid::setTiles(const TileOf &tileOf)
@@ -758,6 +759,24 @@ void PictureGrid::keyPressEvent(QKeyEvent *event)
     QAbstractItemView::keyPressEvent(event);
 }
 
+// Its pictures, when the mouse is on one
+PictureSwipe::On PictureGrid::under(const QPoint &pos) const
+{
+    const QModelIndex index = m_isStrip ? QModelIndex() : indexAt(pos);
+    if (!index.isValid() || !pictureIn(visualRect(index)).contains(pos))
+        return {};
+    const PictureList::Entry entry = m_pictures->entry(index);
+    return {.key = entry.key, .count = static_cast<int>(entry.pictures.size()), .current = shownOf(index.row(), entry), .width = pictureIn(visualRect(index)).width()};
+}
+
+int PictureGrid::shownOf(const int row, const PictureList::Entry &entry) const
+{
+    // the mouse shows another one, unless this one was just moved with it
+    const int last = std::max(0, (static_cast<int>(entry.pictures.size()) - 1));
+    const bool isHovered = (m_hoveredPicture >= 0) && m_hovered.isValid() && (m_hovered.row() == row) && (m_pictures->swipe()->key() != entry.key);
+    return std::clamp((isHovered ? m_hoveredPicture : m_pictures->current(entry.key)), 0, last);
+}
+
 void PictureGrid::mousePressEvent(QMouseEvent *event)
 {
     if (const int headline = headlineAt(event->position().toPoint()); headline >= 0)
@@ -780,6 +799,8 @@ void PictureGrid::mousePressEvent(QMouseEvent *event)
     m_isBanding = !m_isStrip && (event->button() == Qt::LeftButton) && !indexAt(event->position().toPoint()).isValid();
     m_band = {};
     m_column0 = -1;
+    const bool isPlain = (event->button() == Qt::LeftButton) && (event->modifiers() == Qt::NoModifier);
+    m_pictures->swipe()->press(event->position(), (isPlain ? under(event->position().toPoint()) : PictureSwipe::On()));
     QAbstractItemView::mousePressEvent(event);
 }
 
@@ -796,7 +817,10 @@ void PictureGrid::mouseMoveEvent(QMouseEvent *event)
         }
         const QModelIndex index = indexAt(pos);
         const QRect picture = index.isValid() ? pictureIn(visualRect(index)) : QRect();
-        const int count = picture.contains(pos) ? static_cast<int>(m_pictures->entry(index).pictures.size()) : 0;
+        const PictureList::Entry entry = picture.contains(pos) ? m_pictures->entry(index) : PictureList::Entry();
+        const int count = static_cast<int>(entry.pictures.size());
+        if (entry.key != m_pictures->swipe()->key())
+            m_pictures->swipe()->leave();
         // across a picture goes through all of them
         if (count > 0)
             hover(index.row(), std::clamp((((pos.x() - picture.left()) * count) / picture.width()), 0, (count - 1)));
@@ -806,7 +830,11 @@ void PictureGrid::mouseMoveEvent(QMouseEvent *event)
     }
     // over the pictures the mouse only selects when it began beside them
     if (!m_isBanding)
+    {
+        if (event->buttons().testFlag(Qt::LeftButton))
+            m_pictures->swipe()->move(event->position());
         return;
+    }
     QAbstractItemView::mouseMoveEvent(event);
     m_band = QRect(m_pressed, (pos + QPoint(horizontalOffset(), verticalOffset()))).normalized();
     viewport()->update();
@@ -814,6 +842,7 @@ void PictureGrid::mouseMoveEvent(QMouseEvent *event)
 
 void PictureGrid::mouseReleaseEvent(QMouseEvent *event)
 {
+    m_pictures->swipe()->release();
     QAbstractItemView::mouseReleaseEvent(event);
     m_isBanding = false;
     if (!m_band.isNull())
@@ -832,6 +861,8 @@ void PictureGrid::mouseDoubleClickEvent(QMouseEvent *event)
 
 void PictureGrid::wheelEvent(QWheelEvent *event)
 {
+    if (!m_isStrip && m_pictures->swipe()->wheel(event, under(event->position().toPoint())))
+        return event->accept();
     if (!m_isStrip || (std::abs(event->angleDelta().x()) >= std::abs(event->angleDelta().y())))
         return QAbstractItemView::wheelEvent(event);
     // the strip only goes sideways
@@ -845,6 +876,7 @@ bool PictureGrid::viewportEvent(QEvent *event)
     switch (event->type())
     {
     case QEvent::Leave:
+        m_pictures->swipe()->leave();
         hover(-1, -1);
         m_hoveredHeadline = -1;
         break;
@@ -1012,9 +1044,16 @@ void PictureGrid::paintTile(QPainter *painter, const int row, const QRect &rect)
     frame.addRoundedRect(QRectF(box), round, round);
     const int count = static_cast<int>(entry.pictures.size());
     const int chosen = std::clamp(m_pictures->current(entry.key), 0, std::max(0, (count - 1)));
-    const int shown = (isHovered && (m_hoveredPicture >= 0)) ? std::min(m_hoveredPicture, std::max(0, (count - 1))) : chosen;
+    const PictureSwipe *swipe = m_pictures->swipe();
+    const bool isMoving = !m_isStrip && (count > 1) && swipe->isMoving(entry.key);
+    const double position = isMoving ? std::clamp(swipe->position(), 0.0, static_cast<double>(count - 1)) : 0;
+    const int shown = isMoving ? static_cast<int>(std::lround(position)) : shownOf(row, entry);
     QPixmap picture;
-    if (count > 0)
+    if (isMoving)
+    {
+        picture = TilePictures::instance()->get(entry.pictures[static_cast<int>(position)], box.size(), devicePixelRatioF());
+    }
+    else if (count > 0)
     {
         const double ratio = devicePixelRatioF();
         picture = TilePictures::instance()->get(entry.pictures[shown], box.size(), ratio);
@@ -1035,7 +1074,16 @@ void PictureGrid::paintTile(QPainter *painter, const int row, const QRect &rect)
     }
     else
     {
-        painter->drawPixmap(box, picture);
+        const int by = isMoving ? qRound((position - static_cast<int>(position)) * (box.width() + 8)) : 0;
+        if (by > 0)
+        {
+            // the next one comes in behind it
+            painter->fillPath(frame, withAlpha(ink, 0.075));
+            const QPixmap next = TilePictures::instance()->get(entry.pictures[static_cast<int>(position) + 1], box.size(), devicePixelRatioF());
+            if (!next.isNull())
+                painter->drawPixmap(box.translated((box.width() + 8 - by), 0), next);
+        }
+        painter->drawPixmap(box.translated(-by, 0), picture);
         if (tile.isDone && !isSelected && !isHovered)
             painter->fillPath(frame, withAlpha(palette().color(QPalette::Base), 0.42));
     }
@@ -1043,11 +1091,10 @@ void PictureGrid::paintTile(QPainter *painter, const int row, const QRect &rect)
     // how far it is, along the bottom of the picture
     if ((tile.progress >= 0) && (tile.progress < 1))
     {
-        const int thick = std::clamp((box.height() / 22), 3, 6);
+        const int thick = std::clamp((box.height() / 20), 4, 7);
         const QRectF track {static_cast<qreal>(box.left()), static_cast<qreal>(box.bottom() + 1 - thick), static_cast<qreal>(box.width()), static_cast<qreal>(thick)};
-        painter->fillRect(track, QColor(0, 0, 0, 120));
-        painter->fillRect(QRectF(track.left(), track.top(), std::max(3.0, (track.width() * tile.progress)), track.height())
-            , tile.isResting ? QColor(200, 200, 200, 190) : (tile.color.isValid() ? tile.color : accent));
+        painter->fillRect(track, QColor(0, 0, 0, 150));
+        painter->fillRect(QRectF(track.left(), track.top(), std::max(3.0, (track.width() * tile.progress)), track.height()), PictureRow::BAR);
     }
     painter->restore();
     painter->setBrush(Qt::NoBrush);
@@ -1067,7 +1114,7 @@ void PictureGrid::paintTile(QPainter *painter, const int row, const QRect &rect)
         const int width = metrics.horizontalAdvance(text) + 10;
         if (width > (box.width() - 10))
             return;
-        const int bar = ((tile.progress >= 0) && (tile.progress < 1)) ? 6 : 0;
+        const int bar = ((tile.progress >= 0) && (tile.progress < 1)) ? 7 : 0;
         const QRect at {(isRight ? (box.right() - width - 4) : (box.left() + 5)), (isTop ? (box.top() + 5) : (box.bottom() - metrics.height() - 6 - bar)), width, (metrics.height() + 2)};
         painter->setPen(Qt::NoPen);
         painter->setBrush(QColor(16, 16, 16, 175));

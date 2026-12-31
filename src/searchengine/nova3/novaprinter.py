@@ -1,4 +1,4 @@
-# VERSION: 1.56
+# VERSION: 1.57
 
 # Redistribution and use in source and binary forms, with or without
 # modification, are permitted provided that the following conditions are met:
@@ -36,12 +36,14 @@ SearchResults = TypedDict('SearchResults', {
     'leech': int,
     'engine_url': str,
     'desc_link': NotRequired[str],  # Optional
-    'pub_date': NotRequired[int]  # Optional
+    'pub_date': NotRequired[int],  # Optional
+    'uploader': NotRequired[str],  # Optional (Dio's build)
+    'uploader_url': NotRequired[str]  # Optional (Dio's build)
 })
 
 
 # these fields contain untrusted values as they are unescaped or not encoded
-_unescapedFields = tuple(field for field in get_type_hints(SearchResults) if field not in {'name'})
+_unescapedFields = tuple(field for field in get_type_hints(SearchResults) if field not in {'name', 'uploader', 'uploader_url'})
 
 
 def prettyPrinter(dictionary: SearchResults) -> None:
@@ -61,7 +63,9 @@ def prettyPrinter(dictionary: SearchResults) -> None:
         str(dictionary["leech"]),
         dictionary["engine_url"],
         dictionary.get("desc_link", ""),  # Optional
-        str(dictionary.get("pub_date", -1))  # Optional
+        str(dictionary.get("pub_date", -1)),  # Optional
+        urllib.parse.quote(str(dictionary.get("uploader") or "")),  # Optional
+        urllib.parse.quote(str(dictionary.get("uploader_url") or ""))  # Optional
     ))
 
     # fd 1 is stdout

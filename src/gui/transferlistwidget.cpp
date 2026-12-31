@@ -35,17 +35,22 @@
 #include <QClipboard>
 #include <QDateTime>
 #include <QDebug>
+#include <QDesktopServices>
 #include <QFileDialog>
 #include <QHeaderView>
 #include <QIcon>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QList>
 #include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMetaMethod>
 #include <QMimeData>
 #include <QRegularExpression>
 #include <QSet>
 #include <QShortcut>
+#include <QUrl>
 #include <QWheelEvent>
 
 #include "base/bittorrent/session.h"
@@ -72,7 +77,9 @@
 #include "pictures/pictures.h"
 #include "pictures/sample.h"
 #include "previewselectdialog.h"
+#include "search/releaseinfo.h"
 #include "speedlimitdialog.h"
+#include "tomediawright.h"
 #include "torrentcategorydialog.h"
 #include "torrentcontentlayoutdialog.h"
 #include "torrentcreatordialog.h"
@@ -1225,6 +1232,8 @@ void TransferListWidget::displayListMenu()
     listMenu->addSeparator();
     listMenu->addAction(actionDelete);
     listMenu->addSeparator();
+    addPictureActions(listMenu);
+    listMenu->addSeparator();
     listMenu->addAction(actionSetTorrentPath);
     if (selectedIndexes.size() == 1)
     {
@@ -1596,6 +1605,17 @@ void TransferListWidget::createPictures()
     });
     connect(m_viewer, &PicturePane::currentChanged, m_pictureList, &PictureList::setCurrent);
     connect(m_viewer, &PicturePane::sampleRequested, this, &TransferListWidget::playSample);
+    const auto forCurrent = [this](const auto &act)
+    {
+        return [this, act]
+        {
+            if (const BitTorrent::Torrent *torrent = currentTorrent())
+                act(torrent->id());
+        };
+    };
+    connect(m_viewer, &PicturePane::stillsRequested, this, forCurrent([this](const BitTorrent::TorrentID &id) { makeStills({id}); }));
+    connect(m_viewer, &PicturePane::lookUpRequested, this, forCurrent([this](const BitTorrent::TorrentID &id) { lookUpPages({id}); }));
+    connect(m_viewer, &PicturePane::pageRequested, this, forCurrent([this](const BitTorrent::TorrentID &id) { openPage(id); }));
     connect(m_viewer, &PicturePane::closeRequested, this, [this]
     {
         showViewer(false);
@@ -1668,7 +1688,8 @@ void TransferListWidget::createViews()
         {u"size"_s, tr("Size"), [value](const QModelIndex &index) { return ListViews::bySize(value(index, TransferListModel::TR_SIZE).toLongLong()); }}
     });
     m_views->setEmptyText(tr("Nothing here"));
-    m_views->setTiles([value](const QModelIndex &index)
+    const auto torrentOf = [this](const QModelIndex &index) { return m_listModel->torrentHandle(m_sortFilterModel->mapToSource(index)); };
+    m_views->setTiles([value, torrentOf](const QModelIndex &index)
     {
         QStringList detail;
         const PictureRow::Content content = TransferListDelegate::contentOf(index, detail);
@@ -1678,7 +1699,6 @@ void TransferListWidget::createViews()
         tile.kind = content.kind;
         tile.mark = index.siblingAtColumn(TransferListModel::TR_NAME).data(Qt::DecorationRole).value<QIcon>();
         tile.progress = content.progress;
-        tile.isResting = content.isResting;
         if (isWhole)
         {
             tile.detail = detail.join(u" \u00B7 "_s);
@@ -1689,6 +1709,11 @@ void TransferListWidget::createViews()
         {
             tile.detail = detail.takeFirst();
             tile.more = detail.join(u" \u00B7 "_s);
+        }
+        if (const BitTorrent::Torrent *torrent = torrentOf(index))
+        {
+            if (const QString doing = Pictures::instance()->doing(torrent->id()); !doing.isEmpty())
+                tile.more = doing;
         }
         return tile;
     });
@@ -1747,7 +1772,137 @@ void TransferListWidget::updateViewer()
     subject.canSample = Sample::isPossible() && torrentContainsPreviewableFiles(torrent);
     if (!subject.canSample && torrent->hasMetadata())
         subject.note = tr("There are no pictures of this one");
+    const auto *pictures = Pictures::instance();
+    subject.canMakeStills = Pictures::canMakeStills(torrent) && !pictures->isMakingStills(torrent->id());
+    subject.canLookUp = !pictures->isLookingUp(torrent->id());
+    subject.canOpenPage = !pictures->pageOf(torrent->id()).isEmpty();
     m_viewer->show(subject);
+    if (const QString doing = pictures->doing(torrent->id()); !doing.isEmpty())
+        m_viewer->setBusy(doing);
+}
+
+// What a right-click offers besides the usual
+void TransferListWidget::addPictureActions(QMenu *menu)
+{
+    auto *pictures = Pictures::instance();
+    const QList<BitTorrent::Torrent *> torrents = getSelectedTorrents();
+    if (torrents.isEmpty())
+        return;
+
+    const auto icon = [](const QString &name) { return UIThemeManager::instance()->getIcon(name); };
+    const BitTorrent::Torrent *single = (torrents.size() == 1) ? torrents.first() : nullptr;
+    if (const ToMediawright *moves = ToMediawright::instance(); moves && moves->isThere() && std::ranges::any_of(torrents, &ToMediawright::isFit))
+    {
+        QAction *send = menu->addAction(icon(u"upload"_s), tr("Send to Mediawright"), this, &TransferListWidget::sendToMediawright);
+        send->setToolTip(tr("It's checked, finished and copied to the NAS. Then the torrent and its files are deleted from this Mac"));
+        send->setEnabled(canSendToMediawright());
+    }
+    if (pictures->isEnabled())
+    {
+        QList<BitTorrent::TorrentID> videos;
+        QList<BitTorrent::TorrentID> all;
+        for (const BitTorrent::Torrent *torrent : torrents)
+        {
+            if (Pictures::canMakeStills(torrent) && !pictures->isMakingStills(torrent->id()))
+                videos.append(torrent->id());
+            if (!pictures->isLookingUp(torrent->id()))
+                all.append(torrent->id());
+        }
+        QAction *stills = menu->addAction(icon(u"view-preview"_s), tr("Get Stills from the Video"), this, [this, videos] { makeStills(videos); });
+        stills->setToolTip(tr("Loads just enough of the video for six pictures of it. Again gets other ones"));
+        stills->setEnabled(!videos.isEmpty());
+        QAction *lookUp = menu->addAction(icon(u"edit-find"_s), tr("Look Up Screenshots and Details"), this, [this, all] { lookUpPages(all); });
+        lookUp->setToolTip(tr("Reads its page on the site it's from. When that isn't known, the search sites are asked for it"));
+        lookUp->setEnabled(!all.isEmpty());
+    }
+    if (!single)
+        return;
+
+    const BitTorrent::TorrentID id = single->id();
+    if (!pictures->pageOf(id).isEmpty())
+        menu->addAction(icon(u"application-url"_s), tr("Open Its Page"), this, [this, id] { openPage(id); });
+    if (isSignalConnected(QMetaMethod::fromSignal(&TransferListWidget::moreRequested)))
+    {
+        QMenu *moreMenu = menu->addMenu(icon(u"peers"_s), tr("More From"));
+        MoreFrom::fillMenu(moreMenu, parseRelease(single->name()).names, pictures->uploadersOf(id), [this](const MoreFrom &more) { emit moreRequested(more); });
+        if (pictures->uploadersOf(id).isEmpty() && pictures->isEnabled())
+        {
+            if (!moreMenu->isEmpty())
+                moreMenu->addSeparator();
+            moreMenu->addAction(tr("Find Out Who Uploaded It"), this, [this, id] { lookUpPages({id}); })->setEnabled(!pictures->isLookingUp(id));
+        }
+    }
+}
+
+bool TransferListWidget::canSendToMediawright() const
+{
+    const ToMediawright *moves = ToMediawright::instance();
+    return moves && std::ranges::any_of(getSelectedTorrents(), [moves](const BitTorrent::Torrent *torrent) { return moves->isPossible(torrent); });
+}
+
+void TransferListWidget::sendToMediawright()
+{
+    QList<BitTorrent::TorrentID> ids;
+    for (const BitTorrent::Torrent *torrent : asConst(getSelectedTorrents()))
+        ids.append(torrent->id());
+    if (ToMediawright *moves = ToMediawright::instance())
+        moves->send(ids, window());
+}
+
+void TransferListWidget::play(const BitTorrent::TorrentID &id)
+{
+    const BitTorrent::Torrent *torrent = BitTorrent::Session::instance()->getTorrent(id);
+    if (!torrent || !torrent->hasMetadata())
+        return;
+    const QList<qreal> progress = torrent->filesProgress();
+    int best = -1;
+    bool isBestVideo = false;
+    for (int i = 0; i < torrent->filesCount(); ++i)
+    {
+        const QString name = torrent->filePath(i).toString();
+        const bool isVideo = Pictures::isVideoFile(name);
+        if ((!isVideo && !Pictures::isSoundFile(name)) || (progress.value(i) < 1))
+            continue;
+        // the largest video, but the first track
+        const bool isBetter = (best < 0) || (isVideo && (!isBestVideo || (torrent->fileSize(i) > torrent->fileSize(best))))
+            || (!isVideo && !isBestVideo && (Utils::Compare::naturalCompare(name, torrent->filePath(best).toString(), Qt::CaseInsensitive) < 0));
+        if (isBetter)
+        {
+            best = i;
+            isBestVideo = isVideo;
+        }
+    }
+    if (best >= 0)
+        Utils::Gui::openPath(torrent->actualStorageLocation() / torrent->actualFilePath(best));
+}
+
+void TransferListWidget::makeStills(const QList<BitTorrent::TorrentID> &ids)
+{
+    // where they can be seen coming
+    if (ids.size() == 1)
+        showViewer(true);
+    for (const BitTorrent::TorrentID &id : ids)
+    {
+        if (BitTorrent::Torrent *torrent = BitTorrent::Session::instance()->getTorrent(id))
+            Pictures::instance()->makeStillsOf(torrent);
+    }
+}
+
+void TransferListWidget::lookUpPages(const QList<BitTorrent::TorrentID> &ids)
+{
+    if (ids.size() == 1)
+        showViewer(true);
+    for (const BitTorrent::TorrentID &id : ids)
+    {
+        if (BitTorrent::Torrent *torrent = BitTorrent::Session::instance()->getTorrent(id))
+            Pictures::instance()->lookUp(torrent);
+    }
+}
+
+void TransferListWidget::openPage(const BitTorrent::TorrentID &id)
+{
+    if (const QString page = Pictures::instance()->pageOf(id); !page.isEmpty())
+        QDesktopServices::openUrl(QUrl(page));
 }
 
 void TransferListWidget::playSample()
