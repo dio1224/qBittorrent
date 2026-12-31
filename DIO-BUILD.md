@@ -33,6 +33,8 @@ This is qBittorrent (based on the official release 5.3.2) with a few additions:
   separate from the Web UI, for home networks and Tailscale only. Off by default; it then listens to this computer alone, for
   Mediawright, which reads its key from `~/.sharewright/link.json`. The page is `dio-extras/phone` (app.js and app.css are
   copies of Mediawright's). Settings `Dio/PhoneControl`, `Dio/PhoneDevices`.
+  Its Search part runs the Search tab's own searches (`SearchWidget::answerPhone`, `SearchJobWidget::phoneState/phoneAct`): the same
+  sites, filter rules, presets, column filters and sorting. A search made on the phone is an ordinary tab on the computer.
 - **No program update check.** The official app's own update check (startup, daily, menu item and
   setting) is removed, because it offers the official build, which would replace this one.
 

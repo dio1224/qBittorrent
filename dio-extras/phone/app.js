@@ -202,7 +202,7 @@ function search() {
 const ago = (t) => { const d = (Date.now() - new Date(t)) / 864e5; return !(d >= 0) ? "" : d < 1 ? "today" : d < 60 ? `${Math.floor(d)} day${d < 2 ? "" : "s"} old` : d < 730 ? `${Math.floor(d / 30.4)} months old` : `${Math.floor(d / 365.25)} years old`; };
 const limited = () => R.columns.reduce((n, c) => n + c.values.some((v) => v[2]), 0) + rules.length;
 function results() {
-  const S1 = R.sort[0], S2 = R.sort[1], ways = R.sortColumns.flatMap(([k, t, text]) => text ? [[k + ":0", t + " A to Z"], [k + ":1", t + " Z to A"]] : [[k + ":1", t + ", highest first"], [k + ":0", t + ", lowest first"]]), at = (k) => k ? k[0] + ":" + +k[1] : "";
+  const S1 = R.sort[0], S2 = R.sort[1], ways = R.sortColumns.flatMap(([k, t, text]) => text ? [[k + ":0", t + " A–Z"], [k + ":1", t + " Z–A"]] : [[k + ":1", t + " ↓"], [k + ":0", t + " ↑"]]), at = (k) => k ? k[0] + ":" + +k[1] : "";
   return `<div data-key="res"><div class="head" style="margin:0"><button class="link" data-act="findBack">Back</button><div class="links">${R.busy ? '<button class="link" data-act="findStop">Stop</button>' : '<button class="link" data-act="findAgain">Search Again</button>'}</div></div>
   <h2 style="font-size:20px;line-height:1.25">${esc(R.pattern)}</h2><p class="d" style="margin:3px 0 12px">${R.busy ? '<span class="spin"></span>Searching. ' : ""}${R.shown === R.total ? `${R.total} result${R.total === 1 ? "" : "s"}` : `${R.shown} of ${R.total} fit your filters`}</p>
   ${R.trouble ? `<div class="card box" style="margin-bottom:12px"><p class="d">${esc(R.trouble)}</p>${R.busy ? "" : '<button class="plain" data-act="findRetry">Retry These Sites</button>'}</div>` : ""}
