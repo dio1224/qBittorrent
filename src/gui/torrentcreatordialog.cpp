@@ -52,6 +52,10 @@
 #include "ui_torrentcreatordialog.h"
 #include "utils.h"
 
+#ifdef Q_OS_MACOS
+#include "gui/shell/formlook.h"
+#endif
+
 #define SETTINGS_KEY(name) u"TorrentCreator/" name
 
 namespace
@@ -150,6 +154,11 @@ TorrentCreatorDialog::TorrentCreatorDialog(QWidget *parent, const Path &defaultP
     m_ui->checkOptimizeAlignment->hide();
 #else
     m_ui->widgetTorrentFormat->hide();
+#endif
+#ifdef Q_OS_MACOS
+    FormLook::apply(m_ui->scrollAreaWidgetContents, {8, 4, 8, 8});
+    m_ui->progressLbl->hide();
+    m_ui->progressBar->hide();
 #endif
 }
 
@@ -391,6 +400,10 @@ void TorrentCreatorDialog::updateProgressBar(const int progress)
 
 void TorrentCreatorDialog::setInteractionEnabled(const bool enabled) const
 {
+#ifdef Q_OS_MACOS
+    // how far it is, for as long as there's something to be seen
+    m_ui->progressBar->setVisible(!enabled);
+#endif
     m_ui->textInputPath->setEnabled(enabled);
     m_ui->addFileButton->setEnabled(enabled);
     m_ui->addFolderButton->setEnabled(enabled);

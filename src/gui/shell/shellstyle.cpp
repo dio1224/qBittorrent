@@ -218,6 +218,60 @@ namespace
         return area && !qobject_cast<const QScrollArea *>(area) && (area->frameShape() == QFrame::StyledPanel) && (!isInPage(area) || area->property("framed").toBool());
     }
 
+    // A check box that is a switch, with its words elsewhere
+    const int SWITCH_WIDTH = 38;
+    const int SWITCH_HEIGHT = 20;
+
+    bool isSwitch(const QWidget *widget)
+    {
+        return widget && widget->property("asSwitch").toBool();
+    }
+
+    // A group whose title and frame are drawn by the form it's in
+    bool isForm(const QWidget *widget)
+    {
+        return widget && widget->property("asForm").toBool();
+    }
+
+    void drawSwitch(const QStyleOption &option, QPainter *painter, const QWidget *widget)
+    {
+        const QVariant glide = widget->property("switchPlace");
+        const double place = glide.isValid() ? glide.toDouble() : (option.state.testFlag(QStyle::State_On) ? 1.0 : 0.0);
+        const bool isNight = isDark(option.palette);
+        const QRectF rect {option.rect};
+        const QRectF track {(rect.right() - SWITCH_WIDTH - 0.5), (rect.center().y() - (SWITCH_HEIGHT / 2.0)), SWITCH_WIDTH, SWITCH_HEIGHT};
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing);
+        if (!option.state.testFlag(QStyle::State_Enabled))
+            painter->setOpacity(0.42);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(faded(ink(option.palette), (isNight ? 0.21 : 0.13)));
+        painter->drawRoundedRect(track, (SWITCH_HEIGHT / 2.0), (SWITCH_HEIGHT / 2.0));
+        if (place > 0)
+        {
+            painter->setBrush(faded(accentFill(option.palette), place));
+            painter->drawRoundedRect(track, (SWITCH_HEIGHT / 2.0), (SWITCH_HEIGHT / 2.0));
+        }
+        // wider while it's held
+        const double high = SWITCH_HEIGHT - 4;
+        const double wide = option.state.testFlag(QStyle::State_Sunken) ? 26 : 23;
+        const QRectF knob {(track.left() + 2 + (place * (SWITCH_WIDTH - 4 - wide))), (track.top() + 2), wide, high};
+        for (int i = 1; i <= 3; ++i)
+        {
+            painter->setBrush(QColor(0, 0, 0, 11));
+            painter->drawRoundedRect(knob.adjusted((-0.3 * i), (0.2 * i), (0.3 * i), (0.5 * i)), ((high / 2) + (0.3 * i)), ((high / 2) + (0.3 * i)));
+        }
+        painter->setBrush(Qt::white);
+        painter->drawRoundedRect(knob, (high / 2), (high / 2));
+        if (option.state.testFlag(QStyle::State_HasFocus) && option.state.testFlag(QStyle::State_Active))
+        {
+            painter->setBrush(Qt::NoBrush);
+            painter->setPen(QPen(faded(accent(option.palette), 0.65), 2.5));
+            painter->drawRoundedRect(track.adjusted(-1, -1, 1, 1), ((SWITCH_HEIGHT / 2.0) + 1), ((SWITCH_HEIGHT / 2.0) + 1));
+        }
+        painter->restore();
+    }
+
     // Scroll bars that come and go fade away by hiding themselves. When macOS then learns of a mouse, they're there all the time, and Qt forgets about the ones that are hidden
     class BarKeeper final : public QObject
     {
@@ -312,6 +366,8 @@ void ShellStyle::polish(QWidget *widget)
         if (page->widget())
             page->widget()->setAutoFillBackground(false);
     }
+    if (isSwitch(widget))
+        widget->setAttribute(Qt::WA_MacShowFocusRect, false);
     if (auto *buttons = qobject_cast<QDialogButtonBox *>(widget))
         buttons->setCenterButtons(false);
     if (auto *bar = qobject_cast<QScrollBar *>(widget))
@@ -368,6 +424,10 @@ int ShellStyle::styleHint(const StyleHint hint, const QStyleOption *option, cons
 
 QSize ShellStyle::sizeFromContents(const ContentsType type, const QStyleOption *option, const QSize &size, const QWidget *widget) const
 {
+    if ((type == CT_CheckBox) && isSwitch(widget))
+        return {(SWITCH_WIDTH + 2), (SWITCH_HEIGHT + 4)};
+    if ((type == CT_GroupBox) && isForm(widget))
+        return {};
     QSize result = QProxyStyle::sizeFromContents(type, option, size, widget);
     switch (type)
     {
@@ -408,6 +468,25 @@ QRect ShellStyle::subElementRect(const SubElement element, const QStyleOption *o
             const bool isFirst = header && ((header->position == QStyleOptionHeader::Beginning) || (header->position == QStyleOptionHeader::OnlyOneSection));
             return option->rect.adjusted((isFirst ? 14 : 8), 0, -8, 0);
         }
+    case SE_CheckBoxIndicator:
+    case SE_CheckBoxClickRect:
+    case SE_CheckBoxFocusRect:
+        if (isSwitch(widget))
+            return {(option->rect.right() - SWITCH_WIDTH - 3), option->rect.top(), (SWITCH_WIDTH + 4), option->rect.height()};
+        break;
+    case SE_CheckBoxLayoutItem:
+        if (isSwitch(widget))
+            return option->rect;
+        break;
+    case SE_ComboBoxLayoutItem:
+        // one that can be typed in is drawn as a field, which has no room around it
+        if (const auto *combo = qobject_cast<const QComboBox *>(widget); combo && combo->isEditable())
+            return option->rect;
+        break;
+    case SE_GroupBoxLayoutItem:
+        if (isForm(widget))
+            return option->rect;
+        break;
     case SE_HeaderArrow:
         return {(option->rect.right() - 19), option->rect.top(), 12, option->rect.height()};
     case SE_TabWidgetTabPane:
@@ -446,6 +525,8 @@ QRect ShellStyle::subControlRect(const ComplexControl control, const QStyleOptio
     }
     if (control == CC_GroupBox)
     {
+        if (isForm(widget))
+            return ((part == SC_GroupBoxFrame) || (part == SC_GroupBoxContents)) ? option->rect : QRect();
         if (const auto *box = qstyleoption_cast<const QStyleOptionGroupBox *>(option))
         {
             const bool hasTitle = !box->text.isEmpty() || box->subControls.testFlag(SC_GroupBoxCheckBox);
@@ -674,6 +755,10 @@ void ShellStyle::drawControl(const ControlElement element, const QStyleOption *o
 {
     switch (element)
     {
+    case CE_CheckBox:
+        if (isSwitch(widget))
+            return drawSwitch(*option, painter, widget);
+        break;
     case CE_HeaderSection:
         if (const auto *header = qstyleoption_cast<const QStyleOptionHeader *>(option))
         {
@@ -804,6 +889,8 @@ void ShellStyle::drawComplexControl(const ComplexControl control, const QStyleOp
     }
     if (control == CC_GroupBox)
     {
+        if (isForm(widget))
+            return;
         if (const auto *box = qstyleoption_cast<const QStyleOptionGroupBox *>(option))
         {
             painter->save();

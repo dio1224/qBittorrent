@@ -64,6 +64,8 @@ public:
     SettingsLook(QDialog *dialog, QListWidget *list, QStackedWidget *pages, QDialogButtonBox *buttons, const QList<Sign> &signs);
 
 private:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
     struct Spot
     {
         int page = 0;

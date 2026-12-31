@@ -32,6 +32,10 @@
 #include "addtorrentparamswidget.h"
 #include "ui_watchedfolderoptionsdialog.h"
 
+#ifdef Q_OS_MACOS
+#include "gui/shell/formlook.h"
+#endif
+
 #define SETTINGS_KEY(name) u"WatchedFolderOptionsDialog/" name
 
 WatchedFolderOptionsDialog::WatchedFolderOptionsDialog(
@@ -47,6 +51,9 @@ WatchedFolderOptionsDialog::WatchedFolderOptionsDialog(
     connect(m_ui->buttonBox, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(m_ui->buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
 
+#ifdef Q_OS_MACOS
+    FormLook::apply(this, {20, 18, 20, 18});
+#endif
     loadState();
 }
 

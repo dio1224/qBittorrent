@@ -40,6 +40,10 @@
 #include "ui_statsdialog.h"
 #include "utils.h"
 
+#ifdef Q_OS_MACOS
+#include "gui/shell/formlook.h"
+#endif
+
 #define SETTINGS_KEY(name) u"StatisticsDialog/" name
 
 StatsDialog::StatsDialog(QWidget *parent)
@@ -59,6 +63,9 @@ StatsDialog::StatsDialog(QWidget *parent)
     connect(BitTorrent::Session::instance(), &BitTorrent::Session::statsUpdated
             , this, &StatsDialog::update);
     update();
+#ifdef Q_OS_MACOS
+    FormLook::apply(m_ui->scrollAreaWidgetContents, {8, 4, 8, 8});
+#endif
 
     if (const QSize dialogSize = m_storeDialogSize; dialogSize.isValid())
         resize(dialogSize);

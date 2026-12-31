@@ -414,11 +414,20 @@ public:
         update();
     }
 
+    // only its symbol, where there's no room for the words
+    void setWordless(const bool isWordless)
+    {
+        if (isWordless == m_isWordless)
+            return;
+        m_isWordless = isWordless;
+        update();
+    }
+
     QSize sizeHint() const override
     {
-        if (text().isEmpty())
+        if (words().isEmpty())
             return {BUTTON_HEIGHT, BUTTON_HEIGHT};
-        return {(QFontMetrics(fontOf(13, QFont::DemiBold)).horizontalAdvance(text()) + (m_symbol.isEmpty() ? 0 : 21) + 28), BUTTON_HEIGHT};
+        return {(QFontMetrics(fontOf(13, QFont::DemiBold)).horizontalAdvance(words()) + (m_symbol.isEmpty() ? 0 : 21) + 28), BUTTON_HEIGHT};
     }
 
 protected:
@@ -454,9 +463,9 @@ protected:
         painter.setBrush(back);
         painter.drawRoundedRect(pill, (pill.height() / 2), (pill.height() / 2));
 
-        const QPixmap symbol = m_symbol.isEmpty() ? QPixmap() : symbolOf(m_symbol, (text().isEmpty() ? 13 : 12), ink, devicePixelRatioF(), 600);
+        const QPixmap symbol = m_symbol.isEmpty() ? QPixmap() : symbolOf(m_symbol, (words().isEmpty() ? 13 : 12), ink, devicePixelRatioF(), 600);
         const QSizeF size = symbol.isNull() ? QSizeF() : symbol.deviceIndependentSize();
-        if (text().isEmpty())
+        if (words().isEmpty())
         {
             painter.drawPixmap(QPointF(((width() - size.width()) / 2), ((height() - size.height()) / 2)), symbol);
         }
@@ -470,7 +479,7 @@ protected:
             }
             painter.setFont(fontOf(13, QFont::DemiBold));
             painter.setPen(ink);
-            painter.drawText(QRectF(x, -0.5, (width() - x - 8), height()), (Qt::AlignLeft | Qt::AlignVCenter), text());
+            painter.drawText(QRectF(x, -0.5, (width() - x - 8), height()), (Qt::AlignLeft | Qt::AlignVCenter), words());
         }
         if (hasFocus())
         {
@@ -481,9 +490,15 @@ protected:
     }
 
 private:
+    QString words() const
+    {
+        return m_isWordless ? QString() : text();
+    }
+
     QString m_symbol;
     bool m_isMain = false;
     bool m_isOnPicture = false;
+    bool m_isWordless = false;
 };
 
 // A part of the panel that scrolls by itself. What's behind it shows through
@@ -608,6 +623,7 @@ AboutPanel::AboutPanel(QWidget *parent)
     connect(m_playButton, &QAbstractButton::clicked, this, [this] { emit playRequested(m_id); });
     connect(m_folderButton, &QAbstractButton::clicked, this, [this] { emit folderRequested(m_id); });
     m_sendButton->setText(tr("Send to Mediawright"));
+    m_sendButton->setToolTip(tr("Send to Mediawright"));
     if (ToMediawright *moves = ToMediawright::instance())
     {
         connect(m_sendButton, &QAbstractButton::clicked, moves, [this, moves] { moves->send({m_id}, window()); });
@@ -1030,6 +1046,14 @@ void AboutPanel::arrange()
     const int textWidth = std::min(620, (room - ((factsWidth > 0) ? (factsWidth + GAP) : 0)));
     m_textRect = QRect(left, margin, textWidth, ((hasArt && m_head.isSquare && (side >= 150)) ? side : high));
 
+    m_sendButton->setWordless(false);
+    int wanted = -8;
+    for (const PanelButton *button : {m_playButton, m_sendButton, m_folderButton})
+    {
+        if (!button->isHidden())
+            wanted += button->sizeHint().width() + 8;
+    }
+    m_sendButton->setWordless(wanted > textWidth);
     int x = left;
     for (PanelButton *button : {m_playButton, m_sendButton, m_folderButton})
     {

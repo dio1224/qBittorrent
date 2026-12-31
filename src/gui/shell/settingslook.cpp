@@ -31,11 +31,13 @@
 #include <algorithm>
 
 #include <QAbstractButton>
+#include <QCheckBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QGroupBox>
 #include <QHeaderView>
 #include <QIcon>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLayout>
 #include <QLineEdit>
@@ -50,6 +52,7 @@
 #include <QVBoxLayout>
 
 #include "base/global.h"
+#include "formlook.h"
 #include "gui/lineedit.h"
 #include "motion.h"
 #ifdef Q_OS_MACOS
@@ -222,8 +225,7 @@ SettingsLook::SettingsLook(QDialog *dialog, QListWidget *list, QStackedWidget *p
         if (QWidget *content = area->widget(); content && content->layout())
         {
             content->setAutoFillBackground(false);
-            content->layout()->setContentsMargins(20, 4, 20, 20);
-            content->layout()->setSpacing(18);
+            FormLook::apply(content, {20, 4, 20, 20});
         }
     }
 
@@ -252,6 +254,8 @@ SettingsLook::SettingsLook(QDialog *dialog, QListWidget *list, QStackedWidget *p
         for (int row = 0; row < table->rowCount(); ++row)
         {
             table->setRowHeight(row, 34);
+            if (auto *box = qobject_cast<QCheckBox *>(table->cellWidget(row, 1)))
+                FormLook::makeSwitch(box);
             if (auto *name = qobject_cast<QLabel *>(table->cellWidget(row, 0)))
             {
                 name->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
@@ -264,20 +268,38 @@ SettingsLook::SettingsLook(QDialog *dialog, QListWidget *list, QStackedWidget *p
     connect(m_sidebar, &Sidebar::activated, this, &SettingsLook::activate);
     connect(list, &QListWidget::currentRowChanged, this, &SettingsLook::update);
     connect(m_field, &QLineEdit::textChanged, this, &SettingsLook::update);
-    connect(m_field, &QLineEdit::returnPressed, this, [this]
-    {
-        // to the first thing that was found
-        for (const Spot &spot : std::as_const(m_spots))
-        {
-            if (spot.text.contains(m_field->text().trimmed(), Qt::CaseInsensitive))
-                return show(spot);
-        }
-    });
+    m_field->installEventFilter(this);
     update();
 #ifdef Q_OS_MACOS
     dialog->winId();
     NativeToolbar::makeRoom(dialog);
 #endif
+}
+
+bool SettingsLook::eventFilter(QObject *watched, QEvent *event)
+{
+    if ((watched == m_field) && (event->type() == QEvent::KeyPress))
+    {
+        // these two would close the window
+        const int key = static_cast<QKeyEvent *>(event)->key();
+        if ((key == Qt::Key_Return) || (key == Qt::Key_Enter))
+        {
+            const QString wanted = m_field->text().trimmed();
+            const auto first = wanted.isEmpty() ? m_spots.cend() : std::ranges::find_if(std::as_const(m_spots), [&wanted](const Spot &spot)
+            {
+                return spot.widget && spot.text.contains(wanted, Qt::CaseInsensitive);
+            });
+            if (first != m_spots.cend())
+                show(*first);       // to the first thing that was found
+            return true;
+        }
+        if ((key == Qt::Key_Escape) && !m_field->text().isEmpty())
+        {
+            m_field->clear();
+            return true;
+        }
+    }
+    return QObject::eventFilter(watched, event);
 }
 
 void SettingsLook::collect()
@@ -290,7 +312,7 @@ void SettingsLook::collect()
         {
             QString text;
             if (const auto *box = qobject_cast<QGroupBox *>(widget))
-                text = box->title();
+                text = box->property("asForm").toBool() ? QString() : box->title();
             else if (const auto *label = qobject_cast<QLabel *>(widget))
                 text = label->text();
             else if (const auto *button = qobject_cast<QAbstractButton *>(widget))
@@ -363,7 +385,10 @@ void SettingsLook::activate(const QString &id)
     if (m_found.contains(id))
         show(m_found.value(id));
     else if (id.startsWith(u"page/"))
+    {
+        m_sidebar->setFocus();
         m_list->setCurrentRow(id.sliced(5).toInt());
+    }
 }
 
 void SettingsLook::show(const Spot &spot)
@@ -378,13 +403,19 @@ void SettingsLook::show(const Spot &spot)
         QTimer::singleShot(60, table, [table, index] { new Flash(table->viewport(), table->visualRect(index).united(table->visualRect(index.siblingAtColumn(1)))); });
         return;
     }
+    QWidget *row = FormLook::rowOf(spot.widget);
     for (QWidget *parent = spot.widget->parentWidget(); parent; parent = parent->parentWidget())
     {
         if (auto *area = qobject_cast<QScrollArea *>(parent))
         {
-            area->ensureWidgetVisible(spot.widget, 0, 80);
+            area->ensureWidgetVisible((row ? row : spot.widget.get()), 0, 80);
             break;
         }
+    }
+    if (row)
+    {
+        QTimer::singleShot(60, row, [row] { new Flash(row, row->rect().adjusted(3, 2, -3, -2)); });
+        return;
     }
     QTimer::singleShot(60, spot.widget, [widget = spot.widget]
     {

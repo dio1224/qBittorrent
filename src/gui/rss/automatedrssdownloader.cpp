@@ -59,6 +59,10 @@
 #include "gui/utils/keysequence.h"
 #include "ui_automatedrssdownloader.h"
 
+#ifdef Q_OS_MACOS
+#include "gui/shell/formlook.h"
+#endif
+
 const QString EXT_JSON = u".json"_s;
 const QString EXT_LEGACY = u".rssrules"_s;
 
@@ -201,6 +205,7 @@ AutomatedRssDownloader::AutomatedRssDownloader(QWidget *parent)
     m_ui->mainSplitter->setStretchFactor(1, 1);
     m_ui->mainSplitter->setStretchFactor(2, 0);
     setMinimumSize(940, 560);
+    FormLook::apply(m_ui->scrollAreaWidgetContents, {14, 0, 14, 14});
     if (SettingValue<bool> isPlaced {u"Dio/RulesPlaced"_s}; !isPlaced.get(false))
     {
         resize(1180, 720);

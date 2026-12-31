@@ -168,6 +168,12 @@ RSSWidget::RSSWidget(IGUIApplication *app, QWidget *parent)
     m_rssFilter->setFixedSize(200, 28);
     m_ui->horizontalLayout->setContentsMargins(14, 6, 14, 8);
     m_ui->horizontalLayout->setSpacing(8);
+    new TightRow(this, m_ui->horizontalLayout);
+    m_ui->feedListWidget->setMinimumWidth(130);
+    m_ui->articleListWidget->setMinimumWidth(180);
+    m_ui->textBrowser->setMinimumWidth(180);
+    m_ui->splitterSide->setChildrenCollapsible(false);
+    m_ui->splitterMain->setChildrenCollapsible(false);
     m_ui->verticalLayout_2->setContentsMargins(0, 0, 0, 0);
     m_ui->verticalLayout_2->setSpacing(0);
     m_ui->verticalLayout->setContentsMargins(0, 0, 0, 0);

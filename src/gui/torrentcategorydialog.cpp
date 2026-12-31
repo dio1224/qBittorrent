@@ -36,6 +36,10 @@
 #include "torrentsharelimitswidget.h"
 #include "ui_torrentcategorydialog.h"
 
+#ifdef Q_OS_MACOS
+#include "gui/shell/formlook.h"
+#endif
+
 TorrentCategoryDialog::TorrentCategoryDialog(QWidget *parent)
     : QDialog(parent)
     , m_ui {new Ui::TorrentCategoryDialog}
@@ -59,6 +63,9 @@ TorrentCategoryDialog::TorrentCategoryDialog(QWidget *parent)
     connect(m_ui->comboUseDownloadPath, &QComboBox::currentIndexChanged, this, &TorrentCategoryDialog::useDownloadPathChanged);
 
     resetShareLimitsWidgetDefaults();
+#ifdef Q_OS_MACOS
+    FormLook::apply(this, {20, 18, 20, 18});
+#endif
 }
 
 TorrentCategoryDialog::TorrentCategoryDialog(QWidget *parent, const QString &categoryName, const BitTorrent::CategoryOptions &categoryOptions)

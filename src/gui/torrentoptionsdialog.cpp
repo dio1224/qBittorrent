@@ -45,6 +45,10 @@
 #include "ui_torrentoptionsdialog.h"
 #include "utils.h"
 
+#ifdef Q_OS_MACOS
+#include "gui/shell/formlook.h"
+#endif
+
 #define SETTINGS_KEY(name) u"TorrentOptionsDialog/" name
 
 namespace
@@ -388,6 +392,9 @@ TorrentOptionsDialog::TorrentOptionsDialog(QWidget *parent, const QList<BitTorre
     connect(m_ui->spinDownloadLimit, qOverload<int>(&QSpinBox::valueChanged)
             , this, [this](const int value) { updateSliderValue(m_ui->sliderDownloadLimit, value); });
 
+#ifdef Q_OS_MACOS
+    FormLook::apply(m_ui->scrollAreaWidgetContents, {8, 4, 8, 8});
+#endif
     m_ui->scrollArea->widget()->adjustSize();
 
     if (const QSize dialogSize = m_storeDialogSize; dialogSize.isValid())

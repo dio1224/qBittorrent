@@ -123,14 +123,36 @@ void Pill::setProminent(const bool isProminent)
     update();
 }
 
+void Pill::setWordless(const bool isWordless)
+{
+    if (isWordless == m_isWordless)
+        return;
+    m_isWordless = isWordless;
+    if (toolTip().isEmpty())
+        setToolTip(text());
+    updateGeometry();
+    update();
+}
+
+QString Pill::words() const
+{
+    return (m_isWordless && !m_symbol.isEmpty()) ? QString() : text();
+}
+
+int Pill::wholeWidth() const
+{
+    const QFontMetrics metrics {Shell::font(13, (m_isProminent ? QFont::DemiBold : QFont::Medium))};
+    return sizeHint().width() + (words().isEmpty() && !text().isEmpty() ? (12 + std::min(280, metrics.horizontalAdvance(text()))) : 0);
+}
+
 QSize Pill::sizeHint() const
 {
     const QFontMetrics metrics {Shell::font(13, (m_isProminent ? QFont::DemiBold : QFont::Medium))};
     int width = 24;
     if (!m_symbol.isEmpty())
-        width += text().isEmpty() ? 8 : 20;
-    if (!text().isEmpty())
-        width += std::min(280, metrics.horizontalAdvance(text()));
+        width += words().isEmpty() ? 8 : 20;
+    if (!words().isEmpty())
+        width += std::min(280, metrics.horizontalAdvance(words()));
     if (m_isClosable)
         width += 16;
     else if (m_hasArrow)
@@ -192,7 +214,7 @@ void Pill::paintEvent(QPaintEvent *)
     double right = width() - 12 - extra;
     if (!m_symbol.isEmpty())
     {
-        Symbols::paint(&painter, (text().isEmpty() ? QRectF(rect) : QRectF((left - 1), 0, 16, height())), m_symbol, 12.5, ink, (m_isProminent ? 600 : 500));
+        Symbols::paint(&painter, (words().isEmpty() ? QRectF(rect) : QRectF((left - 1), 0, 16, height())), m_symbol, 12.5, ink, (m_isProminent ? 600 : 500));
         left += 20;
     }
     if (m_isClosable)
@@ -208,7 +230,7 @@ void Pill::paintEvent(QPaintEvent *)
     painter.setFont(Shell::font(13, (m_isProminent ? QFont::DemiBold : QFont::Medium)));
     painter.setPen(ink);
     painter.drawText(QRectF(left, -0.5, (right - left + 2), height()), (Qt::AlignLeft | Qt::AlignVCenter)
-        , painter.fontMetrics().elidedText(text(), Qt::ElideRight, static_cast<int>(right - left + 2)));
+        , painter.fontMetrics().elidedText(words(), Qt::ElideRight, static_cast<int>(right - left + 2)));
 }
 
 void Pill::changeEvent(QEvent *event)
@@ -260,6 +282,44 @@ void Pill::mouseReleaseEvent(QMouseEvent *event)
     QAbstractButton::mouseReleaseEvent(event);
 }
 
+// ---- TightRow
+
+TightRow::TightRow(QWidget *page, QLayout *row)
+    : QObject(page)
+    , m_page {page}
+    , m_row {row}
+{
+    page->installEventFilter(this);
+}
+
+bool TightRow::eventFilter(QObject *watched, QEvent *event)
+{
+    if ((watched == m_page) && ((event->type() == QEvent::Resize) || (event->type() == QEvent::Show)))
+        look();
+    return QObject::eventFilter(watched, event);
+}
+
+void TightRow::look()
+{
+    const QMargins margins = m_row->contentsMargins();
+    int whole = margins.left() + margins.right();
+    QList<Pill *> pills;
+    for (int i = 0; i < m_row->count(); ++i)
+    {
+        const QLayoutItem *item = m_row->itemAt(i);
+        QWidget *widget = item->widget();
+        if (!widget || widget->isHidden())
+            continue;
+        auto *pill = qobject_cast<Pill *>(widget);
+        whole += (pill ? pill->wholeWidth() : item->sizeHint().width()) + m_row->spacing();
+        if (pill)
+            pills.append(pill);
+    }
+    const bool isTight = whole > m_page->width();
+    for (Pill *pill : asConst(pills))
+        pill->setWordless(isTight);
+}
+
 // ---- SegmentedBar
 
 SegmentedBar::SegmentedBar(const QStringList &names, QWidget *parent)
@@ -304,30 +364,54 @@ void SegmentedBar::setCurrent(const int index)
 
 QSize SegmentedBar::sizeHint() const
 {
-    return {static_cast<int>(std::ceil(placeOf(static_cast<int>(m_names.size()) - 1).right())) + 2, 28};
+    const QFontMetricsF metrics {Shell::font(12.5, QFont::Medium)};
+    double whole = 4;
+    for (const QString &name : m_names)
+        whole += metrics.horizontalAdvance(name) + 26;
+    return {static_cast<int>(std::ceil(whole)), 28};
 }
 
 QSize SegmentedBar::minimumSizeHint() const
 {
-    return {static_cast<int>(m_names.size()) * 44, 28};
+    return {110, 28};
+}
+
+double SegmentedBar::room() const
+{
+    // all of them move closer together when there's less
+    const QFontMetricsF metrics {Shell::font(12.5, QFont::Medium)};
+    double words = 0;
+    for (const QString &name : m_names)
+        words += metrics.horizontalAdvance(name);
+    return (width() > 40) ? std::min(26.0, ((width() - 4.0 - words) / m_names.size())) : 26.0;
+}
+
+bool SegmentedBar::isFolded() const
+{
+    return room() < 11;
+}
+
+QRectF SegmentedBar::foldedPlace() const
+{
+    const QFontMetricsF metrics {Shell::font(12.5, QFont::DemiBold)};
+    const double wide = std::min<double>(width(), (metrics.horizontalAdvance(m_names.value(std::max(0, m_current))) + 42));
+    return {((width() - wide) / 2), 0, wide, 28};
 }
 
 QRectF SegmentedBar::placeOf(const int index) const
 {
     const QFontMetricsF metrics {Shell::font(12.5, QFont::Medium)};
-    double whole = 0;
-    for (const QString &name : m_names)
-        whole += metrics.horizontalAdvance(name) + 26;
-    // all of them get narrower when there's no room
-    const double part = (width() > 40) ? std::min(1.0, ((width() - 4.0) / whole)) : 1;
+    const double extra = room();
     double left = 2;
     for (int i = 0; i < index; ++i)
-        left += (metrics.horizontalAdvance(m_names[i]) + 26) * part;
-    return {left, 2, ((metrics.horizontalAdvance(m_names.value(index)) + 26) * part), 24};
+        left += metrics.horizontalAdvance(m_names[i]) + extra;
+    return {left, 2, (metrics.horizontalAdvance(m_names.value(index)) + extra), 24};
 }
 
 int SegmentedBar::at(const QPointF &pos) const
 {
+    if (isFolded())
+        return -1;
     for (int i = 0; i < m_names.size(); ++i)
     {
         if (placeOf(i).adjusted(0, -2, 0, 2).contains(pos))
@@ -341,6 +425,25 @@ void SegmentedBar::paintEvent(QPaintEvent *)
     QPainter painter {this};
     painter.setRenderHint(QPainter::Antialiasing);
     const bool isDark = Shell::isDark(palette());
+    if (isFolded())
+    {
+        const QRectF place = foldedPlace();
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(Shell::faded(Shell::ink(palette()), (isDark ? 0.12 : 0.07)));
+        painter.drawRoundedRect(place, 14, 14);
+        if (hasFocus())
+        {
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(Shell::faded(Shell::accent(palette()), 0.6), 2.5));
+            painter.drawRoundedRect(place.adjusted(1.2, 1.2, -1.2, -1.2), 13, 13);
+        }
+        painter.setFont(Shell::font(12.5, QFont::DemiBold));
+        painter.setPen(Shell::ink(palette()));
+        painter.drawText(place.adjusted(14, -0.5, -26, 0), (Qt::AlignLeft | Qt::AlignVCenter)
+            , painter.fontMetrics().elidedText(m_names.value(std::max(0, m_current)), Qt::ElideRight, static_cast<int>(place.width() - 38)));
+        Symbols::paint(&painter, QRectF((place.right() - 25), place.top(), 14, place.height()), u"chevron.up.chevron.down"_s, 9, Shell::faded(Shell::ink(palette()), 0.65), 700);
+        return;
+    }
     const QRectF track {0, 0, (placeOf(static_cast<int>(m_names.size()) - 1).right() + 2), 28};
     painter.setPen(Qt::NoPen);
     painter.setBrush(Shell::faded(Shell::ink(palette()), (isDark ? 0.09 : 0.06)));
@@ -377,8 +480,42 @@ void SegmentedBar::paintEvent(QPaintEvent *)
     }
 }
 
+void SegmentedBar::resizeEvent(QResizeEvent *event)
+{
+    if (m_current >= 0)
+    {
+        const QRectF place = placeOf(m_current);
+        m_left.set(place.left());
+        m_width.set(place.width());
+    }
+    QWidget::resizeEvent(event);
+}
+
+void SegmentedBar::showMenu()
+{
+    auto *menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    for (int i = 0; i < m_names.size(); ++i)
+    {
+        QAction *action = menu->addAction(m_names[i], this, [this, i]
+        {
+            if (i != m_current)
+                emit clicked(i);
+        });
+        action->setCheckable(true);
+        action->setChecked(i == m_current);
+    }
+    menu->popup(mapToGlobal((foldedPlace().bottomLeft() + QPointF(0, 5)).toPoint()));
+}
+
 void SegmentedBar::mousePressEvent(QMouseEvent *event)
 {
+    if (isFolded())
+    {
+        if ((event->button() == Qt::LeftButton) && foldedPlace().contains(event->position()))
+            showMenu();
+        return;
+    }
     if (const int index = at(event->position()); (event->button() == Qt::LeftButton) && (index >= 0))
         emit clicked(index);
 }
@@ -401,6 +538,8 @@ void SegmentedBar::leaveEvent(QEvent *event)
 
 void SegmentedBar::keyPressEvent(QKeyEvent *event)
 {
+    if (isFolded() && ((event->key() == Qt::Key_Space) || (event->key() == Qt::Key_Down)))
+        return showMenu();
     const int step = (event->key() == Qt::Key_Left) ? -1 : (event->key() == Qt::Key_Right) ? 1 : 0;
     if (step == 0)
         return QWidget::keyPressEvent(event);

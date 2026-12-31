@@ -42,6 +42,10 @@
 
 #include "fspathedit_p.h"
 
+#ifdef Q_OS_MACOS
+#include "gui/shell/symbols.h"
+#endif
+
 namespace
 {
     struct TrStringWithComment
@@ -96,6 +100,9 @@ FileSystemPathEdit::FileSystemPathEditPrivate::FileSystemPathEditPrivate(
     , m_fileNameFilter {tr("Any file") + u" (*)"}
     , m_validator {new Private::FileSystemPathValidator(q)}
 {
+#ifdef Q_OS_MACOS
+    m_browseAction->setIcon(Symbols::icon(QStringLiteral("folder")));
+#endif
     m_browseAction->setIconText(browseButtonBriefText.tr());
     m_browseAction->setShortcut(Qt::CTRL | Qt::Key_B);
     m_browseAction->setToolTip(browseButtonFullText.tr().remove(u'&'));

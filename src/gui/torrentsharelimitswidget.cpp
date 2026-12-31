@@ -32,6 +32,10 @@
 
 #include "ui_torrentsharelimitswidget.h"
 
+#ifdef Q_OS_MACOS
+#include "gui/shell/formlook.h"
+#endif
+
 namespace
 {
     enum ShareLimitComboModeIndex
@@ -106,6 +110,9 @@ TorrentShareLimitsWidget::TorrentShareLimitsWidget(QWidget *parent)
     , m_ui {new Ui::TorrentShareLimitsWidget}
 {
     m_ui->setupUi(this);
+#ifdef Q_OS_MACOS
+    FormLook::join(this);
+#endif
 
     m_ui->comboBoxRatioMode->addItem({});
     m_ui->comboBoxRatioMode->addItem(tr("Unlimited"));

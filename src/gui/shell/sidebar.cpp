@@ -101,6 +101,12 @@ void Sidebar::setRows(const QList<Row> &rows)
     if (rows == m_rows)
         return;
 
+    const auto chosenOf = [](const QList<Row> &list)
+    {
+        const auto iter = std::ranges::find_if(list, &Row::isChosen);
+        return (iter == list.cend()) ? QString() : iter->id;
+    };
+    const QString before = chosenOf(m_rows);
     const auto ids = [](const QList<Row> &list)
     {
         QStringList result;
@@ -150,6 +156,8 @@ void Sidebar::setRows(const QList<Row> &rows)
         m_spin->start();
     else if (!isBusy)
         m_spin->stop();
+    if (const QString chosen = chosenOf(m_rows); !chosen.isEmpty() && (chosen != before))
+        reveal(chosen);
     viewport()->update();
 }
 
@@ -202,10 +210,11 @@ void Sidebar::reveal(const QString &id)
         return;
     const int top = static_cast<int>(iter->y);
     const int value = verticalScrollBar()->value();
-    if (top < value)
-        verticalScrollBar()->setValue(top - 6);
-    else if ((top + ROW_HEIGHT) > (value + viewport()->height()))
-        verticalScrollBar()->setValue(top + ROW_HEIGHT + 10 - viewport()->height());
+    // clear of the soft edge as well
+    if (top < (value + 6))
+        verticalScrollBar()->setValue(top - 16);
+    else if ((top + ROW_HEIGHT) > (value + viewport()->height() - 6))
+        verticalScrollBar()->setValue(top + ROW_HEIGHT + 16 - viewport()->height());
 }
 
 void Sidebar::paintRow(QPainter &painter, const Row &row, const double y, const int height, const double opacity, const bool isHovered, const bool isCloseHovered) const
@@ -425,4 +434,12 @@ void Sidebar::resizeEvent(QResizeEvent *event)
 {
     QAbstractScrollArea::resizeEvent(event);
     updateBar();
+    // what's chosen stays in sight when the window gets lower
+    if (event->size().height() < event->oldSize().height())
+    {
+        const auto chosen = std::ranges::find_if(asConst(m_rows), &Row::isChosen);
+        const auto place = (chosen == m_rows.cend()) ? m_to.cend() : m_to.constFind(chosen->id);
+        if ((place != m_to.cend()) && ((place->y + ROW_HEIGHT - verticalScrollBar()->value()) <= event->oldSize().height()))
+            reveal(chosen->id);
+    }
 }

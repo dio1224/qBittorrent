@@ -79,7 +79,7 @@ PropTabBar::PropTabBar(QWidget *parent)
     m_bar->setAccessibleName(tr("What the panel shows"));
     m_button = new Pill({}, u"chevron.up"_s);
     m_button->setObjectName(u"panelButton"_s);
-    addSpacing(38);
+    addSpacing(34);
     addStretch();
     addWidget(m_bar);
     addStretch();

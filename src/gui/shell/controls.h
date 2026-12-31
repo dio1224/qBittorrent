@@ -38,6 +38,7 @@
 #include "motion.h"
 
 class QColor;
+class QLayout;
 class QMenu;
 class QPainter;
 class QPointF;
@@ -60,6 +61,8 @@ public:
     void setClosable(bool isClosable);      // with a cross at its end
     void setOn(bool isOn);                  // in the accent color
     void setProminent(bool isProminent);    // the one thing to do here
+    void setWordless(bool isWordless);      // only its symbol, where there's no room for more
+    int wholeWidth() const;                 // with its words
     // Takes the place of a button of the app's own and does what that one does
     static Pill *insteadOf(QAbstractButton *button, const QString &text, const QString &symbol = {});
 
@@ -80,6 +83,7 @@ protected:
 
 private:
     QRectF closeRect() const;
+    QString words() const;
 
     QString m_symbol;
     QPointer<QMenu> m_menu;
@@ -87,12 +91,30 @@ private:
     bool m_isClosable = false;
     bool m_isOn = false;
     bool m_isProminent = false;
+    bool m_isWordless = false;
     bool m_isCloseHovered = false;
     bool m_isClosePressed = false;
     Motion::Value m_warmth;
 };
 
-// A few views of the same thing side by side. The knob glides to the one that's chosen
+// In a row that gets longer than its page is wide, the pills with a symbol go without their words
+class TightRow final : public QObject
+{
+    Q_OBJECT
+    Q_DISABLE_COPY_MOVE(TightRow)
+
+public:
+    TightRow(QWidget *page, QLayout *row);
+
+private:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    void look();
+
+    QWidget *m_page = nullptr;
+    QLayout *m_row = nullptr;
+};
+
+// A few views of the same thing side by side. The knob glides to the one that's chosen. Without room for all of them, it's one with a menu
 class SegmentedBar final : public QWidget
 {
     Q_OBJECT
@@ -116,10 +138,15 @@ protected:
     void mouseMoveEvent(QMouseEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
     QRectF placeOf(int index) const;
     int at(const QPointF &pos) const;
+    double room() const;                // beside each word
+    bool isFolded() const;
+    QRectF foldedPlace() const;
+    void showMenu();
 
     QStringList m_names;
     int m_current = -1;

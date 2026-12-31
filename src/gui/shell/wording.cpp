@@ -35,11 +35,13 @@
 #include <QApplication>
 #include <QDialog>
 #include <QHash>
+#include <QLabel>
 #include <QMenu>
 #include <QPushButton>
 #include <QSet>
 
 #include "base/global.h"
+#include "shellstyle.h"
 
 namespace
 {
@@ -106,6 +108,139 @@ namespace
             {"Behavior", u"General"_s}, {"WebUI", u"Web Access"_s}, {"Web UI", u"Web Access"_s}, {"Search UI", u"Searches"_s}, {"Store opened tabs", u"Keep searches after quitting"_s},
             {"Also store search results", u"Keep their results, too"_s}, {"History length", u"Searches to remember"_s}, {"Allow closing tabs with middle-click", u"Close a search with the middle mouse button"_s},
 
+            {"Use custom UI Theme", u"Use a theme of my own"_s}, {"UI Theme file:", u"Theme file:"_s}, {"Customize UI Theme...", u"Customize Theme\u2026"_s},
+            {"Confirm when deleting torrents", u"Ask before removing a download"_s}, {"Use different text colors by torrent states", u"Color the names by state"_s},
+            {"Make progress bars follow text colors", u"Progress bars in the same color"_s}, {"Hide zero and infinity values", u"Hide zeros and infinity"_s},
+            {"Stopped torrents only", u"While paused"_s}, {"Action on double-click", u"Double-Click"_s},
+            {"Downloading torrents:", u"While it\u2019s downloading:"_s}, {"Completed torrents:", u"When it\u2019s complete:"_s},
+            {"Start / stop torrent", u"Pause or resume"_s}, 
+            {"Preview file, otherwise open destination folder", u"Play it, or show it in the Finder"_s}, {"Open torrent options dialog", u"Open its options"_s},
+            {"No action", u"Do nothing"_s}, {"Auto hide zero status filters", u"Hide groups in the sidebar that are empty"_s},
+            {"Use separate \"Tracker status\" filter", u"Tracker problems in a group of their own"_s}, {"Torrent Content View", u"Files of a Download"_s},
+            {"Drag content from qBittorrent", u"Drag files out of Sharewright"_s}, {"Show free disk space", u"Show the free space"_s},
+            {"Show external IP", u"Show my address on the internet"_s}, {"Desktop", u"Opening and Quitting"_s},
+            {"Window state on start up:", u"The window when it opens:"_s},
+            {"Confirmation on exit when torrents are active", u"Ask before quitting while something is downloading"_s},
+            {"Confirmation on auto-exit when downloads finish", u"Ask before it quits by itself"_s}, {"Show speed in Dock", u"Show the speed in the Dock"_s},
+            {"Show qBittorrent in menu bar", u"Show Sharewright in the menu bar"_s}, {"Power Management", u"Sleep"_s},
+            {"Inhibit system sleep when torrents are downloading", u"Keep the Mac awake while downloading"_s},
+            {"Inhibit system sleep when torrents are seeding", u"Keep the Mac awake while seeding"_s}, {"&Log Files", u"Write a log"_s},
+            {"Save path:", u"Folder:"_s}, {"Backup the log file after:", u"Begin a new file after:"_s},
+            {"Delete backup logs older than:", u"Delete old files after:"_s}, {"Log performance warnings", u"Log warnings about performance"_s},
+            {"Display &torrent content and some options", u"Show the files and options first"_s},
+            {"Bring torrent dialog to the front", u"Bring that window to the front"_s}, {"Torrent content layout:", u"A folder for the files:"_s},
+            {"Original", u"As in the torrent"_s}, {"Create subfolder", u"Always"_s}, {"Don't create subfolder", u"Never"_s},
+            {"Add to top of queue", u"Put it at the top of the queue"_s}, {"Add to top of queue:", u"Put it at the top of the queue:"_s}, {"Do not start the download automatically", u"Don\u2019t start by itself"_s},
+            {"Torrent stop condition:", u"Then pause it after:"_s}, {"Metadata received", u"Getting its details"_s}, {"Files checked", u"Checking the files"_s},
+            {"When adding a duplicate torrent", u"When it\u2019s already there"_s},
+            {"Merge trackers to existing torrent", u"Add its trackers to the one that\u2019s there"_s},
+            {"Ask to merge trackers for manually added torrent", u"Ask first when I\u2019m the one who added it"_s},
+            {"Store backup .torrent file", u"Copies of torrent files"_s}, {"Store backup in:", u"Keep a copy in:"_s},
+            {"When torrent finished move backup to:", u"Move it when finished to:"_s},
+            {"Remove backup when removing torrent", u"Delete the copy with the download"_s},
+            {"De&lete .torrent file afterwards ", u"Delete the torrent file afterward"_s}, {"Also when addition is cancelled", u"Also when I cancel"_s},
+            {"Warning! Data loss possible!", u"The file you opened is deleted."_s},
+            {"Pre-allocate disk space for all files", u"Reserve the space for whole files"_s},
+            {"Append .!qB extension to incomplete files", u"Mark unfinished files with .!qB"_s},
+            {"Keep unselected files in \".unwanted\" folder", u"Keep parts of files I don\u2019t want in \u201C.unwanted\u201D"_s},
+            {"Enable recursive download dialog", u"Offer the torrents found in a download"_s}, {"Saving Management", u"Where downloads go"_s},
+            {"Default Torrent Management Mode:", u"Folders are chosen:"_s}, {"Torrent Management Mode:", u"The folder is chosen:"_s}, {"Manual", u"By me"_s}, {"Automatic", u"By category"_s},
+            {"When Torrent Category changed:", u"When its category changes:"_s},
+            {"When Default Save/Incomplete Path changed:", u"When the usual folder changes:"_s},
+            {"When Category Save Path changed:", u"When a category\u2019s folder changes:"_s}, {"Relocate torrent", u"Move it"_s},
+            {"Switch torrent to Manual Mode", u"Leave it, folder by me"_s}, {"Relocate affected torrents", u"Move what\u2019s in it"_s},
+            {"Switch affected torrents to Manual Mode", u"Leave them, folder by me"_s},
+            {"Use Category paths in Manual Mode", u"Use the category\u2019s folder when I choose, too"_s}, {"Default Save Path:", u"The usual folder:"_s},
+            {"Use another path for incomplete torrents:", u"Another folder while downloading:"_s},
+            {"Use another path for incomplete torrent", u"Another folder while downloading"_s},
+            {"Automatically add torrents from:", u"Add torrents from these folders"_s}, {"Options..", u"Options\u2026"_s},
+            {"Excluded file names", u"Leave out files with these names"_s},
+            {"Email notification &upon download completion", u"Email me when a download finishes"_s}, {"SMTP server:", u"Mail server (SMTP):"_s},
+            {"SMTP encryption:", u"Encryption:"_s}, {"Send test email", u"Send a Test Email"_s}, {"Run external program", u"Run a program"_s},
+            {"Run on torrent added:", u"When a torrent is added"_s}, {"Run on torrent finished:", u"When a download finishes"_s},
+            {"Peer connection protocol:", u"Protocol:"_s}, {"Port used for incoming connections:", u"Port for incoming connections:"_s},
+            {"Random", u"Random Port"_s}, {"Use UPnP / NAT-PMP port forwarding from my router", u"Open the port on my router (UPnP / NAT-PMP)"_s},
+            {"Connections Limits", u"How many connections"_s}, {"Global maximum number of connections:", u"Connections altogether:"_s},
+            {"Maximum number of connections per torrent:", u"Connections for each torrent:"_s},
+            {"Global maximum number of upload slots:", u"Uploads altogether:"_s}, {"Maximum number of upload slots per torrent:", u"Uploads for each torrent:"_s},
+            {"Proxy Server", u"Proxy"_s}, {"Some functions are unavailable with the chosen proxy type!", u"Some things don\u2019t work with this kind of proxy."_s},
+            {"Perform hostname lookup via proxy", u"Look up addresses through the proxy"_s}, {"A&uthentication", u"It asks for a name and password"_s},
+            {"Note: The password is saved unencrypted", u"The password is saved as plain text."_s}, {"Use proxy for BitTorrent purposes", u"Use it for torrents"_s},
+            {"Use proxy for peer connections", u"And for connections to peers"_s}, {"Use proxy for RSS purposes", u"Use it for feeds"_s},
+            {"Use proxy for general purposes", u"Use it for everything else"_s}, {"IP Fi&ltering", u"Blocked addresses"_s},
+            {"Filter path (.dat, .p2p, .p2b):", u"Block list (.dat, .p2p, .p2b):"_s}, {"Manually banned IP addresses...", u"Addresses I Blocked\u2026"_s},
+            {"Apply to trackers", u"Block trackers on it, too"_s}, {"Global Rate Limits", u"Speed limits"_s},
+            {"Alternative Rate Limits", u"Alternative speed limits"_s}, {"Schedule &the use of alternative rate limits", u"Use these on a schedule"_s},
+            {"When:", u"On:"_s}, {"Every day", u"Every Day"_s}, {"Rate Limits Settings", u"What the limits count"_s},
+            {"Apply rate limit to µTP protocol", u"Connections over \u00B5TP"_s}, {"Apply rate limit to transport overhead", u"What the connection itself needs"_s},
+            {"Apply rate limit to peers on LAN", u"Peers on my own network"_s}, {"Privacy", u"Finding peers"_s},
+            {"Enable DHT (decentralized network) to find more peers", u"Look on the network itself (DHT)"_s},
+            {"Enable Peer Exchange (PeX) to find more peers", u"Ask other peers (PeX)"_s},
+            {"Enable Local Peer Discovery to find more peers", u"Look on my own network"_s}, {"Encryption mode:", u"Encryption:"_s},
+            {"Allow encryption", u"Allowed"_s}, {"Require encryption", u"Required"_s}, {"Disable encryption", u"Off"_s},
+            {"Enable anonymous mode", u"Anonymous mode"_s}, {"Maximum active checking torrents:", u"Checked at the same time:"_s},
+            {"&Torrent Queueing", u"Only so many at the same time"_s}, {"Maximum active downloads:", u"Downloads:"_s}, {"Maximum active uploads:", u"Uploads:"_s},
+            {"Maximum active torrents:", u"Altogether:"_s}, {"Do not count slow torrents in these limits", u"Don\u2019t count slow ones"_s},
+            {"Download rate threshold:", u"Downloading slower than:"_s}, {"Upload rate threshold:", u"Uploading slower than:"_s},
+            {"Torrent inactivity timer:", u"For at least:"_s}, {"Seeding Limits", u"Stop seeding"_s}, {"When ratio reaches", u"When the ratio reaches"_s},
+            {"When total seeding time reaches", u"After seeding for"_s}, {"When inactive seeding time reaches", u"After nobody wanted it for"_s},
+            {"Any of the above", u"Any of these"_s}, {"All the above", u"All of these"_s}, {"then", u"Then:"_s}, {"Stop torrent", u"Pause it"_s},
+            {"Remove torrent", u"Remove it"_s}, {"Remove torrent and its files", u"Remove it and its files"_s},
+            {"Enable super seeding for torrent", u"Turn on super seeding"_s},
+            {"A&utomatically append these trackers to new downloads:", u"Add these trackers to new downloads"_s},
+            {"Automatically append trackers from URL to new downloads:", u"Add the trackers on a list from the web"_s},
+            {"Fetched trackers", u"What\u2019s on it now:"_s}, {"Enable fetching RSS feeds", u"Update feeds by itself"_s}, {"Feeds refresh interval:", u"Every:"_s},
+            {"Same host request delay:", u"Time between requests to the same site:"_s},
+            {"Maximum number of articles per feed:", u"Articles to keep for each feed:"_s}, {"RSS Torrent Auto Downloader", u"Automatic downloads"_s},
+            {"Enable auto downloading of RSS torrents", u"Download what the rules find"_s}, {"Edit auto downloading rules...", u"Rules\u2026"_s},
+            {"RSS Smart Episode Filter", u"Episodes"_s}, {"Download REPACK/PROPER episodes", u"Download repaired episodes, too (REPACK, PROPER)"_s},
+            {"Filters:", u"How they\u2019re numbered:"_s}, {"Web User Interface (Remote control)", u"Use Sharewright from a browser"_s},
+            {"IP address:", u"Address:"_s}, {"Use UPnP / NAT-PMP to forward the port from my router", u"Open the port on my router (UPnP / NAT-PMP)"_s},
+            {"&Use HTTPS instead of HTTP", u"Use HTTPS"_s}, {"Bypass authentication for clients on localhost", u"No password on this Mac"_s},
+            {"Bypass authentication for clients in whitelisted IP subnets", u"No password from these networks"_s}, {"IP subnet whitelist...", u"Networks\u2026"_s},
+            {"Ban client after consecutive failures:", u"Lock out after failed tries:"_s}, {"ban for:", u"For:"_s}, {"Session timeout:", u"Sign out after:"_s},
+            {"Sessions count limit:", u"Signed in at the same time:"_s}, {"Use alternative WebUI", u"Use another web page"_s},
+            {"Files location:", u"Its folder:"_s}, {"Enable clickjacking protection", u"Clickjacking protection"_s},
+            {"Enable Cross-Site Request Forgery (CSRF) protection", u"Cross-site request forgery (CSRF) protection"_s},
+            {"Enable cookie Secure flag (requires HTTPS or localhost connection)", u"Secure cookies (needs HTTPS or this Mac)"_s},
+            {"Enable Host header validation", u"Check the Host header"_s}, {"Server domains:", u"Domains:"_s},
+            {"Enable reverse proxy support", u"Behind a reverse proxy"_s}, {"Trusted proxies list:", u"Proxies I trust:"_s},
+            {"Upda&te my dynamic domain name", u"Update my dynamic domain name"_s}, {"Authentication", u"Sign in"_s},
+            {"[Drag and drop area]", u"Or drop it on this window."_s}, {"Select file", u"Choose File\u2026"_s}, {"Select folder", u"Choose Folder\u2026"_s},
+            {"Torrent format:", u"Format:"_s}, {"Calculate number of pieces:", u"Count the Pieces"_s},
+            {"Private torrent (Won't distribute on DHT network)", u"Private (not on the DHT network)"_s},
+            {"Start seeding immediately", u"Start seeding right away"_s}, {"Ignore share ratio limits for this torrent", u"Seed it without a limit"_s},
+            {"Optimize alignment", u"Align files to pieces"_s}, {"Align to piece boundary for files larger than:", u"Files larger than:"_s},
+            {"Fields", u"More about it"_s}, {"Tracker URLs:", u"Trackers:"_s}, {"Web seed URLs:", u"Web sources:"_s}, {"Comments:", u"Comment:"_s},
+            {"User statistics", u"Transfers"_s}, {"Cache statistics", u"Cache"_s}, {"Performance statistics", u"Performance"_s},
+            {"Tracker statistics", u"Trackers"_s}, {"All-time upload:", u"Uploaded altogether:"_s}, {"All-time download:", u"Downloaded altogether:"_s},
+            {"All-time share ratio:", u"Ratio:"_s}, {"Session waste:", u"Discarded this time:"_s}, {"Read cache hits:", u"Found in the cache:"_s},
+            {"Total buffer size:", u"Size:"_s}, {"Write cache overload:", u"Too much to write:"_s}, {"Read cache overload:", u"Too much to read:"_s},
+            {"Queued I/O jobs:", u"Waiting for the disk:"_s}, {"Average time in queue:", u"For about:"_s},
+            {"Total queued size:", u"Size of what\u2019s waiting:"_s}, {"Request latency:", u"Delay of a request:"_s},
+            {"Queued tracker announces:", u"Waiting to be told:"_s},
+
+            // the options of one download, and of rules
+            {"Match any limit", u"any of these"_s}, {"Match all the limits", u"all of these"_s}, {"Click [...] button to add/remove tags.", u"None"_s}, {"Save at", u"Folder"_s}, {"Remember last used save path", u"Use this folder the next time, too"_s}, {"Torrent options", u"Options"_s},
+            {"Set as default category", u"Use it the next time, too"_s}, {"Start torrent", u"Start right away"_s}, {"Start torrent:", u"Start right away:"_s},
+            {"Stop condition:", u"Then pause it after:"_s}, {"Seed mode", u"Skip checking the files"_s},
+            {"Download in sequential order", u"Download from beginning to end"_s}, {"Download first and last pieces first", u"First and last pieces first"_s},
+            {"Do not delete .torrent file", u"Keep the torrent file"_s}, {"Content layout:", u"A folder for the files:"_s}, {"Torrent information", u"About it"_s},
+            {"Never show again", u"Don\u2019t Show This Again"_s}, {"Save as .torrent file...", u"Save Torrent File\u2026"_s}, {"Filter files...", u"Filter"_s},
+            {"Torrent parameters", u"What it does with them"_s}, {"Recursive mode", u"Folders in it, too"_s}, {"Torrent share limits", u"Stop seeding"_s},
+            {"Torrent Share Limits", u"Stop seeding"_s}, {"Torrent Speed Limits", u"Speed limits"_s},
+            {"Disable DHT for this torrent", u"Don\u2019t look for peers on the network itself (DHT)"_s},
+            {"Disable PeX for this torrent", u"Don\u2019t ask other peers (PeX)"_s}, {"Disable LSD for this torrent", u"Don\u2019t look on my own network"_s},
+            {"These will not exceed the global limits", u"The limits for everything still count."_s},
+            {"Automatic Torrent Management", u"The category chooses the folder"_s}, {"Seeding time:", u"After seeding for:"_s},
+            {"Inactive seeding time:", u"After nobody wanted it for:"_s}, {"Ratio:", u"When the ratio reaches:"_s}, {"Mode:", u"It takes:"_s},
+            {"Action when the limit is reached:", u"Then:"_s},
+            {"Note: the current defaults are displayed for reference.", u"What\u2019s grayed out is what\u2019s set for everything."_s}, {"Set to", u"At"_s},
+            {"Use Regular Expressions", u"These are regular expressions"_s}, {"Must Contain:", u"The name has:"_s}, {"Must Not Contain:", u"But not:"_s},
+            {"Episode Filter:", u"Episodes:"_s}, {"Use Smart Episode Filter", u"Each episode only once"_s},
+            {"Ignore Subsequent Matches for (0 to Disable)", u"Then nothing more for"_s}, {"Apply Rule to Feeds:", u"In these feeds"_s},
+            {"Matching RSS Articles", u"What It Finds"_s}, {"Save path for incomplete torrents:", u"While downloading"_s},
+
             // columns
             {"Down Speed", u"Download Speed"_s}, {"Up Speed", u"Upload Speed"_s}, {"Down Limit", u"Download Limit"_s}, {"Up Limit", u"Upload Limit"_s},
             {"ETA", u"Time Left"_s}, {"Added On", u"Date Added"_s}, {"Completed On", u"Date Completed"_s}, {"Last Seen Complete", u"Last Seen Complete"_s}, {"Save path", u"Folder"_s}, {"Save Path", u"Folder"_s},
@@ -171,6 +306,14 @@ namespace
                         text.chop(1);
                     if (text != dialog->windowTitle())
                         dialog->setWindowTitle(text);
+                    // a note is said more quietly, not at a slant
+                    for (QLabel *label : dialog->findChildren<QLabel *>())
+                    {
+                        if (!label->font().italic())
+                            continue;
+                        label->setFont(Shell::font(11.5));
+                        label->setForegroundRole(QPalette::PlaceholderText);
+                    }
                 }
                 break;
             default:

@@ -75,6 +75,10 @@
 
 #include "ui_addnewtorrentdialog.h"
 
+#ifdef Q_OS_MACOS
+#include "gui/shell/formlook.h"
+#endif
+
 namespace
 {
 #define SETTINGS_KEY(name) u"AddNewTorrentDialog/" name
@@ -265,6 +269,12 @@ AddNewTorrentDialog::AddNewTorrentDialog(const BitTorrent::TorrentDescriptor &to
         settings()->storeValue(KEY_SAVEPATHHISTORY, settings()->loadValue<QStringList>(KEY_SAVEPATHHISTORY).mid(0, length));
     });
 
+#ifdef Q_OS_MACOS
+    FormLook::apply(m_ui->torrentoptionsFrame, {0, 0, 12, 0});
+    m_ui->contentTreeView->header()->setSectionResizeMode(TorrentContentWidget::Name, QHeaderView::Stretch);
+    m_ui->contentTreeView->header()->setStretchLastSection(false);
+    m_ui->buttonBox->button(QDialogButtonBox::Ok)->setText(tr("Download"));
+#endif
     setCurrentContext(std::make_shared<Context>(Context {torrentDescr, inParams}));
 }
 

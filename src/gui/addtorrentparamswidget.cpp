@@ -39,6 +39,10 @@
 #include "torrenttagsdialog.h"
 #include "ui_addtorrentparamswidget.h"
 
+#ifdef Q_OS_MACOS
+#include "gui/shell/formlook.h"
+#endif
+
 namespace
 {
     std::optional<bool> toOptionalBool(const QVariant &data)
@@ -128,6 +132,9 @@ AddTorrentParamsWidget::AddTorrentParamsWidget(BitTorrent::AddTorrentParams addT
     miscParamsLayout->addWidget(m_ui->addToQueueTopWidget);
 
     setAddTorrentParams(std::move(addTorrentParams));
+#ifdef Q_OS_MACOS
+    FormLook::join(this);
+#endif
 }
 
 AddTorrentParamsWidget::~AddTorrentParamsWidget()

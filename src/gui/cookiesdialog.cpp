@@ -62,6 +62,9 @@ CookiesDialog::CookiesDialog(QWidget *parent)
     connect(m_ui->buttonDelete, &QToolButton::clicked, this, &CookiesDialog::onButtonDeleteClicked);
 
     m_ui->treeView->setModel(m_cookiesModel);
+#ifdef Q_OS_MACOS
+    m_ui->treeView->setRootIsDecorated(false);
+#endif
     if (m_cookiesModel->rowCount() > 0)
     {
         m_ui->treeView->selectionModel()->setCurrentIndex(m_cookiesModel->index(0, 0)

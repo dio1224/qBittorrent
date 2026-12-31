@@ -37,6 +37,10 @@
 #include "uithememanager.h"
 #include "utils.h"
 
+#ifdef Q_OS_MACOS
+#include "gui/shell/formlook.h"
+#endif
+
 #define SETTINGS_KEY(name) u"SpeedLimitDialog/" name
 
 namespace
@@ -110,6 +114,10 @@ SpeedLimitDialog::SpeedLimitDialog(QWidget *parent)
             , this, [this](const int value) { updateSliderValue(m_ui->sliderAltUploadLimit, value); });
     connect(m_ui->spinAltDownloadLimit, qOverload<int>(&QSpinBox::valueChanged)
             , this, [this](const int value) { updateSliderValue(m_ui->sliderAltDownloadLimit, value); });
+#ifdef Q_OS_MACOS
+    FormLook::apply(this, {20, 18, 20, 18});
+    setMinimumWidth(480);
+#endif
 
     if (const QSize dialogSize = m_storeDialogSize; dialogSize.isValid())
         resize(dialogSize);

@@ -139,6 +139,7 @@ add_library(qbt_gui STATIC
     shell/controls.h
     shell/motion.h
     shell/readerlook.h
+    shell/formlook.h
     shell/settingslook.h
     shell/shellstyle.h
     shell/sidebar.h
@@ -291,6 +292,7 @@ add_library(qbt_gui STATIC
     shell/controls.cpp
     shell/motion.cpp
     shell/readerlook.cpp
+    shell/formlook.cpp
     shell/settingslook.cpp
     shell/shellstyle.cpp
     shell/sidebar.cpp
