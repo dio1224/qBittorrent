@@ -37,6 +37,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QEvent>
 #include <QFontDatabase>
 #include <QGroupBox>
 #include <QHeaderView>
@@ -216,6 +217,43 @@ namespace
         const auto *area = qobject_cast<const QAbstractScrollArea *>(widget);
         return area && !qobject_cast<const QScrollArea *>(area) && (area->frameShape() == QFrame::StyledPanel) && (!isInPage(area) || area->property("framed").toBool());
     }
+
+    // Scroll bars that come and go fade away by hiding themselves. When macOS then learns of a mouse, they're there all the time, and Qt forgets about the ones that are hidden
+    class BarKeeper final : public QObject
+    {
+    public:
+        explicit BarKeeper(QScrollBar *bar)
+            : QObject(bar)
+            , m_bar {bar}
+        {
+            setObjectName(NAME);
+            bar->installEventFilter(this);
+        }
+
+        static void keep(QScrollBar *bar)
+        {
+            if (!bar->findChild<QObject *>(NAME, Qt::FindDirectChildrenOnly))
+                new BarKeeper(bar);
+        }
+
+    private:
+        inline static const QString NAME = u"barkeeper"_s;
+
+        bool eventFilter(QObject *watched, QEvent *event) override
+        {
+            if ((watched == m_bar) && ((event->type() == QEvent::HideToParent) || (event->type() == QEvent::StyleChange)))
+                QMetaObject::invokeMethod(this, [this] { showAgain(); }, Qt::QueuedConnection);
+            return QObject::eventFilter(watched, event);
+        }
+
+        void showAgain()
+        {
+            if (m_bar->isHidden() && !m_bar->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, m_bar))
+                m_bar->show();
+        }
+
+        QScrollBar *m_bar = nullptr;
+    };
 }
 
 ShellStyle::ShellStyle()
@@ -276,6 +314,8 @@ void ShellStyle::polish(QWidget *widget)
     }
     if (auto *buttons = qobject_cast<QDialogButtonBox *>(widget))
         buttons->setCenterButtons(false);
+    if (auto *bar = qobject_cast<QScrollBar *>(widget))
+        BarKeeper::keep(bar);
 }
 
 void ShellStyle::unpolish(QWidget *widget)
@@ -697,6 +737,16 @@ void ShellStyle::drawControl(const ControlElement element, const QStyleOption *o
     case CE_Splitter:
         painter->fillRect(option->rect, line(option->palette));
         return;
+    case CE_ShapedFrame:
+        // a line between two parts of a page
+        if (const auto *frame = qstyleoption_cast<const QStyleOptionFrame *>(option))
+        {
+            if (frame->frameShape == QFrame::HLine)
+                return painter->fillRect(QRectF(option->rect.left(), option->rect.center().y(), option->rect.width(), 1), line(option->palette));
+            if (frame->frameShape == QFrame::VLine)
+                return painter->fillRect(QRectF(option->rect.center().x(), option->rect.top(), 1, option->rect.height()), line(option->palette));
+        }
+        break;
     case CE_ProgressBar:
         if (const auto *bar = qstyleoption_cast<const QStyleOptionProgressBar *>(option); bar && (bar->maximum > bar->minimum))
         {

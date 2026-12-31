@@ -31,6 +31,7 @@
 
 #include <QDateTime>
 #include <QHostAddress>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
 #include <QObject>
@@ -87,6 +88,9 @@ public:
     static void setMediaHandler(MediaHandler handler);
     using TorrentHandler = std::function<QJsonObject (const BitTorrent::Torrent *torrent)>;
     static void setTorrentHandler(TorrentHandler handler);
+    // How much room is left on this Mac and on the NAS
+    using RoomHandler = std::function<QJsonArray ()>;
+    static void setRoomHandler(RoomHandler handler);
     // What only the window can do for a torrent. It says what's wrong, or nothing
     using ActionHandler = std::function<QString (const QString &what, BitTorrent::Torrent *torrent)>;
     static void setActionHandler(ActionHandler handler);
@@ -131,6 +135,7 @@ private:
     static SearchHandler m_searchHandler;
     static MediaHandler m_mediaHandler;
     static TorrentHandler m_torrentHandler;
+    static RoomHandler m_roomHandler;
     static ActionHandler m_actionHandler;
     static MovesHandler m_movesHandler;
     static PageHandler m_pageHandler;

@@ -41,6 +41,10 @@
 #include "base/rss/rss_session.h"
 #include "gui/uithememanager.h"
 
+#ifdef Q_OS_MACOS
+#include "gui/shell/symbols.h"
+#endif
+
 namespace
 {
     enum class ItemTag
@@ -81,6 +85,7 @@ namespace
         }
     };
 
+#ifndef Q_OS_MACOS
     QIcon loadIcon(const Path &path, const QString &fallbackId)
     {
         const QPixmap pixmap {path.data()};
@@ -89,15 +94,26 @@ namespace
 
         return UIThemeManager::instance()->getIcon(fallbackId);
     }
+#endif
 
     QIcon rssFeedIcon(const RSS::Feed *feed)
     {
+#ifdef Q_OS_MACOS
+        if (feed->isLoading())
+            return Symbols::icon(u"arrow.clockwise"_s, Symbols::Tint::Secondary);
+        if (feed->hasError())
+            return Symbols::icon(u"exclamationmark.triangle"_s, Symbols::Tint::Orange);
+        if (const QPixmap pixmap {feed->iconPath().data()}; !pixmap.isNull())
+            return {pixmap};
+        return Symbols::icon(u"dot.radiowaves.up.forward"_s, Symbols::Tint::Accent);
+#else
         if (feed->isLoading())
             return UIThemeManager::instance()->getIcon(u"loading"_s);
         if (feed->hasError())
             return UIThemeManager::instance()->getIcon(u"task-reject"_s, u"unavailable"_s);
 
         return loadIcon(feed->iconPath(), u"application-rss"_s);
+#endif
     }
 }
 
@@ -131,6 +147,11 @@ FeedListWidget::FeedListWidget(QWidget *parent)
     m_stickyItemUnreadArticles->setText(0, tr("Unread  (%1)").arg(RSS::Session::instance()->rootFolder()->unreadCount()));
     m_stickyItemUnreadArticles->setData(0, Qt::DecorationRole, UIThemeManager::instance()->getIcon(u"mail-inbox"_s));
     m_stickyItemUnreadArticles->setData(0, ItemTagRole, QVariant::fromValue(ItemTag::UnreadArticlesItem));
+
+#ifdef Q_OS_MACOS
+    m_stickyItemAllArticles->setData(0, Qt::DecorationRole, Symbols::icon(u"tray.full"_s, Symbols::Tint::Accent));
+    m_stickyItemUnreadArticles->setData(0, Qt::DecorationRole, Symbols::icon(u"envelope.badge"_s, Symbols::Tint::Accent));
+#endif
 
     connect(RSS::Session::instance()->rootFolder(), &RSS::Item::unreadCountChanged, this, &FeedListWidget::handleItemUnreadCountChanged);
 
@@ -313,7 +334,11 @@ QTreeWidgetItem *FeedListWidget::createItem(RSS::Item *rssItem, QTreeWidgetItem 
     if (auto *feed = qobject_cast<RSS::Feed *>(rssItem))
         icon = rssFeedIcon(feed);
     else
+#ifdef Q_OS_MACOS
+        icon = Symbols::icon(u"folder"_s, Symbols::Tint::Accent);
+#else
         icon = UIThemeManager::instance()->getIcon(u"directory"_s);
+#endif
     item->setData(0, Qt::DecorationRole, icon);
 
     connect(rssItem, &RSS::Item::unreadCountChanged, this, &FeedListWidget::handleItemUnreadCountChanged);

@@ -27,6 +27,8 @@
  */
 #include "testhook.h"
 
+#include "gui/shell/nativemenus.h"
+
 #import <Cocoa/Cocoa.h>
 #include <dlfcn.h>
 #include <typeinfo>
@@ -55,6 +57,8 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSaveFile>
+#include <QLayout>
+#include <QPointer>
 #include <QScrollBar>
 #include <QStyleHints>
 #include <QTabWidget>
@@ -273,6 +277,13 @@ QJsonObject TestHook::perform(const QJsonObject &step)
                 NSMenu *native = menu->toNSMenu();
                 if ([native.delegate respondsToSelector:@selector(menuNeedsUpdate:)])
                     [native.delegate menuNeedsUpdate:native];
+                // that's when Qt puts the menus behind the entries
+                if ([native.delegate respondsToSelector:@selector(menu:updateItem:atIndex:shouldCancel:)])
+                {
+                    for (NSInteger i = 0; i < native.numberOfItems; ++i)
+                        [native.delegate menu:native updateItem:[native itemAtIndex:i] atIndex:i shouldCancel:NO];
+                }
+                [native update];
                 QJsonArray items;
                 for (NSMenuItem *item in native.itemArray)
                 {
@@ -298,7 +309,7 @@ QJsonObject TestHook::perform(const QJsonObject &step)
         const QWidget *window = widget->window();
         for (const QWidget *w : widget->findChildren<QWidget *>())
         {
-            if (!w->isVisible() || (w->width() < 2))
+            if (!step[u"all"_s].toBool() && (!w->isVisible() || (w->width() < 2)))
                 continue;
             QJsonObject o {{u"class"_s, QString::fromLatin1(w->metaObject()->className())}, {u"rect"_s, toArray(QRect(w->mapTo(window, QPoint(0, 0)), w->size()))}};
             if (!w->objectName().isEmpty())
@@ -309,6 +320,11 @@ QJsonObject TestHook::perform(const QJsonObject &step)
                 o[u"text"_s] = label->text();
             if (!w->accessibleName().isEmpty())
                 o[u"says"_s] = w->accessibleName();
+            if (const auto *bar = qobject_cast<const QScrollBar *>(w); bar && step[u"all"_s].toBool())
+                o[u"bar"_s] = QJsonArray {bar->minimum(), bar->maximum(), bar->pageStep(), bar->value(), bar->isVisible()
+                    , bar->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, bar), bar->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, bar), bar->style()->pixelMetric(QStyle::PM_ScrollView_ScrollBarOverlap, nullptr, bar)
+                    , bar->isHidden(), bar->testAttribute(Qt::WA_WState_ExplicitShowHide), bar->parentWidget()->isHidden(), bar->parentWidget()->isVisible(), bar->parentWidget()->layout()->count(), bar->parentWidget()->maximumWidth(), bar->parentWidget()->maximumHeight()
+                    , bar->sizeHint().width(), bar->sizeHint().height(), bar->maximumWidth(), bar->maximumHeight()};
             list.append(o);
         }
         return {{u"ok"_s, true}, {u"list"_s, list}};
@@ -510,15 +526,51 @@ QJsonObject TestHook::perform(const QJsonObject &step)
         QContextMenuEvent event {QContextMenuEvent::Mouse, pos, target->mapToGlobal(pos)};
         QCoreApplication::sendEvent(target, &event);
         hide();
-        auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        QPointer<QMenu> menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
         if (!menu)
             return no(u"no menu"_s);
         QJsonObject answer {{u"ok"_s, true}, {u"items"_s, itemsOf(menu)}};
-        if (const QString file = step[u"file"_s].toString(); !file.isEmpty())
+        if (const QString native = step[u"native"_s].toString(); !native.isEmpty())
+        {
+            // as the system draws it: open for half a second in the corner of the last screen
+            using Create = CGImageRef (*)(CGRect, uint32_t, uint32_t, uint32_t);
+            const auto create = reinterpret_cast<Create>(dlsym(RTLD_DEFAULT, "CGWindowListCreateImage"));
+            NSScreen *edge = NSScreen.screens.firstObject;
+            for (NSScreen *screen in NSScreen.screens)
+            {
+                if (NSMaxX(screen.frame) > NSMaxX(edge.frame))
+                    edge = screen;
+            }
+            __block bool isSaved = false;
+            NSMenu *shown = menu->toNSMenu();
+            NSTimer *timer = [NSTimer timerWithTimeInterval:0.5 repeats:NO block:^(NSTimer *)
+            {
+                NSArray *list = [(NSArray *) CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID) autorelease];
+                for (NSDictionary *one in list)
+                {
+                    if (([one[(id) kCGWindowOwnerPID] intValue] != getpid()) || ([one[(id) kCGWindowLayer] intValue] < 100) || !create)
+                        continue;
+                    CGImageRef image = create(CGRectNull, 8, [one[(id) kCGWindowNumber] unsignedIntValue], 1);
+                    if (!image)
+                        continue;
+                    NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithCGImage:image] autorelease];
+                    CGImageRelease(image);
+                    isSaved = [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:native.toNSString() atomically:YES] || isSaved;
+                    break;
+                }
+                [shown cancelTrackingWithoutAnimation];
+            }];
+            [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+            const CGFloat height = NSHeight(NSScreen.screens.firstObject.frame);
+            NativeMenus::popUp(menu, QPoint((NSMaxX(edge.frame) - 40), (height - NSMinY(edge.frame) - 60)));
+            answer[u"saved"_s] = isSaved;
+        }
+        if (const QString file = step[u"file"_s].toString(); menu && !file.isEmpty())
             menu->grab().save(file);
-        if (const QJsonArray path = step[u"pick"_s].toArray(); !path.isEmpty())
+        if (const QJsonArray path = step[u"pick"_s].toArray(); menu && !path.isEmpty())
             answer[u"ok"_s] = pick(menu, path);
-        menu->close();
+        if (menu)
+            menu->close();
         return answer;
     }
     if (what == u"wheel")

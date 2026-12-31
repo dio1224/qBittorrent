@@ -170,6 +170,7 @@ PhoneControl *PhoneControl::m_instance = nullptr;
 PhoneControl::SearchHandler PhoneControl::m_searchHandler;
 PhoneControl::MediaHandler PhoneControl::m_mediaHandler;
 PhoneControl::TorrentHandler PhoneControl::m_torrentHandler;
+PhoneControl::RoomHandler PhoneControl::m_roomHandler;
 PhoneControl::ActionHandler PhoneControl::m_actionHandler;
 PhoneControl::MovesHandler PhoneControl::m_movesHandler;
 PhoneControl::PageHandler PhoneControl::m_pageHandler;
@@ -330,6 +331,11 @@ void PhoneControl::setTorrentHandler(TorrentHandler handler)
     m_torrentHandler = std::move(handler);
 }
 
+void PhoneControl::setRoomHandler(RoomHandler handler)
+{
+    m_roomHandler = std::move(handler);
+}
+
 void PhoneControl::setPageHandler(PageHandler handler)
 {
     m_pageHandler = std::move(handler);
@@ -421,7 +427,8 @@ QByteArray PhoneControl::torrentList() const
     }
 
     const BitTorrent::SessionStatus &status = session->status();
-    return toJson({{u"on"_s, true}, {u"nas"_s, true}, {u"search"_s, true}, {u"down"_s, status.payloadDownloadRate}, {u"up"_s, status.payloadUploadRate}, {u"list"_s, list}});
+    return toJson({{u"on"_s, true}, {u"nas"_s, true}, {u"search"_s, true}, {u"down"_s, status.payloadDownloadRate}, {u"up"_s, status.payloadUploadRate}, {u"list"_s, list}
+        , {u"room"_s, (m_roomHandler ? m_roomHandler() : QJsonArray())}});
 }
 
 QString PhoneControl::act(const QString &what, const QString &hash, const QString &text)

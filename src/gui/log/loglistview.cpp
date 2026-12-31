@@ -32,14 +32,21 @@
 #include <QtSystemDetection>
 #include <QApplication>
 #include <QClipboard>
+#include <QDateTime>
 #include <QFontMetrics>
 #include <QKeyEvent>
+#include <QLocale>
 #include <QPainter>
 #include <QStyle>
 #include <QStyledItemDelegate>
 
 #include "base/global.h"
+#include "base/logger.h"
 #include "logmodel.h"
+
+#ifdef Q_OS_MACOS
+#include "gui/shell/shellstyle.h"
+#endif
 
 #ifdef Q_OS_WIN
 #include "base/preferences.h"
@@ -60,6 +67,29 @@ namespace
             + SEPARATOR
             + index.data(BaseLogModel::MessageRole).toString();
     }
+
+#ifdef Q_OS_MACOS
+    QColor messageColor(const Log::MsgType type, const QPalette &palette)
+    {
+        switch (type)
+        {
+        case Log::INFO:
+            return Shell::accent(palette);
+        case Log::WARNING:
+            return Shell::isDark(palette) ? QColor(0xFF, 0xA6, 0x3D) : QColor(0xA8, 0x55, 0x00);
+        case Log::CRITICAL:
+            return Shell::isDark(palette) ? QColor(0xFF, 0x7A, 0x80) : QColor(0xC4, 0x1E, 0x2C);
+        default:
+            return Shell::ink(palette);
+        }
+    }
+
+    int timeColumn(const QStyleOptionViewItem &option)
+    {
+        static const QString widest = QLocale().toString(QDateTime(QDate(2028, 12, 28), QTime(22, 58)), QLocale::ShortFormat);
+        return QFontMetrics(Shell::figures(option.font)).horizontalAdvance(widest) + 18;
+    }
+#endif
 
     class LogItemDelegate final : public QStyledItemDelegate
     {
@@ -102,6 +132,20 @@ namespace
             QPalette palette = option.palette;
 
             const QString time = index.data(BaseLogModel::TimeRole).toString();
+#ifdef Q_OS_MACOS
+            // the time in a column of its own, then what happened
+            const bool isSelected = option.state.testFlag(QStyle::State_Selected) && option.state.testFlag(QStyle::State_Active);
+            painter->setFont(Shell::figures(font));
+            painter->setPen(isSelected ? QColor(255, 255, 255, 200) : Shell::quiet(option.palette));
+            const int column = timeColumn(option);
+            const QRect row = option.rect.adjusted(14, 0, -10, 0);
+            painter->drawText(row, (Qt::AlignLeft | Qt::AlignVCenter), time);
+            painter->setFont(font);
+            painter->setPen(isSelected ? QColor(Qt::white) : messageColor(static_cast<Log::MsgType>(index.data(BaseLogModel::TypeRole).toInt()), option.palette));
+            painter->drawText(row.adjusted(column, 0, 0, 0), (Qt::AlignLeft | Qt::AlignVCenter), index.data(BaseLogModel::MessageRole).toString());
+            painter->restore();
+            return;
+#endif
             palette.setColor(QPalette::Active, QPalette::WindowText, index.data(BaseLogModel::TimeForegroundRole).value<QColor>());
             style->drawItemText(painter, textRect, option.displayAlignment, palette, isEnabled, time, textRole);
 
@@ -121,6 +165,9 @@ namespace
 
         QSize sizeHint(const QStyleOptionViewItem &option, const QModelIndex &index) const override
         {
+#ifdef Q_OS_MACOS
+            return {(14 + timeColumn(option) + option.fontMetrics.horizontalAdvance(index.data(BaseLogModel::MessageRole).toString()) + 14), 24};
+#endif
             const QSize minimumFontPadding(4, 4);
             const QSize fontSize = option.fontMetrics.size(0, logText(index)) + minimumFontPadding;
             const QSize defaultSize = QStyledItemDelegate::sizeHint(option, index);

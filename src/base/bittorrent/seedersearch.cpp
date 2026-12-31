@@ -88,6 +88,8 @@ void SeederSearch::check()
     m_leaveAloneUntil.removeIf([now](const QHash<QString, qint64>::iterator &it) { return it.value() <= now; });
 
     QHash<TorrentID, SeederSearchTiming> timings;
+    QStringList names;
+    int asked = 0;
     for (Torrent *torrent : asConst(session->torrents()))
     {
         if (!isLookingForData(torrent))
@@ -95,13 +97,22 @@ void SeederSearch::check()
 
         SeederSearchTiming timing = m_timings.value(torrent->id());
         if (timing.update(torrent->downloadPayloadRate(), now))
-            ask(torrent, now);
+        {
+            asked += ask(torrent, now);
+            names += torrent->name();
+        }
         timings.insert(torrent->id(), timing);
     }
     m_timings = timings;
+
+    // one line for all of them, or the log is full of these
+    if (names.size() == 1)
+        LogMsg(tr("Looking for more seeders: \"%1\". Trackers asked: %2").arg(names.first(), QString::number(asked)));
+    else if (names.size() > 1)
+        LogMsg(tr("Looking for more seeders for %1 downloads. Trackers asked: %2").arg(QString::number(names.size()), QString::number(asked)));
 }
 
-void SeederSearch::ask(Torrent *torrent, const qint64 now)
+int SeederSearch::ask(Torrent *torrent, const qint64 now)
 {
     const QList<TrackerEntryStatus> trackers = torrent->trackers();
     const auto clockNow = AnnounceTimePoint::clock::now();
@@ -135,5 +146,5 @@ void SeederSearch::ask(Torrent *torrent, const qint64 now)
     if (!torrent->isPrivate())
         torrent->forceDHTAnnounce();
 
-    LogMsg(tr("Looking for more seeders: \"%1\". Trackers asked: %2").arg(torrent->name(), QString::number(asked)));
+    return asked;
 }

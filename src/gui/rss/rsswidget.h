@@ -34,6 +34,8 @@
 
 #include "gui/guiapplicationcomponent.h"
 
+class Blank;
+class EmptyState;
 class LineEdit;
 class QListWidgetItem;
 class QTreeWidgetItem;
@@ -92,8 +94,14 @@ private slots:
 
 private:
     bool eventFilter(QObject *obj, QEvent *event) override;
+    void showEvent(QShowEvent *event) override;
     void renderArticle(const RSS::Article *article) const;
+    void updateBlanks();
 
     Ui::RSSWidget *m_ui = nullptr;
     LineEdit *m_rssFilter = nullptr;
+    EmptyState *m_noFeeds = nullptr;
+    QList<QWidget *> m_needFeeds;       // of no use without one
+    Blank *m_noArticles = nullptr;
+    Blank *m_noArticle = nullptr;
 };

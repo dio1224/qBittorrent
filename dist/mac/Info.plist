@@ -13,8 +13,8 @@
 			<array>
 				<string>torrent</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>qBitTorrentDocument</string>
+			<key>CFBundleTypeIconSystemGenerated</key>
+			<true/>
 			<key>CFBundleTypeName</key>
 			<string>BitTorrent Document</string>
 			<key>CFBundleTypeRole</key>
@@ -37,10 +37,10 @@
 			<array>
 				<string>!qB</string>
 			</array>
-			<key>CFBundleTypeIconFile</key>
-			<string>qBitTorrentIncompleteData</string>
+			<key>CFBundleTypeIconSystemGenerated</key>
+			<true/>
 			<key>CFBundleTypeName</key>
-			<string>qBitTorrent Incomplete Data</string>
+			<string>Incomplete Download</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
@@ -75,7 +75,11 @@
 	<key>CFBundleDisplayName</key>
 	<string>Sharewright</string>
 	<key>CFBundleIconFile</key>
-	<string>qbittorrent_mac.icns</string>
+	<string>AppIcon</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
+	<key>NSAccentColorName</key>
+	<string>AccentColor</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundlePackageType</key>
@@ -110,8 +114,6 @@
 			</array>
 			<key>UTTypeDescription</key>
 			<string>BitTorrent Document</string>
-			<key>UTTypeIconFile</key>
-			<string>qBitTorrentDocument</string>
 			<key>UTTypeIdentifier</key>
 			<string>org.bittorrent.torrent</string>
 			<key>UTTypeReferenceURL</key>
@@ -139,9 +141,7 @@
 				<string>public.item</string>
 			</array>
 			<key>UTTypeDescription</key>
-			<string>qBitTorrent Incomplete Data</string>
-			<key>UTTypeIconFile</key>
-			<string>qBitTorrentIncompleteData</string>
+			<string>Incomplete Download</string>
 			<key>UTTypeIdentifier</key>
 			<string>org.qbittorrent.qBittorrent.incompletedata</string>
 			<key>UTTypeTagSpecification</key>

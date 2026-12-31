@@ -1292,7 +1292,8 @@ bool MainWindow::unlockUI()
 void MainWindow::notifyOfUpdate(const QString &)
 {
     // Show restart message
-    m_statusBar->showRestartRequired();
+    if (m_statusBar)
+        m_statusBar->showRestartRequired();
     LogMsg(tr("qBittorrent was just updated and needs to be restarted for the changes to be effective.")
                                    , Log::CRITICAL);
     // Delete the executable watcher

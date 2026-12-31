@@ -54,7 +54,7 @@ namespace BitTorrent
 
     private:
         void check();
-        void ask(Torrent *torrent, qint64 now);
+        int ask(Torrent *torrent, qint64 now);      // how many trackers were asked
 
         QTimer *m_timer = nullptr;
         QElapsedTimer m_clock;

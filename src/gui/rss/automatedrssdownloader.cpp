@@ -36,6 +36,7 @@
 #include <QMessageBox>
 #include <QRegularExpression>
 #include <QShortcut>
+#include <QToolButton>
 #include <QSignalBlocker>
 #include <QString>
 
@@ -176,8 +177,37 @@ AutomatedRssDownloader::AutomatedRssDownloader(QWidget *parent)
 #ifdef Q_OS_MACOS
     m_ui->labelWarn->setText(tr("Nothing is downloaded by itself: that\u2019s switched off in Settings."));
     m_ui->labelWarn->setFont(font());
+    m_ui->labelWarn->setStyleSheet({});
+    m_ui->labelWarn->setPalette({});
     m_ui->labelWarn->setForegroundRole(QPalette::PlaceholderText);
-    resize(1060, 660);
+    // three columns with air between them, the one that's worked in is the widest
+    m_ui->ruleListLayout->setContentsMargins(0, 0, 14, 0);
+    m_ui->ruleListLayout->setSpacing(8);
+    m_ui->ruleListHeaderLayout->setSpacing(4);
+    m_ui->verticalLayout_8->setContentsMargins(14, 0, 14, 0);
+    m_ui->verticalLayout_8->setSpacing(10);
+    m_ui->ruleScrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_ui->verticalLayout->setContentsMargins(14, 10, 14, 0);
+    m_ui->matchingArticlesLayout->setContentsMargins(14, 0, 0, 0);
+    m_ui->matchingArticlesLayout->setSpacing(8);
+    m_ui->matchingArticlesLabel->setMinimumHeight(m_ui->addRuleBtn->sizeHint().height());
+    m_ui->torrentParametersGroupBox->setTitle(tr("What It Downloads"));
+    for (QToolButton *button : {m_ui->cloneRuleBtn, m_ui->renameRuleBtn, m_ui->removeRuleBtn, m_ui->addRuleBtn})
+    {
+        button->setAutoRaise(true);
+        button->setIconSize({15, 15});
+    }
+    m_ui->mainSplitter->setStretchFactor(0, 0);
+    m_ui->mainSplitter->setStretchFactor(1, 1);
+    m_ui->mainSplitter->setStretchFactor(2, 0);
+    setMinimumSize(940, 560);
+    if (SettingValue<bool> isPlaced {u"Dio/RulesPlaced"_s}; !isPlaced.get(false))
+    {
+        resize(1180, 720);
+        m_ui->mainSplitter->setSizes({250, 560, 330});
+        m_ui->ruleDefSplitter->setSizes({470, 170});
+        isPlaced = true;
+    }
 #endif
 
     connect(RSS::AutoDownloader::instance(), &RSS::AutoDownloader::processingStateChanged

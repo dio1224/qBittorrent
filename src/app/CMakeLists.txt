@@ -91,13 +91,22 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     set_source_files_properties(${QT_TRANSLATIONS} PROPERTIES MACOSX_PACKAGE_LOCATION translations)
     set_source_files_properties(
         "${qBittorrent_SOURCE_DIR}/dist/mac/qt.conf"
-        "${qBittorrent_SOURCE_DIR}/dist/mac/qBitTorrentDocument.icns"
-        "${qBittorrent_SOURCE_DIR}/dist/mac/qBitTorrentIncompleteData.icns"
-        "${qBittorrent_SOURCE_DIR}/dist/mac/qbittorrent_mac.icns"
         "${qBittorrent_SOURCE_DIR}/src/icons/qbittorrent-tray-light.svg"
             PROPERTIES
                 MACOSX_PACKAGE_LOCATION Resources
     )
+    # The icon in its layers and the accent color, the way Xcode packs them
+    set(ASSETS_DIR "${CMAKE_CURRENT_BINARY_DIR}/assets")
+    file(GLOB_RECURSE ASSETS CONFIGURE_DEPENDS "${qBittorrent_SOURCE_DIR}/dist/mac/AppIcon.icon/*" "${qBittorrent_SOURCE_DIR}/dist/mac/Assets.xcassets/*")
+    add_custom_command(OUTPUT "${ASSETS_DIR}/Assets.car" "${ASSETS_DIR}/AppIcon.icns"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${ASSETS_DIR}"
+        COMMAND xcrun actool "${qBittorrent_SOURCE_DIR}/dist/mac/Assets.xcassets" "${qBittorrent_SOURCE_DIR}/dist/mac/AppIcon.icon"
+            --compile "${ASSETS_DIR}" --platform macosx --minimum-deployment-target 14.0 --app-icon AppIcon --accent-color AccentColor
+            --output-partial-info-plist "${ASSETS_DIR}/partial.plist" > "${ASSETS_DIR}/actool.log"
+        DEPENDS ${ASSETS}
+        VERBATIM
+    )
+    set_source_files_properties("${ASSETS_DIR}/Assets.car" "${ASSETS_DIR}/AppIcon.icns" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     # Generate lproj folders for the translations
     foreach(TS_FILE IN LISTS QBT_TS_FILES)
         string(FIND "${TS_FILE}" "_" POS)
@@ -111,6 +120,13 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
             "$<TARGET_FILE_DIR:qbt_app>/../Resources/${LPROJ_FOLDER}"
         )
     endforeach()
+    # what earlier builds in the same folder left in there
+    add_custom_command(TARGET qbt_app POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E rm -f
+            "$<TARGET_FILE_DIR:qbt_app>/../Resources/qbittorrent_mac.icns"
+            "$<TARGET_FILE_DIR:qbt_app>/../Resources/qBitTorrentDocument.icns"
+            "$<TARGET_FILE_DIR:qbt_app>/../Resources/qBitTorrentIncompleteData.icns"
+    )
     # provide variables for substitution in dist/mac/Info.plist
     get_target_property(EXECUTABLE_NAME qbt_app OUTPUT_NAME)
     # This variable name should be changed once qmake is no longer used. Refer to the discussion in PR #14813
@@ -122,10 +138,9 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     )
     target_sources(qbt_app PRIVATE
         ${QT_TRANSLATIONS}
+        "${ASSETS_DIR}/Assets.car"
+        "${ASSETS_DIR}/AppIcon.icns"
         ${qBittorrent_SOURCE_DIR}/dist/mac/qt.conf
-        ${qBittorrent_SOURCE_DIR}/dist/mac/qBitTorrentDocument.icns
-        ${qBittorrent_SOURCE_DIR}/dist/mac/qBitTorrentIncompleteData.icns
-        ${qBittorrent_SOURCE_DIR}/dist/mac/qbittorrent_mac.icns
         ${qBittorrent_SOURCE_DIR}/src/icons/qbittorrent-tray-light.svg
     )
 elseif (CMAKE_SYSTEM_NAME STREQUAL "Windows")

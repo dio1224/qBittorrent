@@ -28,9 +28,13 @@
 
 #pragma once
 
+class QMenu;
+class QPoint;
+
 // Menus that open under the pointer or under a button: the system's own, with its look, its motion and its keys, where Qt would
 // draw one of its own
 namespace NativeMenus
 {
     void install();
+    void popUp(QMenu *menu, const QPoint &at);   // returns when it's closed again
 }

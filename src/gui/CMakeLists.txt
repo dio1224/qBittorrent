@@ -137,6 +137,7 @@ add_library(qbt_gui STATIC
     search/startpage.h
     shell/controls.h
     shell/motion.h
+    shell/readerlook.h
     shell/settingslook.h
     shell/shellstyle.h
     shell/sidebar.h
@@ -287,6 +288,7 @@ add_library(qbt_gui STATIC
     search/startpage.cpp
     shell/controls.cpp
     shell/motion.cpp
+    shell/readerlook.cpp
     shell/settingslook.cpp
     shell/shellstyle.cpp
     shell/sidebar.cpp
@@ -414,10 +416,12 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
         shell/nativemenus.mm
         shell/nativetoolbar.h
         shell/nativetoolbar.mm
+        shell/storage.h
+        shell/storage.mm
         shell/windowshell.cpp
         shell/windowshell.h
     )
-    set_source_files_properties(shell/nativemenus.mm shell/nativetoolbar.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    set_source_files_properties(shell/nativemenus.mm shell/nativetoolbar.mm shell/storage.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_link_libraries(qbt_gui PRIVATE
         objc
         "-framework UserNotifications"

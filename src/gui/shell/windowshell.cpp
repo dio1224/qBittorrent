@@ -60,6 +60,7 @@
 #include "motion.h"
 #include "nativetoolbar.h"
 #include "shellstyle.h"
+#include "storage.h"
 
 using namespace std::chrono_literals;
 
@@ -135,6 +136,7 @@ public:
         : QWidget(parent)
         , m_sidebar {sidebar}
         , m_pages {pages}
+        , m_foot {new StorageBars(this)}
         , m_handle {new QWidget(this)}
         , m_width {std::clamp(widthSetting().get(USUAL_WIDTH), LEAST_WIDTH, MOST_WIDTH)}
         , m_open {isShownSetting().get(true) ? 1.0 : 0.0}
@@ -145,11 +147,17 @@ public:
         sidebar->setParent(this);
         pages->show();
         sidebar->setVisible(m_open.now() > 0);
+        m_foot->setVisible(m_open.now() > 0);
+        connect(m_foot, &StorageBars::heightChanged, this, &ShellFrame::place);
         m_handle->setCursor(Qt::SplitHCursor);
         m_handle->installEventFilter(this);
         m_handle->raise();
         m_open.onChange([this](double) { place(); });
-        m_open.onDone([this] { m_sidebar->setVisible(m_open.now() > 0); });
+        m_open.onDone([this]
+        {
+            m_sidebar->setVisible(m_open.now() > 0);
+            m_foot->setVisible(m_open.now() > 0);
+        });
     }
 
     std::function<void (double x)> moved;       // the sidebar's edge
@@ -160,7 +168,10 @@ public:
     {
         isShownSetting() = isOpen;
         if (isOpen)
+        {
             m_sidebar->show();
+            m_foot->show();
+        }
         m_open.go((isOpen ? 1 : 0), 360);
         place();
     }
@@ -179,7 +190,10 @@ public:
     {
         const int x = qRound(edge());
         const int left = x - m_width + EDGE;
-        m_sidebar->setGeometry(left, (EDGE + 44), (m_width - EDGE), std::max(0, (height() - (2 * EDGE) - 44 - 6)));
+        // in a low window the list needs the room more
+        const int foot = (height() > 420) ? m_foot->neededHeight() : 0;
+        m_sidebar->setGeometry(left, (EDGE + 44), (m_width - EDGE), std::max(0, (height() - (2 * EDGE) - 44 - 6 - foot)));
+        m_foot->setGeometry(left, (height() - EDGE - foot), (m_width - EDGE), foot);
         m_pages->setGeometry(x, m_top, (width() - x), std::max(0, (height() - m_top)));
         m_handle->setGeometry((x - 3), 0, 7, height());
         m_handle->setVisible(x > 0);
@@ -230,6 +244,7 @@ protected:
 private:
     Sidebar *m_sidebar = nullptr;
     QWidget *m_pages = nullptr;
+    StorageBars *m_foot = nullptr;
     QWidget *m_handle = nullptr;
     int m_width = USUAL_WIDTH;
     int m_top = Shell::BAR_HEIGHT;

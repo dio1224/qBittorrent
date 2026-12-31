@@ -69,13 +69,7 @@ namespace
             if (!menu || !menu->isVisible() || m_isOpen)
                 return;
             m_isOpen = true;
-            @autoreleasepool
-            {
-                NSMenu *native = menu->toNSMenu();
-                // the screens count from the bottom of the first one
-                const CGFloat height = NSHeight(NSScreen.screens.firstObject.frame);
-                [native popUpMenuPositioningItem:nil atLocation:NSMakePoint(at.x(), (height - at.y())) inView:nil];
-            }
+            NativeMenus::popUp(menu, at);
             m_isOpen = false;
             // what was chosen comes first
             if (menu)
@@ -90,6 +84,17 @@ namespace
 
         bool m_isOpen = false;
     };
+}
+
+void NativeMenus::popUp(QMenu *menu, const QPoint &at)
+{
+    @autoreleasepool
+    {
+        NSMenu *native = menu->toNSMenu();
+        // the screens count from the bottom of the first one
+        const CGFloat height = NSHeight(NSScreen.screens.firstObject.frame);
+        [native popUpMenuPositioningItem:nil atLocation:NSMakePoint(at.x(), (height - at.y())) inView:nil];
+    }
 }
 
 void NativeMenus::install()

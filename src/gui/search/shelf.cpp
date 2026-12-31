@@ -128,9 +128,17 @@ QJsonArray Shelf::works() const
 void Shelf::take(const QJsonArray &works)
 {
     m_isKnown = true;
-    m_json = works;
+    // the few without a poster at the end, so the row has no gaps
+    for (const bool isWithPoster : {true, false})
+    {
+        for (const QJsonValue &one : works)
+        {
+            if (one[u"poster"].toString().isEmpty() != isWithPoster)
+                m_json.append(one);
+        }
+    }
     QJsonArray posters;
-    for (const QJsonValue &one : works)
+    for (const QJsonValue &one : asConst(m_json))
     {
         Work work {.title = one[u"title"].toString(), .year = one[u"year"].toInt(), .isShow = (one[u"kind"].toString() == u"show"), .poster = one[u"poster"].toString()};
         const QString name = work.isShow ? (work.title + u" S01 2160p") : u"%1 %2 2160p"_s.arg(work.title, QString::number(work.year));
