@@ -99,7 +99,7 @@ namespace
         // filter out known hard-to-compress types
         const QString contentType = response.headers[Http::HEADER_CONTENT_TYPE];
         if ((contentType == Http::CONTENT_TYPE_GIF) || (contentType == Http::CONTENT_TYPE_JPEG)
-                || (contentType == Http::CONTENT_TYPE_PNG) || (contentType == Http::CONTENT_TYPE_WEBP))
+                || (contentType == Http::CONTENT_TYPE_PNG) || (contentType == Http::CONTENT_TYPE_WEBP) || contentType.startsWith(u"video/"))
         {
             return false;
         }

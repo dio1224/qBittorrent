@@ -166,6 +166,8 @@ namespace
 
 PhoneControl *PhoneControl::m_instance = nullptr;
 PhoneControl::SearchHandler PhoneControl::m_searchHandler;
+PhoneControl::MediaHandler PhoneControl::m_mediaHandler;
+PhoneControl::TorrentHandler PhoneControl::m_torrentHandler;
 
 PhoneControl *PhoneControl::instance()
 {
@@ -303,6 +305,16 @@ void PhoneControl::setSearchHandler(SearchHandler handler)
     m_searchHandler = std::move(handler);
 }
 
+void PhoneControl::setMediaHandler(MediaHandler handler)
+{
+    m_mediaHandler = std::move(handler);
+}
+
+void PhoneControl::setTorrentHandler(TorrentHandler handler)
+{
+    m_torrentHandler = std::move(handler);
+}
+
 QList<PhoneControl::Device> PhoneControl::devices() const
 {
     return m_devices;
@@ -368,7 +380,7 @@ QByteArray PhoneControl::torrentList() const
     QJsonArray list;
     for (const BitTorrent::Torrent *torrent : asConst(torrents))
     {
-        list.append(QJsonObject {
+        QJsonObject entry {
             {u"hash"_s, torrent->id().toString()},
             {u"name"_s, torrent->name()},
             {u"size"_s, torrent->wantedSize()},
@@ -378,7 +390,14 @@ QByteArray PhoneControl::torrentList() const
             {u"eta"_s, torrent->eta()},
             {u"state"_s, stateName(torrent->state())},
             {u"num_seeds"_s, torrent->seedsCount()}
-        });
+        };
+        if (m_torrentHandler)
+        {
+            const QJsonObject more = m_torrentHandler(torrent);
+            for (auto iter = more.constBegin(); iter != more.constEnd(); ++iter)
+                entry.insert(iter.key(), iter.value());
+        }
+        list.append(entry);
     }
 
     const BitTorrent::SessionStatus &status = session->status();
@@ -482,7 +501,7 @@ void PhoneControl::processRequest(const Http::Request &request, const Http::Envi
             {Http::HEADER_CACHE_CONTROL, u"no-store"_s},
             {Http::HEADER_X_CONTENT_TYPE_OPTIONS, u"nosniff"_s},
             {Http::HEADER_REFERRER_POLICY, u"no-referrer"_s},
-            {Http::HEADER_CONTENT_SECURITY_POLICY, u"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+            {Http::HEADER_CONTENT_SECURITY_POLICY, u"default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
                     "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"_s}
         };
         if (!cookie.isEmpty())
@@ -534,6 +553,9 @@ void PhoneControl::processRequest(const Http::Request &request, const Http::Envi
                 , u"sw=%1; Path=/; Max-Age=34560000; HttpOnly; SameSite=Strict"_s.arg(key));
     }
 
+    if (!isPost && m_mediaHandler && request.path.startsWith(u"/api/clip/"))
+        return m_mediaHandler(request, {}, responseWriter);
+
     QString key;
     for (const QString &cookie : asConst(request.headers.value(Http::HEADER_COOKIE).split(u';')))
     {
@@ -555,6 +577,9 @@ void PhoneControl::processRequest(const Http::Request &request, const Http::Envi
         const QString problem = act(body[u"do"_s].toString(), body[u"hash"_s].toString(), body[u"text"_s].toString());
         return answer(200, (problem.isEmpty() ? toJson({{u"ok"_s, true}}) : refusal(problem)));
     }
+
+    if (m_mediaHandler && (isPost ? (request.path == u"/api/sample") : request.path.startsWith(u"/api/pic/")))
+        return m_mediaHandler(request, body, responseWriter);
 
     if (isPost && (request.path == u"/api/search"))
     {

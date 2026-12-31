@@ -29,6 +29,7 @@
 
 #pragma once
 
+#include <QElapsedTimer>
 #include <QHash>
 #include <QPointer>
 #include <QSet>
@@ -120,7 +121,7 @@ public:
     void cancelSearch();
 
     // The phone page: this tab as it's shown there, and what is changed or picked there
-    QJsonObject phoneState(int limit) const;
+    QJsonObject phoneState(int limit);
     QJsonObject phoneAct(const QString &what, const QJsonObject &request);
     QString category() const;
     QStringList plugins() const;
@@ -158,6 +159,7 @@ private:
         QStringList extraWarnings;
         QSet<int> fromPage;         // columns filled in from the torrent's page
         QStringList pages;          // of every listing, the one used for downloading first; "link:..." when a site has none
+        QString stillsTrouble;      // why no stills could be made from the file
     };
 
     void loadSettings();
@@ -190,6 +192,7 @@ private:
     void retryFailedSites();
     void updateColumnFilterTitles();
     void lookUpDetails();
+    void lookUpRows(const QList<int> &rows);
     void readDetailsOutput();
     void applyDetails(const class QJsonObject &details);
     void stopDetailsLookup();
@@ -208,8 +211,11 @@ private:
     int currentRow() const;
     void showViewer(bool shown);
     void updateViewer();
+    void fillViewer();
     void playSample();
-    void makeStills();
+    void makeStills(int row);
+    bool canSample(int row) const;
+    Sample *openSample(int row);
     void setStatus(Status value);
     void downloadTorrent(const QModelIndex &rowIndex, AddTorrentOption option = AddTorrentOption::Default);
     void addTorrentToSession(const QString &source, AddTorrentOption option = AddTorrentOption::Default);
@@ -276,6 +282,8 @@ private:
     QHash<QString, QList<int>> m_rowsByPage;
     QPointer<Sample> m_stillMaker;
     int m_stillRow = -1;
+    QElapsedTimer m_phoneAsked;             // for this tab, and how much of it
+    int m_phoneRows = 0;
     SettingValue<bool> m_storeViewerShown;
     SettingValue<int> m_storeViewerWidth;
 

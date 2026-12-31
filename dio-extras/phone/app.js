@@ -7,6 +7,7 @@ const I = {
   mag: '<path d="M6 4v7a6 6 0 0 0 12 0V4h-4v7a2 2 0 0 1-4 0V4zM6 8h4M14 8h4"/>', clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4.5l3 1.8"/>', gear: '<path d="M4 7h9m5 0h2M4 17h3m5 0h8"/><circle cx="15.5" cy="7" r="2.3"/><circle cx="9.5" cy="17" r="2.3"/>',
   pause: '<path d="M9 6v12M15 6v12"/>', play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>', more: '<path d="M6 12h.01M12 12h.01M18 12h.01" stroke-width="3"/>', x: '<path d="m7 7 10 10M17 7 7 17"/>', stop: '<rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor"/>',
   look: '<circle cx="11" cy="11" r="5.5"/><path d="m15.5 15.5 4 4"/>', found: '<path d="m5 12.5 4.5 4.5L19 7.5"/>', name: '<path d="m12 4 2.4 5 5.4.7-4 3.8 1 5.4-4.8-2.7-4.8 2.7 1-5.4-4-3.8L9.600 9z" fill="currentColor"/>', no: '<circle cx="12" cy="12" r="7.500"/><path d="M8.500 12h7"/>', next: '<path d="m9.500 6 6 6-6 6"/>',
+  film: '<rect x="3.500" y="6" width="17" height="12" rx="2.500"/><path d="M10.500 9.500v5l4-2.500z" fill="currentColor"/>', note: '<path d="M9.500 17V6.500l8-1.500v10"/><circle cx="7.300" cy="17" r="2.200" fill="currentColor"/><circle cx="15.300" cy="15" r="2.200" fill="currentColor"/>', file: '<path d="M7 4h6.500L18 8.500V20H7zM13.500 4v4.500H18"/>',
 };
 const svg = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n]}</svg>`;
 const ic = (n, label, act, id = "") => `<button class="ic" aria-label="${label}" data-act="${act}" data-id="${id}">${svg(n)}</button>`;
@@ -38,7 +39,7 @@ function patch(a, b) {
   if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName || (a.dataset?.key || "") !== (b.dataset?.key || "")) { a.replaceWith(b.cloneNode(true)); return; }
   if (a.nodeType === 3) { if (a.data !== b.data) a.data = b.data; return; }
   if (a.nodeType !== 1) return;
-  for (const n of [...a.attributes]) if (!b.hasAttribute(n.name) && !(a.nodeName === "IMG" && n.name === "src") && !(/^(DETAILS|DIALOG)$/.test(a.nodeName) && n.name === "open")) a.removeAttribute(n.name);
+  for (const n of [...a.attributes]) if (!b.hasAttribute(n.name) && !(a.nodeName === "IMG" && (n.name === "src" || n.name === "data-bad")) && !(/^(DETAILS|DIALOG)$/.test(a.nodeName) && n.name === "open")) a.removeAttribute(n.name);
   for (const n of [...b.attributes]) if (a.getAttribute(n.name) !== n.value) a.setAttribute(n.name, n.value);
   if (a.nodeName === "INPUT") {
     if (a.type === "checkbox") a.checked = b.hasAttribute("checked"); else if (a !== document.activeElement && a.value !== b.value) a.value = b.value;
@@ -49,7 +50,7 @@ function patch(a, b) {
   for (let i = 0; i < Math.max(x.length, y.length); i++) { if (!x[i]) a.append(y[i].cloneNode(true)); else if (!y[i]) x[i].remove(); else patch(x[i], y[i]); }
   if (a.nodeName === "SELECT") a.value = b.querySelector("[selected]")?.value ?? a.value;
 }
-function put(html) { const n = document.createElement("div"); n.id = "app"; n.innerHTML = html; patch($("#app"), n); const d = $("dialog"); if (d && !d.open) d.showModal(); }
+function put(html) { const n = document.createElement("div"); n.id = "app"; n.innerHTML = html; patch($("#app"), n); const d = $("dialog"); if (d && !d.open) d.showModal(); if (V?.jump) { V.jump = false; slideTo(V.at, true); } }
 
 const picture = (u) => /^https?:/.test(u) && !pic[u] ? `<img class="pic" src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<div class="pic"></div>`;
 const bar = (p, still) => p >= 0 ? `<div class="bar ${still ? "still" : ""}"><i style="transform:scaleX(${Math.min(1, p)})"></i></div>` : "";
@@ -57,13 +58,13 @@ const bar = (p, still) => p >= 0 ? `<div class="bar ${still ? "still" : ""}"><i 
 function draw() {
   if (!paired) return put(pairing());
   if (!S) return put(`<div class="pairing"><img src="/icon.png" alt=""><p>${lost > 2 ? "Your Mac isn't answering. It has to be on, awake and on the same network." : "Connecting to your Mac…"}</p></div>`);
-  if (ONLY) return put(`<header><div class="row"><h1>Sharewright</h1></div></header><main style="padding-bottom:40px">${lostNote()}${torrents()}</main>${menuBox()}`);
+  if (ONLY) return put(`<header ${V ? "inert" : ""}><div class="row"><h1>Sharewright</h1></div></header><main style="padding-bottom:40px" ${V ? "inert" : ""}>${lostNote()}${torrents()}</main>${V ? viewer() : ""}${menuBox()}`);
   const n = S.downloads.filter((d) => d.phase === "working" || d.phase === "saving").length + S.lookups.length;
   const tabs = [["downloads", "Downloads", "down", n], ["nas", "NAS", "nas", 0], ["torrents", "Torrents", "mag", 0], ["history", "History", "clock", 0], ["settings", "Settings", "gear", 0]];
-  put(`<header ${open ? "inert" : ""}><div class="row"><h1>${tabs.find((t) => t[0] === tab)[1] === "Downloads" ? "Mediawright" : tabs.find((t) => t[0] === tab)[1]}</h1><div class="nas"><span class="dot ${S.nasOK ? "on" : ""}"></span>${S.nasOK ? "NAS connected" : S.nasBusy ? "Connecting…" : "NAS not connected"}</div></div></header>
-  <main data-key="${tab}" ${open ? "inert" : ""}>${lostNote()}${{ downloads, nas, torrents, history: past, settings }[tab]()}</main>
-  <nav ${open ? "inert" : ""}>${tabs.map(([k, t, i, c]) => `<button data-act="tab" data-id="${k}" ${k === tab ? 'aria-current="page"' : ""}>${svg(i)}${t}${c ? `<b>${c}</b>` : ""}</button>`).join("")}</nav>
-  ${open ? sheet() : ""}${menuBox()}`);
+  put(`<header ${open || V ? "inert" : ""}><div class="row"><h1>${tabs.find((t) => t[0] === tab)[1] === "Downloads" ? "Mediawright" : tabs.find((t) => t[0] === tab)[1]}</h1><div class="nas"><span class="dot ${S.nasOK ? "on" : ""}"></span>${S.nasOK ? "NAS connected" : S.nasBusy ? "Connecting…" : "NAS not connected"}</div></div></header>
+  <main data-key="${tab}" ${open || V ? "inert" : ""}>${lostNote()}${{ downloads, nas, torrents, history: past, settings }[tab]()}</main>
+  <nav ${open || V ? "inert" : ""}>${tabs.map(([k, t, i, c]) => `<button data-act="tab" data-id="${k}" ${k === tab ? 'aria-current="page"' : ""}>${svg(i)}${t}${c ? `<b>${c}</b>` : ""}</button>`).join("")}</nav>
+  ${open ? sheet() : ""}${V ? viewer() : ""}${menuBox()}`);
 }
 const lostNote = () => lost > 2 ? '<div class="lost">Your Mac stopped answering. It may be asleep, or this phone may be away from home without Tailscale. This picks up again by itself.</div>' : "";
 const menuBox = () => menu ? `<dialog class="veil" data-act="shut" aria-label="Choices"><div>${menu()}</div></dialog>` : "";
@@ -111,7 +112,7 @@ function one() {
     ${L.person ? '<p class="d warn">This site wants to check that you\'re a person. Open the page in Chrome on your Mac, answer it, and press the Mediawright button there.</p>' : ""}
     ${L.refused ? `<p class="d">This page also lists ${L.refused}p, but the site didn't hand it over.</p>` : ""}${L.note ? `<p class="d good">${esc(L.note)}</p>` : ""}${L.before ? `<p class="d good">${esc(L.before)}</p>` : ""}</div>
   ${B.kind === "looking" ? `<div class="card box"><p><span class="spin"></span>${esc(L.searched ? L.comparing || "Searching…" : "Looking for a better version…")}</p>${L.left ? `<p class="d">${esc(L.left)}</p>` : ""}<button class="plain" data-act="look.enough">Stop Here</button></div>` : ""}
-  ${B.kind === "found" ? `<div class="card box"><h3>${B.longer ? "This may be a clip. A longer one was found" : B.sure ? "Better version found" : "Probably the same video, in better quality"}</h3><p class="d">${B.video.height}p on ${esc(B.video.by)}${B.was ? `, instead of ${B.was}p` : ""} · ${esc(B.video.detail)}</p><p class="d">${esc(B.video.title)}</p><div class="pair2"><button class="main" data-act="look.better">Use This One</button><button class="plain" data-act="page" data-id="${esc(B.video.page)}">Open Page</button></div></div>` : ""}
+  ${B.kind === "found" ? `<div class="card box"><h3>${B.longer ? (B.sure ? "This one was cut. Here is the whole video" : "This may be a clip. A longer one was found") : B.sure ? "Better version found. The pictures match" : "Probably the same video, in better quality"}</h3><p class="d">${B.video.height}p on ${esc(B.video.by)}${B.was ? `, instead of ${B.was}p` : ""} · ${esc(B.video.detail)}</p><p class="d">${esc(B.video.title)}</p><div class="pair2"><button class="main" data-act="look.better">Use This One</button><button class="plain" data-act="page" data-id="${esc(B.video.page)}">Open Page</button></div></div>` : ""}
   ${B.kind === "nothing" ? `<p class="d">${esc(L.searched && L.comparing ? L.comparing : "No better version was found.")}</p>` : ""}
   ${stepsBox()}
   ${P && P.show ? `<div class="card box"><p>${esc(P.line)}</p><dl class="facts">${P.facts.map(([k, t]) => `<dt>${esc(k)}</dt><dd>${esc(t)}</dd>`).join("")}</dl>${P.answer ? `<p class="d">${esc(P.answer)}</p>` : ""}<div class="pair2"><button class="plain" data-act="page" data-id="${esc(P.url)}">Open Studio Page</button><button class="plain" data-act="look.studio" ${P.asking || !P.login ? "disabled" : ""}>${P.asking ? '<span class="spin"></span>Asking…' : "Get It With My Login"}</button></div></div>` : ""}
@@ -150,7 +151,7 @@ function many() {
 const state = (i) => i.held ? "held" : i.work === "running" || i.upload === "copying" || i.upload === "verifying" || i.status === "checking" ? "running" : i.upload === "failed" || i.status === "damaged" || i.status === "error" ? "trouble" : i.work === "finished" || i.upload === "done" ? "done" : "waiting";
 function nas() {
   const A = S.items, n = (k) => A.filter((i) => state(i) === k).length, l = A.filter((i) => (nasShow === "all" || state(i) === nasShow) && fits(i.name, nasFind));
-  const off = S.nasOK ? "" : `<div class="card box" style="margin-bottom:14px"><h3 style="font-size:16px">The NAS isn't connected</h3><p>${{ off: "Your Mac can't reach it. Check that the NAS is on and that your Mac is on your home network.", dropped: "The NAS is on, but your Mac lost its connection to it.", stuck: "Your Mac is connected to it, but it stopped answering.", permission: "The NAS is on. Your Mac is probably asking whether Mediawright may open it, which happens after an update. Only you can answer that, on the Mac: unlock it and click Allow." }[S.nasWhy] || "Checking why…"}</p><button class="${S.nasWhy === "permission" ? "plain" : "main wide"}" data-act="nas.connect" ${S.nasBusy ? "disabled" : ""}>${S.nasBusy ? '<span class="spin"></span>Connecting…' : S.nasWhy === "permission" ? "Try Connecting Anyway" : "Connect NAS"}</button></div>`;
+  const off = S.nasOK ? "" : `<div class="card box" style="margin-bottom:14px"><h3 style="font-size:16px">The NAS isn't connected</h3><p>${{ off: "Your Mac can't reach it. Check that the NAS is on and that your Mac is on your home network.", dropped: "The NAS is on, but your Mac lost its connection to it.", stuck: "Your Mac is connected to it, but it stopped answering.", permission: "The NAS is on and connected. Your Mac is asking whether this new version of Mediawright may open it. Only you can answer that, on the Mac: unlock it and click Allow.", denied: "The NAS is on, but your Mac was told not to let Mediawright open it. On the Mac, open System Settings, Privacy & Security, Files & Folders, Mediawright, and turn on Network Volumes.", login: "The NAS is on, but the password saved on your Mac didn't work. On the Mac, choose Connect to NAS in Mediawright and sign in once." }[S.nasWhy] || "Checking why…"}</p>${S.nasWhy === "permission" || S.nasWhy === "denied" ? "" : `<button class="main wide" data-act="nas.connect" ${S.nasBusy ? "disabled" : ""}>${S.nasBusy ? '<span class="spin"></span>Connecting…' : "Connect NAS"}</button>`}</div>`;
   return off + `<div class="card box"><p>${esc(S.busy || (S.paused ? "Paused" : S.lanes || (A.length ? "Nothing is running" : "The list is empty")))}</p><div class="pair2"><button class="plain" data-act="${S.paused ? "nas.resume" : "nas.pause"}">${S.paused ? "Resume All" : "Pause All"}</button>${A.some((i) => i.status === "waiting") && !S.busy ? '<button class="plain" data-act="nas.check">Check</button>' : ""}${S.canCopy ? '<button class="plain" data-act="nas.copy">Copy to NAS</button>' : ""}</div></div>
   ${A.length ? `<section><div class="ask" style="margin-bottom:10px"><input type="search" data-act="nasFind" value="${esc(nasFind)}" placeholder="Filter" aria-label="Filter"><select data-act="nasShow" style="width:auto;flex:none" aria-label="Show">${[["all", "All", A.length], ["running", "Running", n("running")], ["waiting", "Waiting", n("waiting")], ["held", "Paused", n("held")], ["trouble", "Trouble", n("trouble")], ["done", "Done", n("done")]].map(([k, t, c]) => `<option value="${k}" ${k === nasShow ? "selected" : ""}>${t} (${c})</option>`).join("")}</select></div>
   <div class="card list">${l.slice(0, 200).map(item).join("") || '<div class="none">Nothing fits</div>'}</div></section>` : `<div class="none">Add movies on your Mac and they show up here.</div>`}`;
@@ -170,12 +171,69 @@ function torrentList() {
   if (!T.on) return `<div class="card box"><h2 style="font-size:17px">Sharewright isn't answering</h2><p>Open it on your Mac and your torrents show up here by themselves.</p><details><summary>I use the official qBittorrent</summary><div style="display:grid;gap:9px;margin-top:10px"><p>In its Settings, under Web UI, turn on <b>Web User Interface</b>, set the IP address to <b>127.0.0.1</b> and turn on <b>Bypass authentication for clients on localhost</b>.</p><form class="ask" data-act="port"><input type="text" inputmode="numeric" name="text" value="${T.port}" aria-label="Port"><button class="plain">Use This Port</button></form></div></details></div>`;
   return `<form class="ask" data-act="torrent"><input type="text" name="text" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste a magnet link" aria-label="A magnet link or the address of a torrent file"><button class="main">Add</button></form>
   <section style="margin-top:22px"><div class="head"><h2>${T.list.length} torrent${T.list.length === 1 ? "" : "s"}</h2><span class="d">↓ ${size(T.down)}/s · ↑ ${size(T.up)}/s</span></div><div class="links" style="margin-bottom:8px"><button class="link" data-act="tor.pause" data-id="all">Pause All</button><button class="link" data-act="tor.resume" data-id="all">Resume All</button></div>
-  <div class="card list">${T.list.map((t) => { const off = /^(paused|stopped)/.test(t.state), end = t.progress >= 1; return `<div class="item slim" data-key="${t.hash}"><div><div class="t">${esc(t.name)}</div>${end ? "" : bar(t.progress, off)}<div class="d ${/error|missing/i.test(t.state) ? "bad" : end ? "good" : ""}">${[TS[t.state] || t.state, end ? size(t.size) : `${(t.progress * 100).toFixed(1)}% of ${size(t.size)}`, t.dlspeed > 1000 ? size(t.dlspeed) + "/s" : "", off || end ? "" : eta(t.eta), off || end ? "" : `${t.num_seeds} sources`].filter(Boolean).join(" · ")}</div>${t.nas ? `<div class="d ${/needs you/.test(t.nas) ? "bad" : ""}">${esc(t.nas)}</div>` : end && T.nas && !ONLY && !/missing/i.test(t.state) ? `<button class="plain" style="margin-top:9px" data-act="toNAS" data-id="${t.hash}">Send to NAS</button>` : ""}</div><div class="acts">${ic(off ? "play" : "pause", off ? "Resume" : "Pause", off ? "tor.resume" : "tor.pause", t.hash)}${ic("more", "More", "torMenu", t.hash)}</div></div>`; }).join("") || '<div class="none">No torrents</div>'}</div></section>`;
+  <div class="card list">${T.list.map((t) => { const off = /^(paused|stopped)/.test(t.state), end = t.progress >= 1; return `<div class="item ${t.pics ? "" : "slim"}" data-key="${t.hash}">${t.pics ? shot("t", t.hash, t) : ""}<div><div class="t">${esc(t.name)}</div>${end ? "" : bar(t.progress, off)}<div class="d ${/error|missing/i.test(t.state) ? "bad" : end ? "good" : ""}">${[TS[t.state] || t.state, end ? size(t.size) : `${(t.progress * 100).toFixed(1)}% of ${size(t.size)}`, t.dlspeed > 1000 ? size(t.dlspeed) + "/s" : "", off || end ? "" : eta(t.eta), off || end ? "" : `${t.num_seeds} sources`].filter(Boolean).join(" · ")}</div>${t.nas ? `<div class="d ${/needs you/.test(t.nas) ? "bad" : ""}">${esc(t.nas)}</div>` : end && T.nas && !ONLY && !/missing/i.test(t.state) ? `<button class="plain" style="margin-top:9px" data-act="toNAS" data-id="${t.hash}">Send to NAS</button>` : ""}</div><div class="acts">${ic(off ? "play" : "pause", off ? "Resume" : "Pause", off ? "tor.resume" : "tor.pause", t.hash)}${ic("more", "More", "torMenu", t.hash)}</div></div>`; }).join("") || '<div class="none">No torrents</div>'}</div></section>`;
+}
+
+// ---- Pictures of a torrent, and a sample of it before (or while) it's downloaded
+
+let V = null, tries = {};
+const clock = (s) => { s = Math.max(0, Math.floor(s || 0)); const m = Math.floor(s / 60), two = (n) => String(n).padStart(2, "0"); return (m >= 60 ? Math.floor(m / 60) + ":" + two(m % 60) : m) + ":" + two(s % 60); };
+const mark = (t) => svg(t.music ? "note" : t.play ? "film" : "file"), turning = '<span class="spin"></span>';
+const shot = (from, id, t) => `<button class="shot ${t.music ? "square" : ""}" data-act="view" data-id="${from}${id}" aria-label="${t.pics.length > 1 ? t.pics.length + " pictures" : t.pics.length ? "Picture" : "No pictures yet"}: ${esc(t.name)}">${t.pics.length ? `<img src="/api/pic/${t.pics[0]}/s" alt="" loading="lazy">${t.pics.length > 1 ? `<b>${t.pics.length}</b>` : ""}` : t.looking || t.making ? turning : mark(t)}</button>`;
+const rowOf = (row) => R?.rows.find((x) => x.row === +row) || (V?.from === "s" && V.id === +row ? V.last : null);
+const shown = () => (V.from === "s" ? R?.rows.find((x) => x.row === V.id && x.name === V.name) : T?.list?.find((x) => x.hash === V.id)) || V.last;
+const good = (t) => t.quality.filter((q) => q !== "SDR");
+const about = (t) => V.from === "s" ? [[t.size, t.seeds < 0 ? "" : `${t.seeds} seeder${t.seeds === 1 ? "" : "s"}`, t.site].filter(Boolean).join(" · "), good(t).join(" · ")] : [`${size(t.size)} · ${TS[t.state] || t.state}${t.progress < 1 ? `, ${(t.progress * 100).toFixed(1)}%` : ""}`, ""];
+function viewer() {
+  const t = V.last = shown(), P = t.pics || [], X = V.sample, mine = V.from === "s", [line, more] = about(t), live = X && !X.why, film = live && X.video && X.src, wait = live && X.state === "loading";
+  // the same picture stays in view when others arrive before it
+  if (V.pic && P[V.at] !== V.pic && P.includes(V.pic)) { V.at = P.indexOf(V.pic); V.jump = true; }
+  V.at = Math.max(0, Math.min(V.at, P.length - 1)); V.pic = P[V.at];
+  const note = X ? X.why || (wait ? X.text : X.over ? `That was the sample.${X.length > 12 ? " Move the slider for another part of it." : ""}` : "") : t.looking ? "Reading its page…" : t.making || t.hint || (P.length ? "" : mine ? "There are no pictures of it." : t.play ? "No pictures yet. They're taken from the video as soon as enough of it is there." : "There are no pictures of it.");
+  return `<section class="sheet view" aria-roledescription="carousel" aria-label="Pictures of ${esc(t.name)}"><div class="top"><button class="link" data-act="viewEnd">Close</button><span class="d" aria-live="polite">${P.length > 1 && !film ? `${V.at + 1} of ${P.length}` : ""}</span></div>
+  <div class="stage ${t.music ? "square" : ""}">${P.length ? `<div class="swipe" data-key="swipe" tabindex="0" role="group" aria-label="Pictures" ${film ? "inert" : ""}>${P.map((p, i) => `<div data-key="${p}" role="group" aria-roledescription="slide" aria-label="${i + 1} of ${P.length}" style="background-image:url(/api/pic/${p}/s)"><img src="/api/pic/${p}/b" alt="" loading="lazy"></div>`).join("")}</div>` : `<div class="empty" data-key="empty">${mark(t)}</div>`}<video data-key="clip" playsinline controls ${film ? `src="${X.src}"` : "hidden"}></video><div class="wait" ${wait ? "" : "hidden"}>${turning}</div></div>
+  <div class="body"><audio data-key="sound" controls ${live && !X.video && X.src ? `src="${X.src}"` : "hidden"}></audio>
+  ${note ? `<p class="d ${X?.why ? "bad" : ""}" role="status">${!X && (t.looking || t.making) ? turning : ""}${esc(note)}</p>` : ""}
+  ${X && X.length > 12 ? `<label class="spot"><input type="range" data-act="spot" min="0" max="${Math.floor(X.length - 6)}" step="1" value="${Math.floor(X.drag ?? X.at)}" aria-label="Part to play"><span class="d">From ${clock(X.drag ?? X.at)} of ${clock(X.length)}</span></label>` : ""}
+  ${X?.files?.length > 1 ? `<select data-act="clipFile" aria-label="Which file">${opts(X.files, X.file)}</select>` : ""}
+  ${!live && P.length > 1 ? `<div class="thumbs" data-key="thumbs">${P.map((p, i) => `<button data-key="${p}" data-act="viewAt" data-id="${i}" ${i === V.at ? 'aria-current="true"' : ""} aria-label="Picture ${i + 1}"><img src="/api/pic/${p}/s" alt="" loading="lazy"></button>`).join("")}</div>` : ""}
+  <div><h2 style="font-size:18px;line-height:1.3">${esc(t.name)}</h2><p class="d" style="margin-top:4px">${esc(line)}</p>${more ? `<p class="d">${esc(more)}</p>` : ""}${t.warning ? `<p class="d warn">${esc(t.warning.replace(/\n/g, ". "))}</p>` : ""}${mine && t.added && !/^add(ed|ing)$/.test(t.added) ? `<p class="d bad">${esc(t.added)}</p>` : ""}</div>
+  <div class="pair2">${mine ? (t.added === "added" ? '<span class="d good" style="padding:12px 0">Added to your downloads</span>' : `<button class="main" data-act="fetch" data-id="${V.id}" ${t.added === "adding" ? "disabled" : ""}>Download</button>`) : ""}${t.play ? live ? '<button class="plain" data-act="sampleEnd">Stop the Sample</button>' : `<button class="plain" data-act="sample">${X ? "Try the Sample Again" : "Play a Sample"}</button>` : ""}
+  ${mine && !live && t.page && (t.asks || !P.length) ? `<button class="plain" data-act="rowLook" data-id="${V.id}" ${t.looking ? "disabled" : ""}>Look Up Details</button>` : ""}${mine && !live && t.play && !t.music && P.length < 3 ? `<button class="plain" data-act="rowStills" data-id="${V.id}" ${t.making ? "disabled" : ""}>Get Stills From the File</button>` : ""}${mine && t.page ? `<button class="plain" data-act="page" data-id="${esc(t.page)}">Open Page</button>` : ""}</div></div></section>`;
+}
+// far away it's there at once, next to it it slides over
+function slideTo(i, now) {
+  const e = $(".swipe"), slide = !now && Math.abs(i - V.at) < 3 && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (!e || !e.children[i]) return;
+  V.at = i; V.pic = (V.last.pics || [])[i]; V.going = i;
+  e.scrollTo({ left: i * e.clientWidth, behavior: slide ? "smooth" : "instant" });
+  clearTimeout(V.settle); V.settle = setTimeout(() => { if (V) V.going = null; }, slide ? 700 : 60);
+  follow(now);
+}
+function follow(now) { const b = $(".thumbs"), on = b?.children[V.at]; if (on) b.scrollTo({ left: on.offsetLeft - (b.clientWidth - on.offsetWidth) / 2, behavior: now ? "instant" : "smooth" }); }
+// the phone only lets a player start by itself after a tap on the page has started it once
+const players = () => ["video", "audio"].map($).filter(Boolean), wake = () => players().forEach((e) => e.play().catch(() => {}));
+function begin() { const X = V?.sample; X.src = `/api/clip/${X.key}/${X.turn}/index.m3u8`; draw(); $(X.video ? "video" : "audio")?.play().catch(() => {}); }
+function told(X, r, mine) {
+  if (V?.sample !== X || !mine && r.turn < X.turn) return;
+  if (r.gone) return Object.assign(X, { why: r.why, state: "failed" });
+  if (!r.ok) return Object.assign(X, { why: r.why || "Your Mac didn't answer" });
+  const was = X.state, turn = X.turn;
+  Object.assign(X, r, { why: r.state === "failed" ? r.text : "" });
+  if (r.state === "ready" && (was !== "ready" || r.turn !== turn)) begin();
+}
+async function sampleFrom(at, file) {
+  const X = V.sample;
+  Object.assign(X, { state: "loading", text: "Loading…", over: false, why: "", at: Math.max(0, at), drag: undefined, turn: X.turn + 1 });       // answers about the part before don't count any more
+  wake(); players().forEach((e) => e.pause()); draw();
+  const r = await api("sample", { do: "play", key: X.key, at, ...(file === undefined ? {} : { file }) }).catch(() => ({}));
+  if (r.gone && V?.sample === X) { V.sample = null; return does.sample(); }
+  told(X, r, true); draw(); tick(true);
 }
 
 // ---- Searching for a torrent, on Sharewright's own search. A search made here is a tab there, with the same filters.
 
-let finding = false, Q = null, F = null, R = null, D = null, more = 50, showF = false, rules = [], anyRule = false, beat = 0, ruleN = 0;
+let finding = false, Q = null, F = null, R = null, D = null, more = 50, showF = false, rules = [], anyRule = false, beat = 0, ruleN = 0, fresh = 0, picsN = 0;
 const ask = async (what, body = {}) => { try { const r = await api("search", { do: what, ...body }); if (!r.ok && !r.gone) say(r.why || "That didn't work"); return r; } catch { say("Your Mac didn't answer"); return {}; } };
 // a rule is "field|condition|size unit|value", as Sharewright keeps it
 const ruleOf = (t) => { const p = t.split("|"); return { n: ++ruleN, f: +p[0], o: +p[1], u: +p[2], v: p.slice(3).join("|") }; };
@@ -211,8 +269,8 @@ function results() {
   ${showF ? `<div class="card box" style="margin-top:10px">${rulesBox()}${sendBox()}${R.columns.filter((c) => c.values.length > 1 || c.values.some((v) => v[2])).map((c) => `<details data-key="c${c.id}"><summary>${esc(c.name)}${c.values.some((v) => v[2]) ? `: ${esc(c.values.filter((v) => v[2]).map((v) => v[0] || "blank").join(", "))}` : ""}</summary>${c.values.map(([v, n, on]) => `<label class="tick" data-key="${esc(v)}" style="padding:9px 0"><input type="checkbox" data-act="value" data-id="${c.id}" data-v="${esc(v)}" ${on ? "checked" : ""}><span>${esc(v || "Blank")} <span class="d">${n}</span></span></label>`).join("")}</details>`).join("")}
     <select data-act="sort2" aria-label="Then sort by">${opts([["", "Then sort by"], ...ways.filter((w) => w[0].split(":")[0] !== at(S1).split(":")[0])], at(S2))}</select>
     <label class="tick" style="padding:4px 0"><input type="checkbox" data-act="names" ${R.names ? "checked" : ""}><span>Only names with every word I typed</span></label></div>` : ""}
-  <div class="card list" style="margin-top:12px">${R.rows.map((t) => `<div class="item slim" data-key="${t.row}"><div><div class="t">${esc(t.name)}</div>${t.quality.length ? `<div class="d" style="color:var(--ink)">${esc(t.quality.join(" · "))}</div>` : ""}<div class="d">${esc([t.size, `${t.seeds < 0 ? "?" : t.seeds} seeder${t.seeds === 1 ? "" : "s"}`, t.site, ago(t.date)].filter(Boolean).join(" · "))}</div>${t.have ? `<div class="d good">${esc(t.have)}</div>` : ""}${t.warning ? `<div class="d warn">${esc(t.warning.replace(/\n/g, ". "))}</div>` : ""}${t.added && !/^add(ed|ing)$/.test(t.added) ? `<div class="d bad">${esc(t.added)}</div>` : ""}</div>
-    <div class="acts" style="margin:0;flex-direction:column;align-items:center">${t.added === "added" ? '<span class="d good" style="padding:11px 0">Added</span>' : t.added === "adding" ? '<span style="padding:11px 0"><span class="spin"></span></span>' : ic("down", "Download " + esc(t.name), "fetch", t.row)}${t.page ? `<button class="link" style="font-size:14px;margin:0" data-act="page" data-id="${esc(t.page)}">Page</button>` : ""}</div></div>`).join("") || `<div class="none">${R.busy ? "Results show up here as the sites answer" : R.total ? "Nothing fits your filters" : "Nothing was found"}</div>`}</div>
+  <div class="card list" style="margin-top:12px">${R.rows.map((t) => `<div class="item ${t.pics ? "" : "slim"}" data-key="${t.row}">${t.pics ? shot("s", t.row, t) : ""}<div><div class="t">${esc(t.name)}</div>${good(t).length ? `<div class="d" style="color:var(--ink)">${esc(good(t).join(" · "))}</div>` : ""}<div class="d">${esc([t.size, `${t.seeds < 0 ? "?" : t.seeds} seeder${t.seeds === 1 ? "" : "s"}`, t.site, ago(t.date)].filter(Boolean).join(" · "))}</div>${t.have ? `<div class="d good">${esc(t.have)}</div>` : ""}${t.warning ? `<div class="d warn">${esc(t.warning.replace(/\n/g, ". "))}</div>` : ""}${t.added && !/^add(ed|ing)$/.test(t.added) ? `<div class="d bad">${esc(t.added)}</div>` : ""}</div>
+    <div class="acts" style="margin:0;flex-direction:column;align-items:center">${t.added === "added" ? '<span class="d good" style="padding:11px 0">Added</span>' : t.added === "adding" ? '<span style="padding:11px 0"><span class="spin"></span></span>' : ic("down", "Download " + esc(t.name), "fetch", t.row)}${t.pics ? ic("more", "More", "rowMenu", t.row) : t.page ? `<button class="link" style="font-size:14px;margin:0" data-act="page" data-id="${esc(t.page)}">Page</button>` : ""}</div></div>`).join("") || `<div class="none">${R.busy ? "Results show up here as the sites answer" : R.total ? "Nothing fits your filters" : "Nothing was found"}</div>`}</div>
   ${R.shown > R.rows.length ? '<p style="height:12px"></p><button class="plain" style="width:100%" data-act="moreFind">Show More</button>' : ""}</div>`;
 }
 async function sendRules() { if (F) { await ask("filter", { id: F, rows: texts(rules), all: !anyRule }); tick(true); } }
@@ -222,10 +280,10 @@ async function readSearch(now) {
     const q = await api("search", { do: "home" });
     if (q.ok) { Q = q; if (!D) { D = { text: "", category: "all", sites: null, send: q.send }; rules = q.rows.map(ruleOf); anyRule = !q.all; } }
   }
-  if (F && (now || !R || R.busy || R.rows.some((x) => x.added === "adding") || ++beat % 4 === 0)) {
+  if (F && (now || !R || R.busy || Date.now() - fresh < 9000 || R.rows.some((x) => x.added === "adding" || x.looking || x.making) || ++beat % 4 === 0)) {
     const id = F, t = await api("search", { do: "tab", id, limit: more });
     if (id !== F) return;
-    if (t.ok) { if (!R) { D.home ||= [rules, anyRule]; rules = t.filters.map(ruleOf); anyRule = !t.all; } R = t; } else if (t.gone) does.findBack();
+    if (t.ok) { if (!R) { D.home ||= [rules, anyRule]; rules = t.filters.map(ruleOf); anyRule = !t.all; } R = t; const n = t.rows.reduce((n, x) => n + (x.pics?.length || 0), t.busy ? -1 : 0); if (n !== picsN) { picsN = n; fresh = Date.now(); } } else if (t.gone) does.findBack();
   }
 }
 
@@ -266,7 +324,25 @@ const does = {
   async findAgain() { await ask("again", { id: F, send: D.send }); tick(true); },
   showF() { showF = !showF; draw(); },
   moreFind() { more += 100; tick(true); },
-  async fetch(row) { const t = R.rows.find((x) => x.row === +row); t.added = "adding"; draw(); const r = await ask("get", { id: F, row: +row, name: t.name }); if (r.ok) say("Downloading on your Mac"); tick(true); },
+  async fetch(row) { const t = rowOf(row); if (!t) return; t.added = "adding"; draw(); const r = await ask("get", { id: F, row: +row, name: t.name }); if (r.ok) say("Downloading on your Mac"); else t.added = ""; tick(true); },
+  rowMenu(row) { const t = rowOf(row); menu = pick(t.name, [t.play && ["Play a Sample", "rowSample", row], t.pics.length && ["Look at the Pictures", "view", "s" + row], t.page && ["Look Up Details", "rowLook", row], t.play && !t.music && ["Get Stills From the File", "rowStills", row], t.page && ["Open Page", "page", t.page]]); draw(); },
+  view(id) { menu = null; const from = id[0], key = from === "s" ? +id.slice(1) : id.slice(1), t = from === "s" ? rowOf(key) : T.list.find((x) => x.hash === key); if (!t) return draw(); V = { from, id: key, name: t.name, at: 0, last: t, sample: null, beat: 0, jump: true }; draw(); $(".view").scrollTo(0, 0); $(".view .link").focus({ preventScroll: true }); },
+  viewAt(i) { slideTo(+i); draw(); },
+  viewEnd() { does.sampleEnd(); const id = V.from + V.id; V = null; draw(); $(`[data-act=view][data-id="${id}"]`)?.focus({ preventScroll: true }); },
+  rowSample(row) { does.view("s" + row); does.sample(); },
+  torSample(hash) { does.view("t" + hash); does.sample(); },
+  async sample() {
+    if (V.sample?.key) api("sample", { do: "stop", key: V.sample.key }).catch(() => {});
+    const X = V.sample = { state: "loading", text: "Getting the torrent…", turn: 1, at: 0, length: 0, video: !V.last.music };
+    draw(); wake();
+    const r = await (V.from === "s" ? api("search", { do: "sample", id: F, row: V.id, name: V.name }) : api("sample", { do: "start", hash: V.id })).catch(() => ({}));
+    if (V?.sample !== X) { if (r.key) api("sample", { do: "stop", key: r.key }).catch(() => {}); return; }
+    if (r.ok) X.key = r.key; else X.why = r.why || "Your Mac didn't answer";
+    draw(); tick(true);
+  },
+  sampleEnd() { const X = V?.sample; if (!X) return; V.sample = null; if (X.key) api("sample", { do: "stop", key: X.key }).catch(() => {}); players().forEach((e) => e.pause()); V.jump = true; draw(); players().forEach((e) => e.load()); },
+  async rowLook(row) { menu = null; const t = rowOf(row); if (!t) return draw(); t.looking = true; draw(); const r = await ask("look", { id: F, row: +row, name: t.name }); if (r.ok) say("Your Mac is reading its page"); else t.looking = false; tick(true); },
+  async rowStills(row) { menu = null; const t = rowOf(row); if (!t) return draw(); t.making = "Getting the torrent…"; if (!V) does.view("s" + row); draw(); const r = await ask("stills", { id: F, row: +row, name: t.name }); if (!r.ok) t.making = ""; tick(true); },
   tab(id) { tab = id; menu = null; scrollTo(0, 0); if (id === "history") H = null; draw(); tick(true); },
   look(id) { open = id; L = null; lookHash = ""; filter = ""; steps = false; typing = {}; draw(); tick(true); },
   back() { open = null; draw(); },
@@ -278,7 +354,7 @@ const does = {
   itemMenu(id) { const i = byId(S.items, id); menu = pick(i.name, [["Process Again", "item.again", id], ["Check Again", "item.recheck", id], ["Set Name", "nameIt", id], ["Move to Top", "item.top", id], ["Move to Bottom", "item.bottom", id], i.from && ["Download Again", "item.download", id], ["Remove from List", "item.remove", id, true]]); draw(); },
   nameIt(id) { const i = byId(S.items, id); menu = () => `<h3>${esc(i.name)}</h3><form class="pad" data-act="name" data-id="${id}"><p>Type the title and year, like Klaus (2019). For an episode, the show's name and year.</p><input type="text" name="text" aria-label="Name"><button class="main wide">Try This Name</button></form>`; draw(); $(".veil input")?.focus(); },
   toNAS(id) { const t = T.list.find((x) => x.hash === id); menu = () => `<h3>${esc(t.name)}</h3><div class="pad"><p>Mediawright checks it, finishes it and copies it to the NAS. When every video in it is confirmed there, the torrent and all its files are deleted from your Mac.</p><button class="main wide" data-act="tor.nas" data-id="${id}">Send to NAS</button></div><div class="menu"><button data-act="shut">Cancel</button></div>`; draw(); },
-  torMenu(id) { const t = T.list.find((x) => x.hash === id); menu = pick(t.name, [["Move to Top", "tor.top", id], ["Check Files", "tor.recheck", id], ["Remove, Keep the Files", "tor.remove", id, true]]); draw(); },
+  torMenu(id) { const t = T.list.find((x) => x.hash === id); menu = pick(t.name, [t.play && ["Play a Sample", "torSample", id], t.pics?.length && ["Look at the Pictures", "view", "t" + id], ["Move to Top", "tor.top", id], ["Check Files", "tor.recheck", id], ["Remove, Keep the Files", "tor.remove", id, true]]); draw(); },
   pastMenu(id) { const e = byId(H, id); menu = pick(e.title, [e.from && ["Open Page", "page", e.from], e.from && ["Download Again", "history.again", id], ["Remove from History", "history.remove", id, true]]); draw(); },
   clearMenu() { menu = pick("Clear what was added in the", ["Last Hour", "Last 24 Hours", "Last 7 Days", "Last 30 Days", "Last Year", "All Time"].map((t) => [t, "clear", t, true])); draw(); },
   async clear(t) { menu = null; await act("history.clear", { text: t }, "Cleared"); H = null; tick(true); },
@@ -329,11 +405,14 @@ document.addEventListener("input", (e) => {
   if (a === "findText") D.text = b.value;
   if (a === "ruleV") { const x = rules.find((x) => x.n === +b.dataset.id); if (x) x.v = kind(x) === "number" || inDays(x) && kind(x) === "date" ? b.value.replace(",", ".").replace(/[^0-9.]/g, "") : b.value; }
   if (a === "nasFind") { nasFind = b.value; draw(); }
+  if (a === "spot") { V.sample.drag = +b.value; draw(); }
   if (a === "field") { typing[b.dataset.id] = b.value; pendingField = [b.dataset.id, b.value]; }
 });
 document.addEventListener("change", (e) => {
   const b = e.target, a = b.dataset?.act;
   if (a === "field") flush();
+  if (a === "spot") { b.blur(); sampleFrom(+b.value); }
+  if (a === "clipFile") { b.blur(); sampleFrom(-1, +b.value); }
   if (/^rule/.test(a || "")) {
     const x = rules.find((x) => x.n === +b.dataset.id);
     if (a === "ruleAll") anyRule = !b.value;
@@ -357,7 +436,34 @@ document.addEventListener("change", (e) => {
   if (a === "better") act("set.findBetter", { on: b.checked });
   if (a === "login") act("set.login", { text: b.checked ? "auto" : "" });
 });
-document.addEventListener("error", (e) => { if (e.target.nodeName === "IMG" && e.target.src) { pic[e.target.getAttribute("src")] = 1; draw(); } }, true);
+let frame = 0;
+document.addEventListener("scroll", (e) => {
+  const s = e.target;
+  if (frame || !V || V.going != null || !s.classList?.contains("swipe")) return;
+  frame = requestAnimationFrame(() => {
+    frame = 0;
+    const i = s.clientWidth ? Math.round(s.scrollLeft / s.clientWidth) : -1;
+    if (!V || V.going != null || i < 0 || i === V.at) return;
+    V.at = i; V.pic = (V.last.pics || [])[i]; draw(); follow();
+  });
+}, true);
+addEventListener("resize", () => { if (V) { V.jump = true; draw(); } });
+for (const on of ["ended", "playing", "error"]) document.addEventListener(on, (e) => {
+  const X = V?.sample, el = e.target;
+  if (!X?.src || !/^(VIDEO|AUDIO)$/.test(el.nodeName) || el.getAttribute("src") !== X.src || X.state !== "ready") return;
+  if (on === "error") X.why = "Your phone couldn't play this sample"; else X.over = on === "ended";
+  draw();
+}, true);
+document.addEventListener("keydown", (e) => { if (!V || menu || /^(INPUT|SELECT|VIDEO|AUDIO)$/.test(e.target.nodeName)) return; const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (by && !V.sample) { e.preventDefault(); does.viewAt(V.at + by); } if (e.key === "Escape") does.viewEnd(); });
+document.addEventListener("load", (e) => { if (e.target.nodeName === "IMG") e.target.removeAttribute("data-bad"); }, true);
+document.addEventListener("error", (e) => {
+  const i = e.target, u = i.nodeName === "IMG" && i.getAttribute("src");
+  if (!u || !u.startsWith("/api/pic/")) return;
+  // it may still be on its way to your Mac
+  i.setAttribute("data-bad", ""); const n = tries[u] = (tries[u] || 0) + 1;
+  if (n < 7) setTimeout(() => { if (i.isConnected && i.getAttribute("src") === u) i.src = u; }, 900 * n);
+}, true);
+document.addEventListener("error", (e) => { if (e.target.nodeName === "IMG" && e.target.src && !e.target.getAttribute("src").startsWith("/api/pic/")) { pic[e.target.getAttribute("src")] = 1; draw(); } }, true);
 
 async function pairWith(code) {
   code = code.replace(/\D/g, "");
@@ -382,13 +488,15 @@ async function tick(now) {
         if (id === open) { if (l.d) { L = l.d; lookHash = l.h; for (const f of L.fields) if (typing[f.k] === f.v) delete typing[f.k]; } else if (!l.same) { open = null; L = null; } }
       }
       if (tab === "torrents") { if (!finding || !T || beat % 3 === 0) { const t = await api("torrents"); if ("on" in t) T = t; } if (finding && T?.search && paired) await readSearch(now); }
+      const X = V?.sample;
+      if (X?.key && !X.why && (X.state === "loading" || ++V.beat % 5 === 0)) told(X, await api("sample", { do: "state", key: X.key }));
       if (tab === "history" && !H) H = (await api("history")).entries || [];
       lost = 0;
     } catch { lost++; }
     going = false;
     draw();
   }
-  timer = setTimeout(() => tick(), again ? (again = false, 60) : open ? 1000 : lost ? 3000 : 1600);
+  timer = setTimeout(() => tick(), again ? (again = false, 60) : V?.sample?.state === "loading" ? 700 : open ? 1000 : lost ? 3000 : 1600);
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(true); });
 const code = location.hash.slice(1);

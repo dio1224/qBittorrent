@@ -433,7 +433,7 @@ void Pictures::handleAnswer(const QJsonObject &answer)
         }
         else if (answer.contains(u"later"))
         {
-            info.state = Page::Unknown;
+            info.state = (++info.rests < 5) ? Page::Unknown : Page::Failed;
             m_resting[QUrl(page).host()] = now + (answer[u"later"].toInt(60) * 1000);
         }
         else

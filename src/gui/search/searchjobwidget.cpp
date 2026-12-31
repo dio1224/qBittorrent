@@ -76,6 +76,7 @@
 #include "gui/desktopintegration.h"
 #include "gui/interfaces/iguiapplication.h"
 #include "gui/lineedit.h"
+#include "gui/pictures/phonepictures.h"
 #include "gui/pictures/picturelist.h"
 #include "gui/pictures/picturepane.h"
 #include "gui/pictures/picturerow.h"
@@ -1160,7 +1161,7 @@ void SearchJobWidget::contextMenuEvent(QContextMenuEvent *event)
     sampleAction->setToolTip(tr("Loads and plays up to a minute of it, without downloading the rest"));
     sampleAction->setEnabled(canPlay);
     QAction *stillsAction = menu->addAction(UIThemeManager::instance()->getIcon(u"view-preview"_s), tr("Get stills from the file")
-        , this, &SearchJobWidget::makeStills);
+        , this, [this] { makeStills(currentRow()); });
     stillsAction->setToolTip(tr("Loads just enough of the video for six pictures of it"));
     stillsAction->setEnabled(canPlay && !m_stillMaker);
     menu->setToolTipsVisible(true);
@@ -1682,14 +1683,21 @@ void SearchJobWidget::updateQualityColumns(const int row)
 
 void SearchJobWidget::lookUpDetails()
 {
+    QList<int> rows;
+    for (const QModelIndex &proxyIndex : m_ui->resultsBrowser->selectionModel()->selectedRows())
+        rows.append(m_proxyModel->mapToSource(proxyIndex).row());
+    lookUpRows(rows);
+}
+
+void SearchJobWidget::lookUpRows(const QList<int> &rows)
+{
     if (m_detailsProcess)
         return;
 
     m_detailsRows.clear();
     QStringList urls;
-    for (const QModelIndex &proxyIndex : m_ui->resultsBrowser->selectionModel()->selectedRows())
+    for (const int sourceRow : rows)
     {
-        const int sourceRow = m_proxyModel->mapToSource(proxyIndex).row();
         const QString url = m_searchListModel->index(sourceRow, SearchSortModel::DESC_LINK).data(SearchSortModel::UnderlyingDataRole).toString();
         if (!url.startsWith(u"http", Qt::CaseInsensitive))
             continue;
@@ -2063,8 +2071,13 @@ QStringList SearchJobWidget::plugins() const
     return m_askedPlugins;
 }
 
-QJsonObject SearchJobWidget::phoneState(const int limit) const
+QJsonObject SearchJobWidget::phoneState(const int limit)
 {
+    // the phone looks at this tab, whether or not it's open here
+    m_phoneAsked.start();
+    m_phoneRows = limit;
+    readPagesSoon();
+
     static const QList<int> valueColumns
     {
         SearchSortModel::RESOLUTION, SearchSortModel::HDR_FORMAT, SearchSortModel::SOURCE, SearchSortModel::AUDIO,
@@ -2086,8 +2099,18 @@ QJsonObject SearchJobWidget::phoneState(const int limit) const
             if (const QString text = cell(column).toString(); !text.isEmpty())
                 quality.append(text);
         }
+        const int sourceRow = m_proxyModel->mapToSource(m_proxyModel->index(i, 0)).row();
+        const QStringList pages = m_rowInfo.at(sourceRow).pages;
+        const bool isAsking = std::ranges::any_of(pages, [](const QString &p) { return Pictures::instance()->pageState(p) == Pictures::Page::Asks; });
         rows.append(QJsonObject {
-            {u"row"_s, m_proxyModel->mapToSource(m_proxyModel->index(i, 0)).row()},
+            {u"row"_s, sourceRow},
+            {u"pics"_s, PhonePictures::instance()->list(picturesOf(sourceRow))},
+            {u"asks"_s, isAsking},
+            {u"looking"_s, (m_detailsProcess && m_detailsRows.contains(page))},
+            {u"making"_s, ((m_stillMaker && (m_stillRow == sourceRow)) ? m_stillMaker->message() : QString())},
+            {u"hint"_s, pictureHint(sourceRow)},
+            {u"play"_s, canSample(sourceRow)},
+            {u"music"_s, (PictureRow::kindOf(cell(SearchSortModel::NAME).toString()) == PictureRow::Kind::Music)},
             {u"name"_s, cell(SearchSortModel::NAME).toString()},
             {u"size"_s, cell(SearchSortModel::SIZE).toString()},
             {u"seeds"_s, cell(SearchSortModel::SEEDS, SearchSortModel::UnderlyingDataRole).toInt()},
@@ -2218,11 +2241,37 @@ QJsonObject SearchJobWidget::phoneAct(const QString &what, const QJsonObject &re
         retryFailedSites();
         return done();
     }
+    // the list may have been read again since the phone saw it, so the name has to fit too
+    const QModelIndex index = m_searchListModel->index(request[u"row"_s].toInt(-1), SearchSortModel::NAME);
+    const bool isThere = index.isValid() && (index.data().toString() == request[u"name"_s].toString());
+    if ((what == u"look") || (what == u"stills") || (what == u"sample"))
+    {
+        if (!isThere)
+            return no(tr("The results changed. Try again"));
+        if (what == u"look")
+        {
+            if (m_detailsProcess)
+                return no(tr("Other pages are still being read. Try again in a moment"));
+            lookUpRows({index.row()});
+            return m_detailsProcess ? done() : no(tr("This site has no page to read"));
+        }
+        if (!Sample::isPossible())
+            return no(tr("Samples need ffmpeg on your computer"));
+        if (what == u"stills")
+        {
+            if (m_stillMaker)
+                return no(tr("Stills of another one are still being made. Try again in a moment"));
+            makeStills(index.row());
+            return done();
+        }
+        Sample *sample = openSample(index.row());
+        sample->setForPhone(true);
+        sample->play();
+        return PhonePictures::instance()->keep(sample);
+    }
     if (what == u"get")
     {
-        // the list may have been read again since the phone saw it, so the name has to fit too
-        const QModelIndex index = m_searchListModel->index(request[u"row"_s].toInt(-1), SearchSortModel::NAME);
-        if (!index.isValid() || (index.data().toString() != request[u"name"_s].toString()))
+        if (!isThere)
             return no(tr("The results changed. Try again"));
         const QString link = index.siblingAtColumn(SearchSortModel::DL_LINK).data().toString();
         const QString engine = index.siblingAtColumn(SearchSortModel::ENGINE_NAME).data(SearchSortModel::UnderlyingDataRole).toString();
@@ -2364,7 +2413,7 @@ void SearchJobWidget::createPictures()
 
     connect(m_viewer, &PicturePane::currentChanged, m_pictureList, &PictureList::setCurrent);
     connect(m_viewer, &PicturePane::sampleRequested, this, &SearchJobWidget::playSample);
-    connect(m_viewer, &PicturePane::stillsRequested, this, &SearchJobWidget::makeStills);
+    connect(m_viewer, &PicturePane::stillsRequested, this, [this] { makeStills(currentRow()); });
     connect(m_viewer, &PicturePane::lookUpRequested, this, &SearchJobWidget::lookUpDetails);
     connect(m_viewer, &PicturePane::downloadRequested, this, [this] { downloadTorrent(m_ui->resultsBrowser->currentIndex()); });
     connect(m_viewer, &PicturePane::pageRequested, this, [this]
@@ -2473,6 +2522,8 @@ QString SearchJobWidget::pictureHint(const int row) const
 {
     if ((row < 0) || (row >= m_rowInfo.size()) || !picturesOf(row).isEmpty())
         return {};
+    if (const QString trouble = m_rowInfo.at(row).stillsTrouble; !trouble.isEmpty())
+        return trouble;
     bool isAsking = false;
     bool isComing = false;
     bool hasPage = false;
@@ -2503,10 +2554,11 @@ void SearchJobWidget::readPagesSoon()
 // What's on screen first, then what comes next, then the top of the list
 void SearchJobWidget::readPages()
 {
-    if (!isVisible())
+    const bool isOnPhone = m_phoneAsked.isValid() && !m_phoneAsked.hasExpired(30'000);
+    if (!isVisible() && !isOnPhone)
         return Pictures::instance()->readPages(this, {});
 
-    const int MOST = 120;
+    const int MOST = isVisible() ? 120 : m_phoneRows;
     QStringList pages;
     QSet<QString> known;
     const auto want = [this, &pages, &known](const int shownRow)
@@ -2524,8 +2576,8 @@ void SearchJobWidget::readPages()
         want(list->currentIndex().row());
     const QModelIndex top = list->indexAt(QPoint(4, 4));
     const int first = top.isValid() ? top.row() : 0;
-    const int shown = (list->viewport()->height() / PictureRow::height()) + 2;
-    for (int i = first; i < std::min(count, (first + shown + 30)); ++i)
+    const int shown = isVisible() ? ((list->viewport()->height() / PictureRow::height()) + 32) : 0;
+    for (int i = first; i < std::min(count, (first + shown)); ++i)
         want(i);
     for (int i = 0; i < std::min(count, MOST); ++i)
         want(i);
@@ -2546,7 +2598,7 @@ void SearchJobWidget::showViewer(const bool shown)
         return;
     m_storeViewerShown = true;
     const bool isNew = m_viewer->isHidden();
-    updateViewer();
+    fillViewer();
     if (isNew)
     {
         const int width = std::clamp(m_storeViewerWidth.get(380), 260, std::max(260, (m_splitter->width() * 2 / 3)));
@@ -2557,6 +2609,12 @@ void SearchJobWidget::showViewer(const bool shown)
 }
 
 void SearchJobWidget::updateViewer()
+{
+    if (!m_viewer->isHidden())
+        fillViewer();
+}
+
+void SearchJobWidget::fillViewer()
 {
     const int row = currentRow();
     if (row < 0)
@@ -2583,9 +2641,8 @@ void SearchJobWidget::updateViewer()
     subject.note = pictureHint(row);
     subject.pictures = picturesOf(row);
     subject.current = m_pictureList->current(subject.key);
-    const PictureRow::Kind kind = PictureRow::kindOf(subject.title);
-    subject.isMusic = (kind == PictureRow::Kind::Music);
-    subject.canSample = Sample::isPossible() && (kind != PictureRow::Kind::Game) && (kind != PictureRow::Kind::Book);
+    subject.isMusic = (PictureRow::kindOf(subject.title) == PictureRow::Kind::Music);
+    subject.canSample = canSample(row);
     subject.canMakeStills = subject.canSample && !subject.isMusic && !m_stillMaker;
     subject.canDownload = true;
     subject.canOpenPage = isWebPage(cell(SearchSortModel::DESC_LINK));
@@ -2601,22 +2658,34 @@ void SearchJobWidget::playSample()
     if (row < 0)
         return;
     showViewer(true);
-    auto *sample = new Sample(this);
-    sample->openResult(m_searchListModel->index(row, SearchSortModel::ENGINE_NAME).data(SearchSortModel::UnderlyingDataRole).toString()
-        , m_searchListModel->index(row, SearchSortModel::DL_LINK).data().toString());
+    Sample *sample = openSample(row);
     sample->play();
     m_viewer->play(sample);
 }
 
-void SearchJobWidget::makeStills()
+bool SearchJobWidget::canSample(const int row) const
 {
-    const int row = currentRow();
+    const PictureRow::Kind kind = PictureRow::kindOf(m_searchListModel->index(row, SearchSortModel::NAME).data().toString());
+    return Sample::isPossible() && (kind != PictureRow::Kind::Game) && (kind != PictureRow::Kind::Book);
+}
+
+Sample *SearchJobWidget::openSample(const int row)
+{
+    auto *sample = new Sample(this);
+    sample->openResult(m_searchListModel->index(row, SearchSortModel::ENGINE_NAME).data(SearchSortModel::UnderlyingDataRole).toString()
+        , m_searchListModel->index(row, SearchSortModel::DL_LINK).data().toString());
+    return sample;
+}
+
+void SearchJobWidget::makeStills(const int row)
+{
     if ((row < 0) || m_stillMaker)
         return;
 
-    const QString link = m_searchListModel->index(row, SearchSortModel::DL_LINK).data().toString();
     const QString page = bestPage(row);
-    auto *maker = new Sample(this);
+    const QString prefix = u"result-"_s + QString::number(qHash(m_searchListModel->index(row, SearchSortModel::DL_LINK).data().toString()), 36);
+    m_rowInfo[row].stillsTrouble.clear();
+    Sample *maker = openSample(row);
     m_stillMaker = maker;
     m_stillRow = row;
     const auto say = [this, row](const QString &text)
@@ -2624,23 +2693,33 @@ void SearchJobWidget::makeStills()
         if (m_viewer->key() == QString::number(row))
             m_viewer->setBusy(text);
     };
-    connect(maker, &Sample::stillReady, this, [page](const Path &file) { Pictures::instance()->addStill(page, file); });
-    connect(maker, &Sample::changed, this, [maker, say]
+    const auto end = [this, maker, row, say](const QString &why)
     {
-        say(maker->message());
-    });
-    connect(maker, &Sample::stillsDone, this, [this, maker, say](const int count)
-    {
-        say((count > 0) ? QString() : (maker->state() == Sample::State::Failed) ? maker->message() : tr("No picture could be made from it"));
+        if (m_stillMaker != maker)
+            return;
         maker->disconnect(this);
         maker->deleteLater();
         m_stillMaker = nullptr;
         m_stillRow = -1;
+        if (row < m_rowInfo.size())
+            m_rowInfo[row].stillsTrouble = why;
+        updateViewer();
+        say(why);
+    };
+    connect(maker, &Sample::stillReady, this, [page](const Path &file) { Pictures::instance()->addStill(page, file); });
+    connect(maker, &Sample::changed, this, [maker, say, end]
+    {
+        if (maker->state() == Sample::State::Failed)
+            end(maker->message());
+        else
+            say(maker->message());
     });
-    maker->openResult(m_searchListModel->index(row, SearchSortModel::ENGINE_NAME).data(SearchSortModel::UnderlyingDataRole).toString(), link);
-    if (m_stillMaker)
-        maker->makeStills(6, Pictures::instance()->stillFolder(), (u"result-"_s + QString::number(qHash(link), 36)));
-    showViewer(true);
+    connect(maker, &Sample::stillsDone, this, [end](const int count) { end((count > 0) ? QString() : tr("No picture could be made from it")); });
+    if (maker->state() == Sample::State::Failed)
+        return end(maker->message());
+    maker->makeStills(6, Pictures::instance()->stillFolder(), prefix);
+    if (row == currentRow())
+        updateViewer();
 }
 
 void SearchJobWidget::showEvent(QShowEvent *event)

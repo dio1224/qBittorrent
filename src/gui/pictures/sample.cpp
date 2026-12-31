@@ -144,7 +144,7 @@ Sample *Sample::byKey(const QString &key)
 
 Sample::Sample(QObject *parent)
     : QObject(parent)
-    , m_key {QString::number(QRandomGenerator::system()->generate64(), 36)}
+    , m_key {QString::number(QRandomGenerator::system()->generate64(), 36) + QString::number(QRandomGenerator::system()->generate64(), 36)}
     , m_timer {new QTimer(this)}
 {
     samples().insert(m_key, this);

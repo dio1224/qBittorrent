@@ -134,6 +134,7 @@ private:
         Page state = Page::Unknown;
         QList<Picture> pictures;
         QJsonObject details;
+        int rests = 0;              // how often its site wanted to be left alone for a while
     };
 
     struct TorrentPictures

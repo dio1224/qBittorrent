@@ -72,6 +72,7 @@ add_library(qbt_gui STATIC
     mainwindow.h
     optionsdialog.h
     phonedialog.h
+    pictures/phonepictures.h
     pictures/picturelist.h
     pictures/picturepane.h
     pictures/picturerow.h
@@ -191,6 +192,7 @@ add_library(qbt_gui STATIC
     mainwindow.cpp
     optionsdialog.cpp
     phonedialog.cpp
+    pictures/phonepictures.cpp
     pictures/picturelist.cpp
     pictures/picturepane.cpp
     pictures/picturerow.cpp

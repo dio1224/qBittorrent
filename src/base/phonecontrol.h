@@ -44,6 +44,11 @@ class QTimer;
 
 class AddTorrentManager;
 
+namespace BitTorrent
+{
+    class Torrent;
+}
+
 namespace Http
 {
     class Server;
@@ -74,6 +79,14 @@ public:
     // The search tab answers the phone's searches while it exists
     using SearchHandler = std::function<QJsonObject (const QJsonObject &request)>;
     static void setSearchHandler(SearchHandler handler);
+
+    // Pictures and samples come from the app's own window: it answers what's below /api/pic, /api/sample and /api/clip,
+    // now or later, and adds what a torrent has to show to the list. A clip's address holds a long random key of its own,
+    // because the phone's player doesn't always send the cookie along
+    using MediaHandler = std::function<void (const Http::Request &request, const QJsonObject &body, Http::ResponseWriter &writer)>;
+    static void setMediaHandler(MediaHandler handler);
+    using TorrentHandler = std::function<QJsonObject (const BitTorrent::Torrent *torrent)>;
+    static void setTorrentHandler(TorrentHandler handler);
 
     bool isEnabled() const;
     void setEnabled(bool enabled);
@@ -106,6 +119,8 @@ private:
 
     static PhoneControl *m_instance;
     static SearchHandler m_searchHandler;
+    static MediaHandler m_mediaHandler;
+    static TorrentHandler m_torrentHandler;
 
     AddTorrentManager *m_addTorrentManager = nullptr;
     Http::Server *m_server = nullptr;
