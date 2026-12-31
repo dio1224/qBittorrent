@@ -54,3 +54,9 @@ The "Dio build - macOS app" workflow on GitHub only runs when started by hand, a
 Checked once a month by a scheduled task: merge the newest stable `release-x.y.z` tag from upstream into
 `dio`, keep every addition above, keep the update check out, change the version at the top of this file, and
 push to `dio-staging` and `dio`.
+
+## Before anybody else gets this app
+
+- Samples and stills need `ffmpeg` and `ffprobe`. On this Mac they are found next to Mediawright or in Homebrew; an app for others has to bring its own.
+- The search plugins for adults (`xxxclubto.py`, `mypornclub.py`) are for this Mac. Take them out of `dio-extras/dioextras.qrc` for a public build.
+- WebP pictures need Qt's `imageformats/libqwebp` in the app; the packaging script on the Mac copies it.
