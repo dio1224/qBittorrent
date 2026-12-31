@@ -1,4 +1,4 @@
-# VERSION: 1.11
+# VERSION: 1.13
 # Dio's build: reads a torrent's own page (description, MediaInfo, file list) and reports
 # quality details the name doesn't show, such as Dolby Vision or Atmos, and the page's pictures.
 #
@@ -350,6 +350,10 @@ def pictures(url, raw):
         own = [f for f in parser.found if f[2] or f[3]]
         found = [(small, link) for small, link, _, _ in (own or [f for f in parser.found if not small_site_picture(url, f[0])])]
         text = "".join(parser.text)
+        if host.endswith("myporn.club"):        # what it shows under "links +" is kept in the page as a list
+            kept = re.search(r"class=['\"]torrent_links['\"][^>]*?data-content='([^']*)'", raw)
+            links = re.findall(r"(?:https?:)?//[^\s\"'<>\\]+", re.sub(r"\\+/", "/", html.unescape(kept.group(1)))) if kept else []
+            found += [(parser.address(link), "") for link in links if is_picture(link) and not is_junk(link)]
     written = []
     for pattern in (MARKDOWN, BBCODE):
         for m in pattern.finditer(text):
@@ -616,7 +620,8 @@ def serve_one(asked):
     try:
         if what == "page":
             answer["url"] = asked["url"]
-            answer.update(read(asked["url"], open_fetch))
+            given = asked.get("html")               # as the browser shows it: its site isn't asked again
+            answer.update(read(asked["url"], lambda u: given if given and u == asked["url"] else open_fetch(u)))
             answer["do"] = what
         elif what == "full":
             answer.update({"small": asked["small"], "via": asked["via"]})

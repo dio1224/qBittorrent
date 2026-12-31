@@ -280,16 +280,7 @@ Pictures::Pictures(AddTorrentManager *addTorrentManager, QObject *parent)
         QString page = m_sources.take(source);
         if (page.isEmpty())
             page = m_sources.take(torrent->id().toString());
-        if (!page.isEmpty())
-        {
-            TorrentPictures &entry = m_torrents[torrent->id()];
-            entry.page = page;
-            entry.fromPage = ofPage(page);
-            if (pageState(page) == Page::Unknown)
-                readPages(this, (m_wanted.value(this) << page));
-            changed(torrent->id());
-        }
-        consider(torrent);
+        setPageOf(torrent, page);
     });
     for (BitTorrent::Torrent *torrent : asConst(session->torrents()))
         consider(torrent);
@@ -578,6 +569,21 @@ void Pictures::setPage(const QString &page, const QJsonArray &pictures)
     }
 }
 
+void Pictures::readGiven(const QString &page, const QString &html)
+{
+    if (!isEnabled() || html.isEmpty() || m_reading.contains(page) || !ofPage(page).isEmpty())
+        return;
+
+    m_reading.insert(page);
+    m_pages[page].state = Page::Waiting;
+    ask({{u"do"_s, u"page"_s}, {u"url"_s, page}, {u"html"_s, html}});
+    if (!m_reader)
+    {
+        m_reading.remove(page);
+        m_pages[page].state = Page::Failed;
+    }
+}
+
 void Pictures::addStill(const QString &page, const Path &file)
 {
     const QString address = QUrl::fromLocalFile(file.data()).toString();
@@ -860,6 +866,20 @@ void Pictures::comesFrom(const QString &source, const QString &page)
         if (const auto descriptor = BitTorrent::TorrentDescriptor::parse(source))
             m_sources[descriptor.value().infoHash().toTorrentID().toString()] = page;
     }
+}
+
+void Pictures::setPageOf(BitTorrent::Torrent *torrent, const QString &page)
+{
+    if (!page.isEmpty())
+    {
+        TorrentPictures &entry = m_torrents[torrent->id()];
+        entry.page = page;
+        entry.fromPage = ofPage(page);
+        if (pageState(page) == Page::Unknown)
+            readPages(this, (m_wanted.value(this) << page));
+        changed(torrent->id());
+    }
+    consider(torrent);
 }
 
 bool Pictures::hasOwn(const TorrentPictures &entry) const

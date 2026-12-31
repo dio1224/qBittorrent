@@ -101,12 +101,15 @@ public:
     QJsonObject pageDetails(const QString &page) const;     // what else it says: HDR, sound and so on
     QList<Picture> ofPage(const QString &page) const;
     void setPage(const QString &page, const QJsonArray &pictures);
+    // The page as the browser shows it, so nothing has to be asked of its site
+    void readGiven(const QString &page, const QString &html);
     void addStill(const QString &page, const Path &file);
     Path stillFolder() const;
 
     // ---- Downloads
 
     void comesFrom(const QString &source, const QString &page);
+    void setPageOf(BitTorrent::Torrent *torrent, const QString &page);
     QList<Picture> ofTorrent(const BitTorrent::TorrentID &id) const;
     bool isMusic(const BitTorrent::TorrentID &id) const;
 

@@ -42,6 +42,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSysInfo>
+#include <QTemporaryFile>
 #include <QTimer>
 
 #include "base/addtorrentmanager.h"
@@ -50,6 +51,7 @@
 #include "base/bittorrent/session.h"
 #include "base/bittorrent/sessionstatus.h"
 #include "base/bittorrent/torrent.h"
+#include "base/bittorrent/torrentdescriptor.h"
 #include "base/global.h"
 #include "base/http/constants.h"
 #include "base/http/environment.h"
@@ -168,6 +170,7 @@ PhoneControl *PhoneControl::m_instance = nullptr;
 PhoneControl::SearchHandler PhoneControl::m_searchHandler;
 PhoneControl::MediaHandler PhoneControl::m_mediaHandler;
 PhoneControl::TorrentHandler PhoneControl::m_torrentHandler;
+PhoneControl::PageHandler PhoneControl::m_pageHandler;
 
 PhoneControl *PhoneControl::instance()
 {
@@ -313,6 +316,11 @@ void PhoneControl::setMediaHandler(MediaHandler handler)
 void PhoneControl::setTorrentHandler(TorrentHandler handler)
 {
     m_torrentHandler = std::move(handler);
+}
+
+void PhoneControl::setPageHandler(PageHandler handler)
+{
+    m_pageHandler = std::move(handler);
 }
 
 QList<PhoneControl::Device> PhoneControl::devices() const
@@ -491,6 +499,42 @@ QByteArray PhoneControl::actForMediawright(const QString &what, const QString &h
     return toJson({{u"ok"_s, true}});
 }
 
+// The button in the browser found it on the page that's open there. It's added like a link that was clicked, dialog and all
+QString PhoneControl::addFromPage(const QJsonObject &body)
+{
+    const auto isWeb = [](const QString &address) { return address.startsWith(u"http://", Qt::CaseInsensitive) || address.startsWith(u"https://", Qt::CaseInsensitive); };
+
+    QString source = body[u"link"_s].toString().trimmed();
+    const QByteArray data = QByteArray::fromBase64(body[u"file"_s].toString().toLatin1());
+    auto descriptor = BitTorrent::TorrentDescriptor::load(data);
+    if (descriptor)
+    {
+        QTemporaryFile file {QDir::temp().filePath(u"sharewright-XXXXXX.torrent"_s)};
+        file.setAutoRemove(false);
+        if (!file.open() || (file.write(data) != data.size()))
+            return tr("The torrent file couldn't be kept");
+        source = file.fileName();
+        QTimer::singleShot(60s, m_addTorrentManager, [source] { QFile::remove(source); });      // it has been read by then
+    }
+    else if (source.startsWith(u"magnet:", Qt::CaseInsensitive))
+    {
+        descriptor = BitTorrent::TorrentDescriptor::parse(source);
+        if (!descriptor)
+            return tr("That magnet link isn't complete");
+    }
+    else if (!isWeb(source))
+    {
+        return tr("There's no torrent in that link");
+    }
+
+    BitTorrent::Torrent *known = descriptor ? BitTorrent::Session::instance()->findTorrent(descriptor.value().infoHash()) : nullptr;
+    if (const QString page = body[u"page"_s].toString(); m_pageHandler && isWeb(page))
+        m_pageHandler(source, known, page, body[u"html"_s].toString());
+    if (known)
+        return {};
+    return m_addTorrentManager->addTorrent(source) ? QString() : tr("That torrent couldn't be added");
+}
+
 void PhoneControl::processRequest(const Http::Request &request, const Http::Environment &env, Http::ResponseWriter &responseWriter)
 {
     const auto answer = [&responseWriter](const int status, const QByteArray &content, const QString &type = Http::CONTENT_TYPE_JSON
@@ -571,6 +615,11 @@ void PhoneControl::processRequest(const Http::Request &request, const Http::Envi
             return answer(200, torrentList());
         if (key == m_linkKey)
         {
+            if (body[u"do"_s].toString() == u"push")
+            {
+                const QString problem = addFromPage(body);
+                return answer(200, (problem.isEmpty() ? toJson({{u"ok"_s, true}}) : refusal(problem)));
+            }
             if (const QByteArray result = actForMediawright(body[u"do"_s].toString(), body[u"hash"_s].toString()); !result.isEmpty())
                 return answer(200, result);
         }

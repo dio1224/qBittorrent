@@ -53,5 +53,46 @@ for plugin, url, body in (("leetx", "https://1337x.to/torrent/1/Some-Film/", MAR
     check(plugin + ": only the link for an app that doesn't ask", len(lines) == 1 and lines[0].startswith("magnet:"), lines)
     lines = run(plugin, "<html><body>" + link + "</body></html>", url, True)
     check(plugin + ": no pictures, no line", len(lines) == 1 and lines[0].startswith("magnet:"), lines)
+
+
+# MyPorn Club: a made-up page of results, and a torrent's own page
+import nova2dl  # noqa: E402,F401  (the same folder the plugins get their helpers from)
+import mypornclub  # noqa: E402
+import animetosho  # noqa: E402
+
+ROW = ("<div class='torrent_element'><div class='torrent_element_text_div'><a href='/u/someone' class='uploader_tel tdn'><span class='uploader_nick'>@someone</span></a><a href='/t/%s?sk=x&sp=1' class='tdn' title='x'>"
+       "<span class='torrent_element_text_span'> <b class=\"torrent_text_bold\">New</b> Quiet House &amp; Garden %s <i class=\"hash_link\" data-key=\"a\">#tag</i></span></a></div><div class='torrent_element_info'><span class='teis'>[added]:</span>"
+       "<span class='teiv'><a href='/t/x' class='tdn linkadd'>24 days ago</a></span><span class='teis'>[size]:</span><span class='teiv'>533.3 Mb</span><span class='teis'>[seeders]:</span><span class='teiv teiv_seeders'>30</span>"
+       "<span class='teis'>[leechers]:</span><span class='teiv teiv_leechers'>5</span></div></div>")
+asked, found = [], []
+mypornclub.prettyPrinter = found.append
+
+
+def results(address):
+    asked.append(address)
+    n = int(address.rsplit("/", 1)[1])
+    return "<div>Page %d of 9</div><div class='torrents_list'>" % n + ROW % ("aa%d" % n, "1") + ROW % ("bb%d" % n, "Watch/Download: https://host.example/a1 https://host.example/b2 2") + "</div>"
+
+
+mypornclub.retrieve_url = results
+mypornclub.mypornclub().search("quiet%20house")
+check("mypornclub: a few pages, and nothing but those", asked == ["https://myporn.club/s/quiet-house/seeders/%d" % n for n in (1, 2, 3, 4)] and len(found) == 8, asked)
+check("mypornclub: a row", found[0]["name"] == "New Quiet House & Garden 1" and found[0]["link"] == "https://myporn.club/t/aa1" and found[0]["size"] == int(533.3 * 1024 ** 2) and (found[0]["seeds"], found[0]["leech"]) == ("30", "5") and found[0]["pub_date"] > 0 and found[1]["name"] == "New Quiet House & Garden 2", found[:2])
+mypornclub.retrieve_url = lambda u: "<div>Page 0 of 0</div>"
+del found[:]
+mypornclub.mypornclub().search("nothing")
+check("mypornclub: nothing found", not found, found)
+mypornclub.retrieve_url = lambda u: r"""<div class='torrent_links' data-mode='show' data-content='[\"\\/\\/tube.example\\/post\\/1.html\",\"\\/\\/img.example\\/a\\/vidthumb.mp4\",\"\\/\\/img.example\\/a\\/full.jpg\"]'>x</div><a href="magnet:?xt=urn:btih:%s&dn=Some Film">m</a>""" % ("a" * 40)
+os.environ["DIO_PICTURES"] = "1"
+out = io.StringIO()
+with contextlib.redirect_stdout(out):
+    mypornclub.mypornclub().download_torrent("https://myporn.club/t/aa1")
+lines = out.getvalue().splitlines()
+check("mypornclub: pictures, then the link", len(lines) == 2 and json.loads(lines[0][9:]) == [["https://img.example/a/full.jpg", "", ""]] and lines[1].startswith("magnet:") and len(lines[1].split(" ")) == 2, lines)
+found = []
+animetosho.prettyPrinter, seen = found.append, []
+animetosho.retrieve_url = lambda u: seen.append(u) or json.dumps([{"title": "Show - 01", "magnet_uri": MAGNET, "total_size": 5, "seeders": None, "leechers": 2, "timestamp": 9, "link": "https://animetosho.net/view/1"}, {"title": "no link"}])
+animetosho.animetosho().search("some%20show")
+check("animetosho: its new address, and a row", seen == ["https://feed.animetosho.net/json?q=some+show"] and len(found) == 1 and found[0]["seeds"] == -1 and found[0]["size"] == "5 B", [seen, found])
 print("\n%d BAD" % bad)
 sys.exit(bad > 0)

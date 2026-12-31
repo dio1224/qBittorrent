@@ -87,6 +87,9 @@ public:
     static void setMediaHandler(MediaHandler handler);
     using TorrentHandler = std::function<QJsonObject (const BitTorrent::Torrent *torrent)>;
     static void setTorrentHandler(TorrentHandler handler);
+    // The web page a torrent comes from, as the browser shows it. The torrent is there when it was in the list already
+    using PageHandler = std::function<void (const QString &source, BitTorrent::Torrent *torrent, const QString &page, const QString &html)>;
+    static void setPageHandler(PageHandler handler);
 
     bool isEnabled() const;
     void setEnabled(bool enabled);
@@ -115,12 +118,14 @@ private:
     void saveDevices();
     QByteArray torrentList() const;
     QByteArray actForMediawright(const QString &what, const QString &hash);
+    QString addFromPage(const QJsonObject &body);
     QString act(const QString &what, const QString &hash, const QString &text);
 
     static PhoneControl *m_instance;
     static SearchHandler m_searchHandler;
     static MediaHandler m_mediaHandler;
     static TorrentHandler m_torrentHandler;
+    static PageHandler m_pageHandler;
 
     AddTorrentManager *m_addTorrentManager = nullptr;
     Http::Server *m_server = nullptr;

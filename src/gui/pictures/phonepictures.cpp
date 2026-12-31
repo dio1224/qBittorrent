@@ -111,6 +111,15 @@ PhonePictures::PhonePictures(QObject *parent)
         const bool isMedia = Sample::isPossible() && torrent->hasMetadata() && std::ranges::any_of(torrent->filePaths(), &Utils::Misc::isPreviewable);
         return QJsonObject {{u"pics"_s, list(pictures->ofTorrent(torrent->id()))}, {u"music"_s, pictures->isMusic(torrent->id())}, {u"play"_s, isMedia}};
     });
+    PhoneControl::setPageHandler([](const QString &source, BitTorrent::Torrent *torrent, const QString &page, const QString &html)
+    {
+        auto *pictures = Pictures::instance();
+        pictures->readGiven(page, html);
+        if (torrent)
+            pictures->setPageOf(torrent, page);
+        else
+            pictures->comesFrom(source, page);
+    });
     auto *timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &PhonePictures::clearUp);
     timer->start(15s);
@@ -121,6 +130,7 @@ PhonePictures::~PhonePictures()
     m_instance = nullptr;
     PhoneControl::setMediaHandler({});
     PhoneControl::setTorrentHandler({});
+    PhoneControl::setPageHandler({});
     for (const Shown &shown : asConst(m_samples))
         delete shown.sample.data();
 }
