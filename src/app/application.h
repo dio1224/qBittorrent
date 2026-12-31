@@ -236,7 +236,6 @@ private:
 
     // Dio: warns when a download can't finish because nobody has all of it
     void checkAvailability(const QList<BitTorrent::Torrent *> &torrents);
-    void offerSafetySettings();
     QHash<BitTorrent::TorrentID, qint64> m_lowAvailabilitySince;
     QSet<BitTorrent::TorrentID> m_lowAvailabilityWarned;
 

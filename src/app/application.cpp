@@ -916,60 +916,6 @@ void Application::checkAvailability(const QList<BitTorrent::Torrent *> &torrents
 
 #ifndef DISABLE_GUI
 // Dio: offers, once, the settings that stop half-downloaded movies from being mistaken for finished ones.
-void Application::offerSafetySettings()
-{
-    SettingValue<bool> offered {u"Dio/SafetySettingsOffered"_s};
-    if (offered.get(false) || !m_window || m_isCleanupRun || !BitTorrent::Session::instance())
-        return;
-
-    auto *session = BitTorrent::Session::instance();
-    auto *pref = Preferences::instance();
-    const QString movieCheckApp = u"/Applications/Movie Check.app"_s;
-    const bool canUseMovieCheck = QFileInfo::exists(movieCheckApp)
-            && (!pref->isAutoRunOnTorrentFinishedEnabled() || pref->getAutoRunOnTorrentFinishedProgram().trimmed().isEmpty());
-
-    if (session->isAppendExtensionEnabled() && pref->recheckTorrentsOnCompletion() && !canUseMovieCheck)
-    {
-        offered = true;
-        return;
-    }
-
-    QString details = u"<ul><li>"_s + tr("Add .!qB to the names of files that are still downloading, so an unfinished movie can't be mistaken for a finished one.")
-            + u"</li><li>"_s + tr("Double-check every download when it finishes.") + u"</li>"_s;
-    if (canUseMovieCheck)
-        details += u"<li>"_s + tr("Open each finished download in Movie Check so it's checked for damage.") + u"</li>"_s;
-    details += u"</ul>"_s;
-
-    // Not on the stack: when the app closes while this is open, the main window deletes it
-    auto *box = new QMessageBox(QMessageBox::Question, tr("Protect your downloads?")
-            , tr("qBittorrent can make sure you never copy or watch a movie that hasn't finished downloading.")
-            , (QMessageBox::Yes | QMessageBox::No), m_window);
-    box->setAttribute(Qt::WA_DeleteOnClose);
-    box->setWindowModality(Qt::ApplicationModal);
-    box->setInformativeText(details);
-    box->setTextFormat(Qt::RichText);
-    box->button(QMessageBox::Yes)->setText(tr("Turn On"));
-    box->button(QMessageBox::No)->setText(tr("Not Now"));
-    box->setDefaultButton(QMessageBox::Yes);
-    offered = true;
-    connect(box, &QDialog::finished, this, [canUseMovieCheck](const int result)
-    {
-        auto *session = BitTorrent::Session::instance();
-        if ((result != QMessageBox::Yes) || !session)
-            return;
-
-        auto *pref = Preferences::instance();
-        session->setAppendExtensionEnabled(true);
-        pref->recheckTorrentsOnCompletion(true);
-        if (canUseMovieCheck)
-        {
-            pref->setAutoRunOnTorrentFinishedEnabled(true);
-            pref->setAutoRunOnTorrentFinishedProgram(u"/usr/bin/open -a \"Movie Check\" \"%F\""_s);
-        }
-        pref->apply();
-    });
-    box->show();
-}
 #endif
 
 void Application::allTorrentsFinished()
@@ -1157,7 +1103,6 @@ int Application::exec()
                 checkAvailability(session->torrents());
         });
         availabilityTimer->start(30 * 1000);
-        QTimer::singleShot(5000, this, &Application::offerSafetySettings);
         const auto warnIfBlank = [this](const BitTorrent::Torrent *torrent)
         {
             if (!torrent->hasMetadata())
