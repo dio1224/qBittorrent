@@ -72,14 +72,22 @@ add_library(qbt_gui STATIC
     mainwindow.h
     optionsdialog.h
     phonedialog.h
+    pictures/chromereader.h
+    pictures/listviews.h
+    pictures/look.h
     pictures/phonepictures.h
+    pictures/picturegrid.h
     pictures/picturelist.h
     pictures/picturepane.h
     pictures/picturerow.h
     pictures/pictures.h
+    pictures/resultstills.h
     pictures/sample.h
     pictures/sampleserver.h
     pictures/sampleview.h
+    pictures/tilepictures.h
+    pictures/viewbar.h
+    pictures/viewoptions.h
     powermanagement/inhibitor.h
     powermanagement/powermanagement.h
     previewlistdelegate.h
@@ -192,13 +200,21 @@ add_library(qbt_gui STATIC
     mainwindow.cpp
     optionsdialog.cpp
     phonedialog.cpp
+    pictures/chromereader.cpp
+    pictures/listviews.cpp
+    pictures/look.cpp
     pictures/phonepictures.cpp
+    pictures/picturegrid.cpp
     pictures/picturelist.cpp
     pictures/picturepane.cpp
     pictures/picturerow.cpp
     pictures/pictures.cpp
+    pictures/resultstills.cpp
     pictures/sample.cpp
     pictures/sampleserver.cpp
+    pictures/tilepictures.cpp
+    pictures/viewbar.cpp
+    pictures/viewoptions.cpp
     powermanagement/inhibitor.cpp
     powermanagement/powermanagement.cpp
     previewlistdelegate.cpp

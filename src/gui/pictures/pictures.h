@@ -80,7 +80,7 @@ public:
         Unknown,
         Waiting,
         Read,
-        Asks,       // wants to check for a robot, so it's only read with "Look up details"
+        Asks,       // wants to check for a robot, in your own browser, too: it's only read with "Look up details"
         Failed
     };
 
@@ -92,12 +92,18 @@ public:
     void setEnabled(bool enabled);
     bool isArtworkEnabled() const;
     void setArtworkEnabled(bool enabled);
+    // Of search results whose page has none: a few from the file itself
+    bool areSearchStillsEnabled() const;
+    void setSearchStillsEnabled(bool enabled);
 
     // ---- Search results, by the address of their page
 
-    // The ones that are wanted now, the most important first. What isn't among them any more isn't read
-    void readPages(const QObject *who, const QStringList &pages);
+    // The ones that are wanted now, the most important first; those of the list that's in front before all others.
+    // What isn't among them any more isn't read
+    void readPages(const QObject *who, const QStringList &pages, bool isInFront = false);
     Page pageState(const QString &page) const;
+    bool isAsking(const QString &page) const;               // its site wants to check for a robot
+    void startAfresh();                                     // for a new search
     QJsonObject pageDetails(const QString &page) const;     // what else it says: HDR, sound and so on
     QList<Picture> ofPage(const QString &page) const;
     void setPage(const QString &page, const QJsonArray &pictures);
@@ -119,6 +125,7 @@ public:
     QPixmap pixmap(const QString &address, const QSize &box, qreal ratio, bool fill = false);
     Path smallFile(const QString &address) const;
     void fetch(const QString &address);
+    void prefetch(const QString &address);      // when there's nothing more urgent
     // The full one: bigReady() follows, also when only the small one could be had
     void fetchBig(const Picture &picture);
     Path bigFile(const Picture &picture) const;
@@ -132,6 +139,12 @@ signals:
     void switched();
 
 private:
+    struct Wanted
+    {
+        QStringList pages;
+        bool isInFront = false;
+    };
+
     struct PageInfo
     {
         Page state = Page::Unknown;
@@ -166,6 +179,7 @@ private:
 
     // files
     QString fileName(const QString &address) const;
+    void fetchSoon();
     void fetchNext();
     void store(const QString &address, const QByteArray &data, const Path &file);
     void stored(const QString &address, bool isPicture);
@@ -190,13 +204,14 @@ private:
     AddTorrentManager *m_addTorrentManager = nullptr;
     SettingValue<bool> m_storeEnabled;
     SettingValue<bool> m_storeArtwork;
+    SettingValue<bool> m_storeSearchStills;
     Path m_folder;
     QThreadPool m_pool;
 
     QProcess *m_reader = nullptr;
     QByteArray m_answers;
     QHash<QString, PageInfo> m_pages;
-    QHash<const QObject *, QStringList> m_wanted;
+    QHash<const QObject *, Wanted> m_wanted;
     QSet<QString> m_reading;
     QSet<QString> m_asking;             // sites that want to check for a robot
     QHash<QString, qint64> m_resting;   // sites that want a pause, and until when

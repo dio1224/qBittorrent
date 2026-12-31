@@ -105,14 +105,19 @@ namespace
     }
 }
 
-int PictureRow::height()
+QSize PictureRow::boxOf(const int width)
 {
-    return BOX.height() + (2 * MARGIN);
+    return {width, qRound(width * static_cast<double>(BOX.height()) / BOX.width())};
 }
 
-QRect PictureRow::pictureRect(const QRect &cell)
+int PictureRow::height(const QSize &box)
 {
-    return {QPoint((cell.left() + MARGIN), (cell.top() + ((cell.height() - BOX.height()) / 2))), BOX};
+    return box.height() + (2 * ((box.height() < 34) ? 3 : MARGIN));
+}
+
+QRect PictureRow::pictureRect(const QRect &cell, const QSize &box)
+{
+    return {QPoint((cell.left() + MARGIN), (cell.top() + ((cell.height() - box.height()) / 2))), box};
 }
 
 void PictureRow::paintKind(QPainter *painter, const QRect &rect, const Kind kind, const QColor &color)
@@ -191,20 +196,21 @@ void PictureRow::paint(QPainter *painter, const QStyleOptionViewItem &option, co
     painter->setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform | QPainter::TextAntialiasing);
 
     const QColor ink = textColor(option);
-    const QRect box = pictureRect(option.rect);
+    const QRect box = pictureRect(option.rect, content.box);
+    const double round = std::clamp((box.width() / 12.0), 3.0, 10.0);
     if (content.picture.isNull())
     {
         QPainterPath frame;
-        frame.addRoundedRect(QRectF(box), 6, 6);
+        frame.addRoundedRect(QRectF(box), round, round);
         painter->fillPath(frame, withAlpha(ink, 0.07));
         paintKind(painter, box, content.kind, withAlpha(ink, 0.38));
     }
     else
     {
-        const QSize size = content.picture.deviceIndependentSize().toSize();
+        const QSize size = content.picture.deviceIndependentSize().toSize().scaled(box.size(), Qt::KeepAspectRatio);
         const QRect place {QPoint((box.left() + ((box.width() - size.width()) / 2)), (box.top() + ((box.height() - size.height()) / 2))), size};
         QPainterPath frame;
-        frame.addRoundedRect(QRectF(place), 6, 6);
+        frame.addRoundedRect(QRectF(place), round, round);
         painter->save();
         painter->setClipPath(frame, Qt::IntersectClip);
         painter->drawPixmap(place, content.picture);
@@ -213,7 +219,7 @@ void PictureRow::paint(QPainter *painter, const QStyleOptionViewItem &option, co
         painter->setBrush(Qt::NoBrush);
         painter->drawPath(frame);
 
-        if (content.count > 1)
+        if ((content.count > 1) && (box.width() >= 56))
         {
             QFont small = option.font;
             small.setPointSizeF(std::max(8.0, (option.font.pointSizeF() - 3.5)));
@@ -240,7 +246,7 @@ void PictureRow::paint(QPainter *painter, const QStyleOptionViewItem &option, co
     }
 
     const int left = box.right() + GAP;
-    const QRect words {QPoint(left, (option.rect.top() + MARGIN)), QPoint((option.rect.right() - 6), (option.rect.bottom() - MARGIN))};
+    const QRect words {QPoint(left, (option.rect.top() + 2)), QPoint((option.rect.right() - 6), (option.rect.bottom() - 2))};
     if (words.width() < 12)
     {
         painter->restore();
@@ -250,9 +256,10 @@ void PictureRow::paint(QPainter *painter, const QStyleOptionViewItem &option, co
     QFont titleFont = option.font;
     titleFont.setWeight(QFont::Medium);
     painter->setPen(ink);
+    const int fitting = words.height() / QFontMetrics(titleFont).height();
     if (content.detail.isEmpty())
     {
-        paintTitle(painter, words, titleFont, content.title, 2);
+        paintTitle(painter, words, titleFont, content.title, std::clamp(fitting, 1, ((box.height() > 90) ? 3 : 2)));
         painter->restore();
         return;
     }
@@ -262,10 +269,28 @@ void PictureRow::paint(QPainter *painter, const QStyleOptionViewItem &option, co
     const QFontMetrics titleMetrics {titleFont};
     const QFontMetrics detailMetrics {detailFont};
     const bool hasBar = (content.progress >= 0) && (content.progress < 1);
-    const int whole = titleMetrics.height() + 2 + detailMetrics.height() + (hasBar ? 7 : 0);
+    const int below = 2 + detailMetrics.height() + (hasBar ? 7 : 0);
+    if ((titleMetrics.height() + below) > (words.height() + 4))
+    {
+        // room for one line: the name says the most
+        QRect line = words;
+        if (!content.mark.isNull())
+        {
+            const int side = std::min((detailMetrics.height() - 2), words.height());
+            content.mark.paint(painter, QRect(words.left(), (words.top() + ((words.height() - side) / 2)), side, side));
+            line.setLeft(words.left() + side + 5);
+        }
+        paintTitle(painter, line, titleFont, content.title, 1);
+        painter->restore();
+        return;
+    }
+    // tall rows have room for a long name
+    const int lines = std::clamp(((words.height() - below) / titleMetrics.height()), 1, ((box.height() > 60) ? 2 : 1));
+    const int needed = ((lines > 1) && (titleMetrics.horizontalAdvance(content.title) > words.width())) ? 2 : 1;
+    const int whole = (titleMetrics.height() * needed) + below;
     int y = words.top() + ((words.height() - whole) / 2);
-    paintTitle(painter, QRect(words.left(), y, words.width(), titleMetrics.height()), titleFont, content.title, 1);
-    y += titleMetrics.height() + 2;
+    paintTitle(painter, QRect(words.left(), y, words.width(), (titleMetrics.height() * needed)), titleFont, content.title, needed);
+    y += (titleMetrics.height() * needed) + 2;
 
     int x = words.left();
     if (!content.mark.isNull())

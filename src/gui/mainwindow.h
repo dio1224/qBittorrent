@@ -61,6 +61,7 @@ class StatusBar;
 class TorrentCreatorDialog;
 class TransferListFiltersWidget;
 class TransferListWidget;
+class ViewBar;
 
 struct PluginInfo;
 
@@ -117,6 +118,7 @@ private slots:
     void loadSettings();
     void saveSplitterSettings() const;
     void createPictureViewer();
+    void updateViewBar();
     void tabChanged(int newTab);
     bool defineUILockPassword();
     void clearUILockPassword();
@@ -230,6 +232,8 @@ private:
 
     QFileSystemWatcher *m_executableWatcher = nullptr;
     // GUI related
+    ViewBar *m_viewBar = nullptr;
+    QAction *m_viewBarAction = nullptr;
     QPointer<QTabWidget> m_tabs;
     QPointer<StatusBar> m_statusBar;
     QPointer<OptionsDialog> m_options;

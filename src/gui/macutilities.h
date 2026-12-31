@@ -56,4 +56,8 @@ namespace MacUtils
     void setupWindowMenu(QMenu *windowMenu);
 
     QPixmap qrCode(const QString &text, int size);
+
+    bool isRunning(const QString &bundleID);
+    // Without bringing it to the front
+    void openQuietly(const QString &address, const QString &bundleID);
 }

@@ -837,6 +837,12 @@ void SearchWidget::currentTabChanged(const int index)
         m_ui->lineEditSearchPattern->setText(m_currentSearchTab->searchPattern());
 
     adjustSearchButton();
+    emit currentViewsChanged();
+}
+
+ListViews *SearchWidget::currentViews() const
+{
+    return m_currentSearchTab ? m_currentSearchTab->views() : nullptr;
 }
 
 void SearchWidget::selectMultipleBox([[maybe_unused]] const int index)

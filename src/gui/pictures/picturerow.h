@@ -50,8 +50,11 @@ namespace PictureRow
         Other
     };
 
+    const QSize BOX {72, 44};       // to begin with; any other size has the same shape
+
     struct Content
     {
+        QSize box = BOX;            // how large the picture is
         QPixmap picture;            // null: a plain sign for its kind
         Kind kind = Kind::Other;
         int count = 0;              // of its pictures, and which one this is
@@ -64,10 +67,9 @@ namespace PictureRow
         QColor color;               // of the bar; none: the computer's own accent color
     };
 
-    const QSize BOX {72, 44};
-
-    int height();
-    QRect pictureRect(const QRect &cell);
+    QSize boxOf(int width);
+    int height(const QSize &box);
+    QRect pictureRect(const QRect &cell, const QSize &box);
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const Content &content);
     void paintProgress(QPainter *painter, const QStyleOptionViewItem &option, double progress, const QString &text, bool isResting, const QColor &color = {});
     void paintKind(QPainter *painter, const QRect &rect, Kind kind, const QColor &color);

@@ -33,10 +33,13 @@
 
 #include <QAbstractButton>
 #include <QClipboard>
+#include <QDateTime>
 #include <QDebug>
 #include <QFileDialog>
 #include <QHeaderView>
+#include <QIcon>
 #include <QList>
+#include <QLocale>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
@@ -62,6 +65,7 @@
 #include "interfaces/iguiapplication.h"
 #include "mainwindow.h"
 #include "optionsdialog.h"
+#include "pictures/listviews.h"
 #include "pictures/picturelist.h"
 #include "pictures/picturepane.h"
 #include "pictures/picturerow.h"
@@ -222,19 +226,19 @@ TransferListWidget::TransferListWidget(IGUIApplication *app, QWidget *parent)
     connect(header(), &QHeaderView::sectionResized, this, &TransferListWidget::saveSettings);
     connect(header(), &QHeaderView::sortIndicatorChanged, this, &TransferListWidget::saveSettings);
 
-    const auto *editHotkey = new QShortcut(Qt::Key_F2, this, nullptr, nullptr, Qt::WidgetShortcut);
+    const auto *editHotkey = new QShortcut(Qt::Key_F2, this, nullptr, nullptr, Qt::WidgetWithChildrenShortcut);
     connect(editHotkey, &QShortcut::activated, this, &TransferListWidget::renameSelectedTorrent);
-    const auto *deleteHotkey = new QShortcut(Utils::KeySequence::deleteItem(), this, nullptr, nullptr, Qt::WidgetShortcut);
+    const auto *deleteHotkey = new QShortcut(Utils::KeySequence::deleteItem(), this, nullptr, nullptr, Qt::WidgetWithChildrenShortcut);
     connect(deleteHotkey, &QShortcut::activated, this, &TransferListWidget::softDeleteSelectedTorrents);
-    const auto *permDeleteHotkey = new QShortcut(Utils::KeySequence::permanentlyDeleteItem(), this, nullptr, nullptr, Qt::WidgetShortcut);
+    const auto *permDeleteHotkey = new QShortcut(Utils::KeySequence::permanentlyDeleteItem(), this, nullptr, nullptr, Qt::WidgetWithChildrenShortcut);
     connect(permDeleteHotkey, &QShortcut::activated, this, &TransferListWidget::permDeleteSelectedTorrents);
-    const auto *doubleClickHotkeyReturn = new QShortcut(Qt::Key_Return, this, nullptr, nullptr, Qt::WidgetShortcut);
+    const auto *doubleClickHotkeyReturn = new QShortcut(Qt::Key_Return, this, nullptr, nullptr, Qt::WidgetWithChildrenShortcut);
     connect(doubleClickHotkeyReturn, &QShortcut::activated, this, &TransferListWidget::torrentDoubleClicked);
-    const auto *doubleClickHotkeyEnter = new QShortcut(Qt::Key_Enter, this, nullptr, nullptr, Qt::WidgetShortcut);
+    const auto *doubleClickHotkeyEnter = new QShortcut(Qt::Key_Enter, this, nullptr, nullptr, Qt::WidgetWithChildrenShortcut);
     connect(doubleClickHotkeyEnter, &QShortcut::activated, this, &TransferListWidget::torrentDoubleClicked);
-    const auto *recheckHotkey = new QShortcut((Qt::CTRL | Qt::Key_R), this, nullptr, nullptr, Qt::WidgetShortcut);
+    const auto *recheckHotkey = new QShortcut((Qt::CTRL | Qt::Key_R), this, nullptr, nullptr, Qt::WidgetWithChildrenShortcut);
     connect(recheckHotkey, &QShortcut::activated, this, &TransferListWidget::recheckSelectedTorrents);
-    const auto *forceStartHotkey = new QShortcut((Qt::CTRL | Qt::Key_M), this, nullptr, nullptr, Qt::WidgetShortcut);
+    const auto *forceStartHotkey = new QShortcut((Qt::CTRL | Qt::Key_M), this, nullptr, nullptr, Qt::WidgetWithChildrenShortcut);
     connect(forceStartHotkey, &QShortcut::activated, this, &TransferListWidget::forceStartSelectedTorrents);
 
     createPictures();
@@ -1603,7 +1607,97 @@ void TransferListWidget::createPictures()
         if (const BitTorrent::Torrent *torrent = currentTorrent(); torrent && (torrent->id() == id))
             updateViewer();
     });
+    createViews();
     connect(Pictures::instance(), &Pictures::switched, this, [this] { showViewer(m_storeViewerShown.get(false)); });
+}
+
+void TransferListWidget::createViews()
+{
+    using Column = TransferListModel::Column;
+    const auto value = [](const QModelIndex &index, const Column column) { return index.siblingAtColumn(column).data(TransferListModel::UnderlyingDataRole); };
+
+    m_views = new ListViews(this, TransferListModel::TR_NAME, m_pictureList, m_viewer, Look::of(Look::Where::Downloads));
+    m_views->setSortColumns({TransferListModel::TR_NAME, TransferListModel::TR_SIZE, TransferListModel::TR_PROGRESS, TransferListModel::TR_STATUS, TransferListModel::TR_SEEDS
+        , TransferListModel::TR_DLSPEED, TransferListModel::TR_ETA, TransferListModel::TR_RATIO, TransferListModel::TR_ADD_DATE, TransferListModel::TR_SEED_DATE});
+    m_views->setGroupings({
+        {u"status"_s, tr("Status"), [value](const QModelIndex &index)
+        {
+            using BitTorrent::TorrentState;
+            const auto state = value(index, TransferListModel::TR_STATUS).value<TorrentState>();
+            const bool isThere = value(index, TransferListModel::TR_PROGRESS).toDouble() >= 100;
+            switch (state)
+            {
+            case TorrentState::Downloading:
+            case TorrentState::ForcedDownloading:
+            case TorrentState::DownloadingMetadata:
+            case TorrentState::ForcedDownloadingMetadata:
+                return PictureGrid::Place {0, tr("Downloading")};
+            case TorrentState::StalledDownloading:
+                return PictureGrid::Place {1, tr("Waiting for Sources")};
+            case TorrentState::QueuedDownloading:
+            case TorrentState::QueuedUploading:
+                return PictureGrid::Place {2, tr("Queued")};
+            case TorrentState::Error:
+            case TorrentState::MissingFiles:
+                return PictureGrid::Place {3, tr("With Errors")};
+            case TorrentState::CheckingDownloading:
+            case TorrentState::CheckingUploading:
+            case TorrentState::CheckingResumeData:
+            case TorrentState::Moving:
+                return PictureGrid::Place {4, tr("Checking and Moving")};
+            case TorrentState::StoppedDownloading:
+                return PictureGrid::Place {5, tr("Stopped")};
+            case TorrentState::Uploading:
+            case TorrentState::ForcedUploading:
+            case TorrentState::StalledUploading:
+                return PictureGrid::Place {6, tr("Seeding")};
+            default:
+                return isThere ? PictureGrid::Place {7, tr("Completed")} : PictureGrid::Place {8, tr("Other")};
+            }
+        }},
+        {u"category"_s, tr("Category"), [](const QModelIndex &index)
+        {
+            const QString category = index.siblingAtColumn(TransferListModel::TR_CATEGORY).data().toString();
+            return category.isEmpty() ? PictureGrid::Place {1, tr("Uncategorized")} : PictureGrid::Place {0, category};
+        }},
+        {u"kind"_s, tr("Kind"), [](const QModelIndex &index)
+        {
+            return ListViews::byKind(PictureRow::kindOf(index.siblingAtColumn(TransferListModel::TR_NAME).data().toString()));
+        }},
+        {u"date"_s, tr("Date Added"), [value](const QModelIndex &index) { return ListViews::byDate(value(index, TransferListModel::TR_ADD_DATE).toDateTime()); }},
+        {u"size"_s, tr("Size"), [value](const QModelIndex &index) { return ListViews::bySize(value(index, TransferListModel::TR_SIZE).toLongLong()); }}
+    });
+    m_views->setEmptyText(tr("Nothing here"));
+    m_views->setTiles([value](const QModelIndex &index)
+    {
+        QStringList detail;
+        const PictureRow::Content content = TransferListDelegate::contentOf(index, detail);
+        const bool isWhole = (content.progress < 0) || (content.progress >= 1);
+        PictureGrid::Tile tile;
+        tile.title = content.title;
+        tile.kind = content.kind;
+        tile.mark = index.siblingAtColumn(TransferListModel::TR_NAME).data(Qt::DecorationRole).value<QIcon>();
+        tile.progress = content.progress;
+        tile.isResting = content.isResting;
+        if (isWhole)
+        {
+            tile.detail = detail.join(u" \u00B7 "_s);
+            const QDateTime added = value(index, TransferListModel::TR_ADD_DATE).toDateTime();
+            tile.more = added.isValid() ? QLocale().toString(added.date(), QLocale::ShortFormat) : QString();
+        }
+        else
+        {
+            tile.detail = detail.takeFirst();
+            tile.more = detail.join(u" \u00B7 "_s);
+        }
+        return tile;
+    });
+    connect(m_views, &ListViews::shown, this, [this] { showViewer(m_storeViewerShown.get(false)); });
+}
+
+ListViews *TransferListWidget::views() const
+{
+    return m_views;
 }
 
 PicturePane *TransferListWidget::viewer() const
@@ -1613,6 +1707,10 @@ PicturePane *TransferListWidget::viewer() const
 
 void TransferListWidget::showViewer(const bool shown)
 {
+    // in the gallery it's always there
+    if (m_views->isGallery())
+        return updateViewer();
+
     const bool isPossible = Pictures::instance()->isEnabled();
     if (isPossible)
         m_storeViewerShown = shown;
@@ -1632,7 +1730,9 @@ BitTorrent::Torrent *TransferListWidget::currentTorrent() const
 void TransferListWidget::updateViewer()
 {
     const BitTorrent::Torrent *torrent = currentTorrent();
-    if (!torrent || !m_storeViewerShown.get(false) || !Pictures::instance()->isEnabled())
+    if (!torrent && m_views->isGallery())
+        return m_viewer->show({.key = {}, .title = {}, .detail = {}, .note = tr("Nothing here"), .pictures = {}});
+    if (!torrent || (!m_storeViewerShown.get(false) && !m_views->isGallery()) || !Pictures::instance()->isEnabled())
         return m_viewer->hide();
 
     const QModelIndex row = m_sortFilterModel->mapToSource(currentIndex());
@@ -1665,7 +1765,7 @@ void TransferListWidget::keyPressEvent(QKeyEvent *event)
 {
     if (Pictures::instance()->isEnabled())
     {
-        if ((event->key() == Qt::Key_Space) && (event->modifiers() == Qt::NoModifier) && !m_viewer->isSampling() && currentTorrent())
+        if ((event->key() == Qt::Key_Space) && (event->modifiers() == Qt::NoModifier) && !m_viewer->isSampling() && !m_views->isGallery() && currentTorrent())
             return showViewer(m_viewer->isHidden());
         if (m_viewer->handleKey(event))
             return;

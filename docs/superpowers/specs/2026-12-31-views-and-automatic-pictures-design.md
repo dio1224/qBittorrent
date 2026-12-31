@@ -22,7 +22,7 @@ Results and downloads are picked by eye. The pictures have to be as large as you
 - Pages are read as soon as results come in, for all rows: what is on screen first, then the rest, also while another tab is open. The search doesn't wait for it, and it doesn't wait for the search.
 - The same torrent on two sites shares its pictures.
 - Sites that check for a robot are read in Dio's own Chrome, by the Mediawright extension, one after another in one small window. When the site shows its check, that's the end of it for this site: nothing is ticked, nothing is tried again by itself, and "Look up details" stays. The helper in ~/.qbt-cf is not used for this.
-- A video whose page has none gets stills from the file, when there is a magnet or torrent link without going to a page for it. Up to 4 results at a time, 3 stills each, 30 seconds for each result. Stills are kept, so the same result has them right away next time.
+- A video whose page has none gets stills from the file, when there is a magnet or torrent link without going to a page for it. Up to 6 results at a time, 3 stills each, 30 seconds for each result. Stills are kept, so the same result has them right away next time.
 - A switch in the View menu turns the stills off, because each means joining that torrent for a moment.
 
 ## Ways it could be done

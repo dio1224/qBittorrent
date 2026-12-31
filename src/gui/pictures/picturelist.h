@@ -60,6 +60,12 @@ public:
     PictureList(QTreeView *view, int column, const Source &source);
 
     void setHint(const Hint &hint);     // what a row without a picture says when the mouse rests on it
+    QString hint(const QModelIndex &index) const;
+    Entry entry(const QModelIndex &index) const;
+
+    // How large the pictures are
+    QSize box() const;
+    void setBox(const QSize &box);
 
     // This row's picture, as far as it's here, and how many there are
     void fill(PictureRow::Content &content, const QModelIndex &index, qreal ratio) const;
@@ -69,6 +75,7 @@ public:
 
 signals:
     void opened(const QModelIndex &index, int picture);
+    void currentChanged(const QString &key, int index);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -81,6 +88,7 @@ private:
     int m_column = 0;
     Source m_source;
     Hint m_hint;
+    QSize m_box = PictureRow::BOX;
     QHash<QString, int> m_current;
     QPersistentModelIndex m_hovered;
     int m_hoveredPicture = -1;

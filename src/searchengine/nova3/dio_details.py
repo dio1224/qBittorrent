@@ -1,4 +1,4 @@
-# VERSION: 1.13
+# VERSION: 1.14
 # Dio's build: reads a torrent's own page (description, MediaInfo, file list) and reports
 # quality details the name doesn't show, such as Dolby Vision or Atmos, and the page's pictures.
 #
@@ -524,7 +524,17 @@ def read(url, get):
     text, strict = page_text(source, raw)
     info = analyse(text, strict)
     info.update({"url": url, "ok": True, "pictures": pictures(source, raw)})
+    magnet = only_magnet(raw)
+    if magnet:
+        info["magnet"] = magnet
     return info
+
+
+def only_magnet(raw):
+    """The page's magnet link, when all of them are for one torrent: a list of several doesn't say which is meant."""
+    links = [html.unescape(m) for m in re.findall(r"""["'](magnet:\?[^"'<>\s]+)["']""", raw or "")]
+    hashes = {h.lower() for link in links for h in re.findall(r"btih:([0-9a-zA-Z]{32,40})", link)}
+    return links[0] if len(hashes) == 1 else ""
 
 
 def say(info):

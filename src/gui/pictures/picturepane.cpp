@@ -190,7 +190,16 @@ public:
 
     SampleView *view() const { return m_view; }
 
-    bool hasHeightForWidth() const override { return true; }
+    void setFilling(const bool filling)
+    {
+        m_isFilling = filling;
+        QSizePolicy policy {QSizePolicy::Expanding, (filling ? QSizePolicy::Expanding : QSizePolicy::Fixed)};
+        policy.setHeightForWidth(!filling);
+        setSizePolicy(policy);
+        updateGeometry();
+    }
+
+    bool hasHeightForWidth() const override { return !m_isFilling; }
     int heightForWidth(const int width) const override { return std::clamp(static_cast<int>(width * m_shape), 60, 1400); }
     QSize sizeHint() const override { return {360, heightForWidth(360)}; }
 
@@ -384,6 +393,7 @@ private:
     int m_count = 0;
     int m_hover = 0;
     int m_turn = 0;
+    bool m_isFilling = false;
 };
 
 // All of them, small. The one that's open stays in the middle
@@ -482,6 +492,7 @@ private:
 
 PicturePane::PicturePane(QWidget *parent)
     : QFrame(parent)
+    , m_closeButton {new GlyphButton(GlyphButton::Glyph::Close, this)}
     , m_title {new QLabel(this)}
     , m_detail {new QLabel(this)}
     , m_stage {new PictureStage(this)}
@@ -512,12 +523,8 @@ PicturePane::PicturePane(QWidget *parent)
     m_detail->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Minimum);
     m_detail->setForegroundRole(QPalette::PlaceholderText);
 
-    auto *closeButton = new GlyphButton(GlyphButton::Glyph::Close, this);
-    closeButton->setToolTip(tr("Close"));
-    connect(closeButton, &QAbstractButton::clicked, this, &PicturePane::closeRequested);
-    auto *head = new QHBoxLayout;
-    head->addWidget(m_title, 1);
-    head->addWidget(closeButton, 0, Qt::AlignTop);
+    m_closeButton->setToolTip(tr("Close"));
+    connect(m_closeButton, &QAbstractButton::clicked, this, &PicturePane::closeRequested);
 
     m_muteButton->setCheckable(true);
     m_muteButton->setToolTip(tr("Sound"));
@@ -551,23 +558,7 @@ PicturePane::PicturePane(QWidget *parent)
                 menu->addAction(tr("Open this picture"), this, [file] { QDesktopServices::openUrl(QUrl::fromLocalFile(file.data())); });
         }
     });
-    auto *buttons = new QHBoxLayout;
-    buttons->addWidget(m_sampleButton);
-    buttons->addWidget(m_downloadButton);
-    buttons->addStretch();
-    buttons->addWidget(m_moreButton);
-
-    auto *layout = new QVBoxLayout(this);
-    layout->setContentsMargins(12, 10, 12, 12);
-    layout->setSpacing(8);
-    layout->addLayout(head);
-    layout->addWidget(m_detail);
-    layout->addWidget(m_stage);
-    layout->addWidget(m_playBar);
-    layout->addWidget(m_files);
-    layout->addWidget(m_strip);
-    layout->addLayout(buttons);
-    layout->addStretch(1);
+    arrange();
 
     connect(m_sampleButton, &QPushButton::clicked, this, [this]
     {
@@ -607,6 +598,67 @@ PicturePane::PicturePane(QWidget *parent)
 PicturePane::~PicturePane()
 {
     delete m_sample.data();
+}
+
+void PicturePane::setLarge(const bool large)
+{
+    if (large == m_isLarge)
+        return;
+    m_isLarge = large;
+    arrange();
+}
+
+void PicturePane::arrange()
+{
+    // the widgets stay, only their places change
+    delete layout();
+    m_closeButton->setVisible(!m_isLarge);
+    m_stage->setFilling(m_isLarge);
+    auto *head = new QHBoxLayout;
+    head->addWidget(m_title, 1);
+    if (!m_isLarge)
+        head->addWidget(m_closeButton, 0, Qt::AlignTop);
+    auto *buttons = new QHBoxLayout;
+    buttons->addWidget(m_sampleButton);
+    buttons->addWidget(m_downloadButton);
+    buttons->addStretch();
+    buttons->addWidget(m_moreButton);
+
+    if (!m_isLarge)
+    {
+        auto *all = new QVBoxLayout(this);
+        all->setContentsMargins(12, 10, 12, 12);
+        all->setSpacing(8);
+        all->addLayout(head);
+        all->addWidget(m_detail);
+        all->addWidget(m_stage);
+        all->addWidget(m_playBar);
+        all->addWidget(m_files);
+        all->addWidget(m_strip);
+        all->addLayout(buttons);
+        all->addStretch(1);
+        return;
+    }
+
+    auto *side = new QVBoxLayout;
+    side->setSpacing(8);
+    side->addLayout(head);
+    side->addWidget(m_detail);
+    side->addWidget(m_files);
+    side->addSpacing(6);
+    side->addLayout(buttons);
+    side->addStretch(1);
+    side->addStrut(250);
+    auto *main = new QVBoxLayout;
+    main->setSpacing(8);
+    main->addWidget(m_stage, 1);
+    main->addWidget(m_playBar);
+    main->addWidget(m_strip);
+    auto *all = new QHBoxLayout(this);
+    all->setContentsMargins(16, 14, 16, 10);
+    all->setSpacing(18);
+    all->addLayout(main, 1);
+    all->addLayout(side);
 }
 
 QString PicturePane::key() const

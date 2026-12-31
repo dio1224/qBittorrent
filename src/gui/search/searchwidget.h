@@ -43,6 +43,7 @@ class QObject;
 class QStringListModel;
 
 class QJsonObject;
+class ListViews;
 class SearchFilterBuilder;
 class SearchJobWidget;
 
@@ -61,9 +62,12 @@ public:
     ~SearchWidget() override;
 
     void giveFocusToSearchInput();
+    // How the results of the tab that's open are shown; none when there's no tab
+    ListViews *currentViews() const;
 
 signals:
     void searchFinished(bool failed);
+    void currentViewsChanged();
 
 private:
     bool eventFilter(QObject *object, QEvent *event) override;

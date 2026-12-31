@@ -274,4 +274,26 @@ namespace MacUtils
             return QPixmap::fromImage(modules.scaled(size, size, Qt::KeepAspectRatio, Qt::FastTransformation));
         }
     }
+
+    bool isRunning(const QString &bundleID)
+    {
+        @autoreleasepool
+        {
+            return [NSRunningApplication runningApplicationsWithBundleIdentifier:bundleID.toNSString()].count > 0;
+        }
+    }
+
+    void openQuietly(const QString &address, const QString &bundleID)
+    {
+        @autoreleasepool
+        {
+            NSURL *app = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:bundleID.toNSString()];
+            NSURL *url = [NSURL URLWithString:address.toNSString()];
+            if (!app || !url)
+                return;
+            NSWorkspaceOpenConfiguration *how = [NSWorkspaceOpenConfiguration configuration];
+            how.activates = NO;
+            [NSWorkspace.sharedWorkspace openURLs:@[url] withApplicationAtURL:app configuration:how completionHandler:nil];
+        }
+    }
 }

@@ -81,8 +81,8 @@ QSize TransferListDelegate::sizeHint(const QStyleOptionViewItem &option, const Q
     {
         QSize size = QStyledItemDelegate::sizeHint(option, index);
         if (index.column() == TransferListModel::TR_NAME)
-            size.rwidth() += PictureRow::BOX.width() + 16;
-        size.setHeight(PictureRow::height());
+            size.rwidth() += m_pictures->box().width() + 16;
+        size.setHeight(PictureRow::height(m_pictures->box()));
         return size;
     }
 
@@ -157,7 +157,7 @@ void TransferListDelegate::paint(QPainter *painter, const QStyleOptionViewItem &
     }
 }
 
-void TransferListDelegate::paintName(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const
+PictureRow::Content TransferListDelegate::contentOf(const QModelIndex &index, QStringList &detail)
 {
     using BitTorrent::TorrentState;
     const auto value = [&index](const int column) { return index.siblingAtColumn(column).data(TransferListModel::UnderlyingDataRole); };
@@ -169,17 +169,11 @@ void TransferListDelegate::paintName(QPainter *painter, const QStyleOptionViewIt
     const QString stateText = index.siblingAtColumn(TransferListModel::TR_STATUS).data().toString();
     const QString sizeText = Utils::Misc::friendlyUnit(size);
 
-    QStyleOptionViewItem own {option};
-    initStyleOption(&own, index);
     PictureRow::Content content;
-    content.title = index.data().toString();
+    content.title = index.siblingAtColumn(TransferListModel::TR_NAME).data().toString();
     content.kind = PictureRow::kindOf(content.title);
-    content.mark = own.icon;
     content.isResting = isResting(state);
     content.color = index.data(Qt::ForegroundRole).value<QColor>();
-    m_pictures->fill(content, index, painter->device()->devicePixelRatioF());
-
-    QStringList detail;
     if (progress < 1)
     {
         if (size > 0)
@@ -204,6 +198,17 @@ void TransferListDelegate::paintName(QPainter *painter, const QStyleOptionViewIt
     {
         detail = {sizeText, stateText};
     }
+    return content;
+}
+
+void TransferListDelegate::paintName(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const
+{
+    QStyleOptionViewItem own {option};
+    initStyleOption(&own, index);
+    QStringList detail;
+    PictureRow::Content content = contentOf(index, detail);
+    content.mark = own.icon;
     content.detail = detail.join(u" \u00B7 "_s);
+    m_pictures->fill(content, index, painter->device()->devicePixelRatioF());
     PictureRow::paint(painter, own, content);
 }

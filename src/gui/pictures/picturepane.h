@@ -72,6 +72,8 @@ public:
     ~PicturePane() override;
 
     void show(const Subject &subject);
+    // As the main thing instead of beside a list: the picture takes all the room, the words and buttons stand next to it
+    void setLarge(bool large);
     void setCurrent(int index);
     void step(int by);
     int current() const;
@@ -101,6 +103,7 @@ protected:
     void hideEvent(QHideEvent *event) override;
 
 private:
+    void arrange();
     void updatePicture();
     void updateSample();
     void updateButtons();
@@ -111,7 +114,9 @@ private:
     QPointer<Sample> m_sample;
     bool m_isSliding = false;
     bool m_wasOpened = false;       // the player has the clip
+    bool m_isLarge = false;
 
+    GlyphButton *m_closeButton = nullptr;
     QLabel *m_title = nullptr;
     QLabel *m_detail = nullptr;
     PictureStage *m_stage = nullptr;

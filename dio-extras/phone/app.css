@@ -117,6 +117,30 @@ summary { min-height: 44px; display: flex; align-items: center; color: var(--blu
 .rule .val { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; }
 .rule .val select { width: 92px; flex: none; }
 input[type=date] { width: 100%; min-height: 46px; padding: 0 13px; border: 1px solid var(--line); border-radius: 11px; background: var(--card); }
+.looks { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-bottom: 10px; }
+.looks select { flex: 1; min-width: 0; min-height: 44px; }
+.looks .seg { flex: none; grid-template-columns: 44px 44px; margin: 0; }
+.looks .seg button { display: grid; place-items: center; min-height: 38px; }
+.looks .seg svg { width: 21px; height: 21px; }
+input[data-act=wide] { width: 120px; height: 34px; margin: 0; accent-color: var(--blue); }
+.links input[data-act=wide] { margin-left: auto; }
+.links { align-items: center; }
+.list .shot { width: var(--w); height: calc(var(--w) * .605); }
+.list .shot.square { width: min(var(--w), 116px); height: min(var(--w), 116px); }
+.large .item { grid-template-columns: auto minmax(0, 1fr); }
+.large .item.slim { grid-template-columns: minmax(0, 1fr); }
+.large .item .shot { grid-row: 1 / 3; }
+.large .acts, .large .acts[style] { margin: 0 0 -8px -10px !important; flex-direction: row !important; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(var(--w), 100%), 1fr)); gap: 18px 12px; background: none; border: 0; }
+.tiles > * + * { border-top: 0; }
+.tiles .item, .tiles .item.slim { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr auto; gap: 6px; padding: 0; }
+.tiles .item.slim { grid-template-rows: 1fr auto; }
+.tiles .shot, .tiles .shot.square { width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 10px; }
+.tiles .shot.square img { object-fit: contain; }
+.tiles .t { font-size: 15px; -webkit-line-clamp: 2; }
+.tiles .d { font-size: 13px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.tiles .acts, .tiles .acts[style] { margin: -6px 0 0 -10px !important; flex-direction: row !important; }
+.tiles .none { grid-column: 1 / -1; }
 .shot { width: 76px; height: 46px; border-radius: 7px; background: var(--well); position: relative; overflow: hidden; display: grid; place-items: center; color: var(--soft); }
 .shot.square { height: 76px; }
 .shot img { width: 100%; height: 100%; object-fit: cover; }

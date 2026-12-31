@@ -40,6 +40,7 @@
 #include "base/settingvalue.h"
 #include "gui/guiaddtorrentmanager.h"
 #include "gui/guiapplicationcomponent.h"
+#include "gui/pictures/resultstills.h"
 #include "releaseinfo.h"
 #include "searchsortmodel.h"
 
@@ -57,6 +58,7 @@ class QStandardItemModel;
 class QTimer;
 
 class LineEdit;
+class ListViews;
 class PictureList;
 class PicturePane;
 class Sample;
@@ -125,6 +127,9 @@ public:
     QJsonObject phoneAct(const QString &what, const QJsonObject &request);
     QString category() const;
     QStringList plugins() const;
+
+    // As icons, as a list, or as a gallery
+    ListViews *views() const;
 
 signals:
     void resultsCountUpdated();
@@ -201,10 +206,12 @@ private:
 
     // Pictures and samples. A row is one of the source model here
     void createPictures();
+    void createViews();
     void rememberPage(int row, const QString &page, bool isMain);
     QString bestPage(int row) const;
     QList<Picture> picturesOf(int row) const;
     QString pageToRead(int row) const;
+    bool wantsStills(int row, ResultStills::Wish &wish) const;
     QString pictureHint(int row) const;
     void readPagesSoon();
     void readPages();
@@ -277,8 +284,10 @@ private:
 
     PictureList *m_pictureList = nullptr;
     PicturePane *m_viewer = nullptr;
+    ListViews *m_views = nullptr;
     QSplitter *m_splitter = nullptr;
     QTimer *m_pagesTimer = nullptr;
+    bool m_isFresh = false;                 // searched for just now, not left from the last time
     QHash<QString, QList<int>> m_rowsByPage;
     QPointer<Sample> m_stillMaker;
     int m_stillRow = -1;

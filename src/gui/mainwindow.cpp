@@ -87,8 +87,10 @@
 #include "interfaces/iguiapplication.h"
 #include "lineedit.h"
 #include "optionsdialog.h"
+#include "pictures/listviews.h"
 #include "pictures/picturepane.h"
 #include "pictures/pictures.h"
+#include "pictures/viewbar.h"
 #include "phonedialog.h"
 #include "powermanagement/powermanagement.h"
 #include "properties/peerlistwidget.h"
@@ -281,6 +283,9 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     auto *spacer = new QWidget(this);
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     m_ui->toolBar->insertWidget(m_columnFilterAction, spacer);
+    // Dio: icons, list or gallery, for downloads and for search results
+    m_viewBar = new ViewBar(this);
+    m_viewBarAction = m_ui->toolBar->insertWidget(m_columnFilterAction, m_viewBar);
 
     // Transfer List tab
     m_transferListWidget = new TransferListWidget(app, this);
@@ -800,6 +805,7 @@ void MainWindow::displaySearchTab(bool enable)
         if (!m_searchWidget)
         {
             m_searchWidget = new SearchWidget(app(), this);
+            connect(m_searchWidget, &SearchWidget::currentViewsChanged, this, &MainWindow::updateViewBar);
             connect(m_searchWidget, &SearchWidget::searchFinished, this, [this](const bool failed)
             {
                 if (app()->desktopIntegration()->isNotificationsEnabled() && (currentTabWidget() != m_searchWidget))
@@ -856,9 +862,11 @@ void MainWindow::tabChanged([[maybe_unused]] const int newTab)
         qDebug("Changed tab to transfer list, refreshing the list");
         m_propertiesWidget->loadDynamicData();
         m_columnFilterAction->setVisible(true);
+        updateViewBar();
         return;
     }
     m_columnFilterAction->setVisible(false);
+    updateViewBar();
 
     if (m_tabs->currentWidget() == m_searchWidget)
     {
@@ -881,6 +889,15 @@ void MainWindow::saveSplitterSettings() const
 
     auto *pref = Preferences::instance();
     pref->setFiltersSidebarWidth(m_splitter->sizes()[0]);
+}
+
+// Dio: the bar is for the list that's open
+void MainWindow::updateViewBar()
+{
+    ListViews *views = (m_tabs->currentWidget() == m_splitter) ? m_transferListWidget->views()
+        : (m_searchWidget && (m_tabs->currentWidget() == m_searchWidget)) ? m_searchWidget->currentViews() : nullptr;
+    m_viewBar->setViews(views);
+    m_viewBarAction->setVisible(views != nullptr);
 }
 
 // Dio: the large view of a download's pictures, at the right of the list, and its switches in the View menu
@@ -914,13 +931,29 @@ void MainWindow::createPictureViewer()
     connect(inLists, &QAction::toggled, artwork, &QAction::setEnabled);
     connect(large, &QAction::triggered, m_transferListWidget, &TransferListWidget::showViewer);
     connect(artwork, &QAction::toggled, pictures, &Pictures::setArtworkEnabled);
-    m_ui->menuView->insertActions(m_ui->actionSearchWidget, {inLists, large, artwork});
+    auto *stills = new QAction(tr("&Stills from the File in Search Results"), this);
+    stills->setCheckable(true);
+    stills->setChecked(pictures->areSearchStillsEnabled());
+    stills->setEnabled(pictures->isEnabled());
+    stills->setToolTip(tr("When a result's page has no pictures. It joins the torrent for a moment, so others on it can see your address"));
+    connect(stills, &QAction::toggled, pictures, &Pictures::setSearchStillsEnabled);
+    connect(pictures, &Pictures::switched, this, [pictures, inLists, large, artwork, stills]
+    {
+        // it can be changed in the view options, too
+        inLists->setChecked(pictures->isEnabled());
+        stills->setChecked(pictures->areSearchStillsEnabled());
+        for (QAction *action : {large, artwork, stills})
+            action->setEnabled(pictures->isEnabled());
+    });
+    m_ui->menuView->insertActions(m_ui->actionSearchWidget, m_viewBar->menuActions());
+    m_ui->menuView->insertSeparator(m_ui->actionSearchWidget);
+    m_ui->menuView->insertActions(m_ui->actionSearchWidget, {inLists, large, artwork, stills});
     m_ui->menuView->insertSeparator(m_ui->actionSearchWidget);
 
     connect(m_transferListWidget, &TransferListWidget::viewerShown, this, [this, viewer, large](const bool shown)
     {
         large->setChecked(shown);
-        if (!shown || viewer->isHidden())
+        if (!shown || viewer->isHidden() || (viewer->parentWidget() != m_splitter))
             return;
         // the list gives up the room for it
         QList<int> sizes = m_splitter->sizes();

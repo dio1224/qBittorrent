@@ -39,6 +39,7 @@
 #include "guiapplicationcomponent.h"
 #include "transferlistmodel.h"
 
+class ListViews;
 class Path;
 class PictureList;
 class PicturePane;
@@ -68,6 +69,8 @@ public:
     // Dio: the large view of the pictures, for the window to put next to this list
     PicturePane *viewer() const;
     void showViewer(bool shown);
+    // As icons, as this list, or as a gallery
+    ListViews *views() const;
 
 public slots:
     void setSelectionCategory(const QString &category);
@@ -153,6 +156,7 @@ private:
     QList<BitTorrent::Torrent *> getVisibleTorrents() const;
     int visibleColumnsCount() const;
     void createPictures();
+    void createViews();
     BitTorrent::Torrent *currentTorrent() const;
     void updateViewer();
     void playSample();
@@ -161,5 +165,6 @@ private:
     TransferListSortModel *m_sortFilterModel = nullptr;
     PictureList *m_pictureList = nullptr;
     PicturePane *m_viewer = nullptr;
+    ListViews *m_views = nullptr;
     SettingValue<bool> m_storeViewerShown;
 };

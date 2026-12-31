@@ -77,6 +77,7 @@
 #include "gui/interfaces/iguiapplication.h"
 #include "gui/lineedit.h"
 #include "gui/pictures/phonepictures.h"
+#include "gui/pictures/listviews.h"
 #include "gui/pictures/picturelist.h"
 #include "gui/pictures/picturepane.h"
 #include "gui/pictures/picturerow.h"
@@ -461,7 +462,7 @@ namespace
         {
             QSize size = QStyledItemDelegate::sizeHint(option, index);
             if ((index.column() == SearchSortModel::NAME) && Pictures::instance()->isEnabled())
-                size = {(size.width() + PictureRow::BOX.width() + 16), PictureRow::height()};
+                size = {(size.width() + m_pictures->box().width() + 16), PictureRow::height(m_pictures->box())};
             return size;
         }
 
@@ -794,6 +795,8 @@ void SearchJobWidget::runSearches(const QString &pattern, const QStringList &que
 
     m_searchResults.clear();
     clearResults();
+    m_isFresh = true;
+    Pictures::instance()->startAfresh();
 
     m_searchPattern = pattern;
     m_proxyModel->setNameFilter(m_searchPattern);
@@ -2425,10 +2428,14 @@ void SearchJobWidget::createPictures()
     });
     connect(m_viewer, &PicturePane::closeRequested, this, [this]
     {
+        if (m_views->isGallery())
+            return;
         m_storeViewerShown = false;
         showViewer(false);
         m_ui->resultsBrowser->setFocus();
     });
+
+    createViews();
 
     m_pagesTimer = new QTimer(this);
     m_pagesTimer->setSingleShot(true);
@@ -2452,6 +2459,12 @@ void SearchJobWidget::createPictures()
         if (rows.isEmpty())
             return;
         m_ui->resultsBrowser->viewport()->update();
+        // so it's there already when you scroll to it
+        if (m_isFresh)
+        {
+            if (const QList<Picture> found = Pictures::instance()->ofPage(page); !found.isEmpty())
+                Pictures::instance()->prefetch(found.first().small);
+        }
         readPagesSoon();
         if (rows.contains(currentRow()))
             updateViewer();
@@ -2462,6 +2475,73 @@ void SearchJobWidget::createPictures()
             showViewer(false);
         readPagesSoon();
     });
+    connect(ResultStills::instance(), &ResultStills::changed, this, [this](const QString &page)
+    {
+        if (m_rowsByPage.value(page).contains(currentRow()))
+            updateViewer();
+    });
+}
+
+void SearchJobWidget::createViews()
+{
+    const auto cell = [](const QModelIndex &index, const int column) { return index.siblingAtColumn(column).data().toString(); };
+    const auto value = [](const QModelIndex &index, const int column) { return index.siblingAtColumn(column).data(SearchSortModel::UnderlyingDataRole); };
+    const auto quality = [cell](const QModelIndex &index)
+    {
+        QString text = cell(index, SearchSortModel::RESOLUTION);
+        if (text == u"2160p")
+            text = u"4K"_s;
+        if (const QString hdr = cell(index, SearchSortModel::HDR_FORMAT); !hdr.isEmpty() && (hdr != u"SDR"))
+            text += (text.isEmpty() ? QString() : u" "_s) + hdr;
+        return text;
+    };
+
+    m_views = new ListViews(m_ui->resultsBrowser, SearchSortModel::NAME, m_pictureList, m_viewer, Look::of(Look::Where::Search));
+    m_views->setSortColumns({SearchSortModel::NAME, SearchSortModel::SIZE, SearchSortModel::SEEDS, SearchSortModel::LEECHES, SearchSortModel::PUB_DATE
+        , SearchSortModel::RESOLUTION, SearchSortModel::ENGINE_NAME});
+    m_views->setGroupings({
+        {u"site"_s, tr("Site"), [cell](const QModelIndex &index) { return PictureGrid::Place {0, cell(index, SearchSortModel::ENGINE_NAME)}; }},
+        {u"resolution"_s, tr("Resolution"), [cell](const QModelIndex &index)
+        {
+            const QString text = cell(index, SearchSortModel::RESOLUTION);
+            const int lines = QStringView(text).left(qMax(qsizetype(0), text.indexOf(u'p'))).toInt();
+            return (lines > 0) ? PictureGrid::Place {static_cast<double>(-lines), ((lines == 2160) ? tr("4K") : text)} : PictureGrid::Place {1, (text.isEmpty() ? tr("Not Said") : text)};
+        }},
+        {u"kind"_s, tr("Kind"), [cell](const QModelIndex &index) { return ListViews::byKind(PictureRow::kindOf(cell(index, SearchSortModel::NAME))); }},
+        {u"date"_s, tr("Date"), [value](const QModelIndex &index) { return ListViews::byDate(value(index, SearchSortModel::PUB_DATE).toDateTime()); }},
+        {u"size"_s, tr("Size"), [value](const QModelIndex &index) { return ListViews::bySize(value(index, SearchSortModel::SIZE).toLongLong()); }},
+        {u"owned"_s, tr("Ownership"), [cell](const QModelIndex &index)
+        {
+            const QString text = cell(index, SearchSortModel::IN_PLEX);
+            return text.isEmpty() ? PictureGrid::Place {0, tr("Not Yet Yours")} : PictureGrid::Place {1, text};
+        }}
+    });
+    m_views->setTiles([cell, value, quality](const QModelIndex &index)
+    {
+        PictureGrid::Tile tile;
+        tile.title = cell(index, SearchSortModel::NAME);
+        tile.kind = PictureRow::kindOf(tile.title);
+        tile.badge = quality(index);
+        QStringList detail {cell(index, SearchSortModel::SIZE)};
+        if (const int seeds = value(index, SearchSortModel::SEEDS).toInt(); seeds >= 0)
+            detail.append((seeds == 1) ? tr("1 seeder") : tr("%1 seeders").arg(QLocale().toString(seeds)));
+        tile.detail = detail.join(u" \u00B7 "_s);
+        QStringList more {cell(index, SearchSortModel::ENGINE_NAME)};
+        if (const QString owned = cell(index, SearchSortModel::IN_PLEX); !owned.isEmpty())
+            more.prepend(owned);
+        else if (const QDateTime date = value(index, SearchSortModel::PUB_DATE).toDateTime(); date.isValid())
+            more.append(QLocale().toString(date.toLocalTime().date(), QLocale::ShortFormat));
+        tile.more = more.join(u" \u00B7 "_s);
+        tile.isDone = index.siblingAtColumn(0).data(LinkVisitedRole).toBool();
+        return tile;
+    });
+    connect(m_views, &ListViews::shown, this, [this] { showViewer(m_storeViewerShown.get(false)); });
+    connect(m_views, &ListViews::scrolled, this, &SearchJobWidget::readPagesSoon);
+}
+
+ListViews *SearchJobWidget::views() const
+{
+    return m_views;
 }
 
 void SearchJobWidget::rememberPage(const int row, const QString &page, const bool isMain)
@@ -2497,7 +2577,13 @@ QString SearchJobWidget::bestPage(const int row) const
 
 QList<Picture> SearchJobWidget::picturesOf(const int row) const
 {
-    return Pictures::instance()->ofPage(bestPage(row));
+    const QList<Picture> own = Pictures::instance()->ofPage(bestPage(row));
+    if (!own.isEmpty() || (row < 0) || (row >= m_rowInfo.size()))
+        return own;
+    // the same torrent may be on another site, too
+    const QString hash = m_rowInfo.at(row).infoHash;
+    const int other = hash.isEmpty() ? row : m_rowByHash.value(hash, row);
+    return (other == row) ? own : Pictures::instance()->ofPage(bestPage(other));
 }
 
 QString SearchJobWidget::pageToRead(const int row) const
@@ -2505,17 +2591,56 @@ QString SearchJobWidget::pageToRead(const int row) const
     if ((row < 0) || (row >= m_rowInfo.size()))
         return {};
     const auto *pictures = Pictures::instance();
-    for (const QString &page : m_rowInfo.at(row).pages)
+    // one that has pictures is enough
+    const QStringList &pages = m_rowInfo.at(row).pages;
+    if (std::ranges::any_of(pages, [pictures](const QString &page) { return !pictures->ofPage(page).isEmpty(); }))
+        return {};
+    QString last;
+    for (const QString &page : pages)
     {
         if (!isWebPage(page))
             continue;
         const Pictures::Page state = pictures->pageState(page);
-        if ((state == Pictures::Page::Unknown) || (state == Pictures::Page::Waiting))
+        if ((state != Pictures::Page::Unknown) && (state != Pictures::Page::Waiting))
+            continue;
+        // sites that check for a robot take longer, so they come last
+        if (!pictures->isAsking(page))
             return page;
-        if (!pictures->ofPage(page).isEmpty())
-            return {};
+        if (last.isEmpty())
+            last = page;
     }
-    return {};
+    return last;
+}
+
+// Its pages have nothing to show: then the file itself may, when there's a way to it that doesn't go over a page
+bool SearchJobWidget::wantsStills(const int row, ResultStills::Wish &wish) const
+{
+    if ((row < 0) || (row >= m_rowInfo.size()))
+        return false;
+    const RowInfo &info = m_rowInfo.at(row);
+    if (info.seeds == 0)
+        return false;
+    const PictureRow::Kind kind = PictureRow::kindOf(m_searchListModel->index(row, SearchSortModel::NAME).data().toString());
+    if (((kind != PictureRow::Kind::Video) && (kind != PictureRow::Kind::Other)) || ((info.size > 0) && (info.size < (40LL * 1024 * 1024))))
+        return false;
+
+    wish.page = bestPage(row);
+    wish.hash = info.infoHash;
+    wish.engine = m_searchListModel->index(row, SearchSortModel::ENGINE_NAME).data(SearchSortModel::UnderlyingDataRole).toString();
+    const QString link = m_searchListModel->index(row, SearchSortModel::DL_LINK).data().toString();
+    if (link.startsWith(u"magnet:", Qt::CaseInsensitive))
+    {
+        wish.link = link;
+    }
+    else if (const QUrl url {link}; url.path().endsWith(u".torrent", Qt::CaseInsensitive) && !Pictures::instance()->isAsking(link))
+    {
+        wish.link = link;
+    }
+    else if (const QString magnet = Pictures::instance()->pageDetails(wish.page)[u"magnet"_s].toString(); !magnet.isEmpty())
+    {
+        wish.link = magnet;
+    }
+    return !wish.page.isEmpty() && (!wish.link.isEmpty() || !wish.hash.isEmpty());
 }
 
 QString SearchJobWidget::pictureHint(const int row) const
@@ -2538,6 +2663,20 @@ QString SearchJobWidget::pictureHint(const int row) const
     }
     if (isComing)
         return tr("Looking for pictures...");
+    const QString page = bestPage(row);
+    switch (ResultStills::instance()->state(page))
+    {
+    case ResultStills::State::Waiting:
+        return tr("Its page has no pictures. Stills from the file come next...");
+    case ResultStills::State::Working:
+        return tr("Its page has no pictures, so some are taken from the file...");
+    case ResultStills::State::Failed:
+        if (const QString why = ResultStills::instance()->trouble(page); !why.isEmpty())
+            return tr("No pictures on its page, and none from the file. %1").arg(why);
+        break;
+    default:
+        break;
+    }
     if (isAsking)
         return tr("This site checks for a robot before it shows a page. \"Look up details\" gets the pictures");
     if (hasPage)
@@ -2551,37 +2690,52 @@ void SearchJobWidget::readPagesSoon()
         m_pagesTimer->start();
 }
 
-// What's on screen first, then what comes next, then the top of the list
+// What's on screen first, then what comes next, then all the rest. It goes on while another tab is open, and doesn't wait for
+// the search to end. Results from last time are only looked at when they're shown
 void SearchJobWidget::readPages()
 {
+    auto *pictures = Pictures::instance();
     const bool isOnPhone = m_phoneAsked.isValid() && !m_phoneAsked.hasExpired(30'000);
-    if (!isVisible() && !isOnPhone)
-        return Pictures::instance()->readPages(this, {});
-
-    const int MOST = isVisible() ? 120 : m_phoneRows;
-    QStringList pages;
-    QSet<QString> known;
-    const auto want = [this, &pages, &known](const int shownRow)
+    const bool isInFront = isVisible() || isOnPhone;
+    if (!pictures->isEnabled() || (!isInFront && !m_isFresh))
     {
-        const QString page = pageToRead(m_proxyModel->mapToSource(m_proxyModel->index(shownRow, 0)).row());
-        if (!page.isEmpty() && !known.contains(page))
-        {
-            known.insert(page);
-            pages.append(page);
-        }
-    };
-    const QTreeView *list = m_ui->resultsBrowser;
+        pictures->readPages(this, {});
+        ResultStills::instance()->want(this, {}, false);
+        return;
+    }
+
     const int count = m_proxyModel->rowCount();
-    if (list->currentIndex().isValid())
-        want(list->currentIndex().row());
-    const QModelIndex top = list->indexAt(QPoint(4, 4));
-    const int first = top.isValid() ? top.row() : 0;
-    const int shown = isVisible() ? ((list->viewport()->height() / PictureRow::height()) + 32) : 0;
-    for (int i = first; i < std::min(count, (first + shown)); ++i)
-        want(i);
-    for (int i = 0; i < std::min(count, MOST); ++i)
-        want(i);
-    Pictures::instance()->readPages(this, pages);
+    QList<int> order;
+    order.reserve(count + 200);
+    if (const QModelIndex current = m_ui->resultsBrowser->currentIndex(); current.isValid())
+        order.append(current.row());
+    if (isVisible())
+    {
+        const QList<int> inView = m_views->rowsInView();
+        order += inView;
+        for (int row = inView.isEmpty() ? 0 : inView.last(); row < std::min(count, (inView.value(inView.size() - 1) + 40)); ++row)
+            order.append(row);
+    }
+    for (int row = 0; row < count; ++row)
+        order.append(row);
+
+    QStringList pages;
+    QList<ResultStills::Wish> wishes;
+    QList<bool> seen(count, false);
+    const bool hasStills = pictures->areSearchStillsEnabled() && Sample::isPossible();
+    for (const int shownRow : asConst(order))
+    {
+        if ((shownRow >= count) || seen[shownRow])
+            continue;
+        seen[shownRow] = true;
+        const int row = m_proxyModel->mapToSource(m_proxyModel->index(shownRow, 0)).row();
+        if (const QString page = pageToRead(row); !page.isEmpty())
+            pages.append(page);
+        else if (ResultStills::Wish wish; hasStills && picturesOf(row).isEmpty() && wantsStills(row, wish))
+            wishes.append(wish);
+    }
+    pictures->readPages(this, pages, isInFront);
+    ResultStills::instance()->want(this, wishes, isInFront);
 }
 
 int SearchJobWidget::currentRow() const
@@ -2592,6 +2746,9 @@ int SearchJobWidget::currentRow() const
 
 void SearchJobWidget::showViewer(const bool shown)
 {
+    // in the gallery it's always there
+    if (m_views->isGallery())
+        return fillViewer();
     if (!shown)
         return m_viewer->hide();
     if (currentRow() < 0)
@@ -2617,6 +2774,8 @@ void SearchJobWidget::updateViewer()
 void SearchJobWidget::fillViewer()
 {
     const int row = currentRow();
+    if ((row < 0) && m_views->isGallery())
+        return m_viewer->show({.key = {}, .title = {}, .detail = {}, .note = ((m_status == Status::Ongoing) ? tr("Searching...") : tr("Nothing here")), .pictures = {}});
     if (row < 0)
         return m_viewer->hide();
 
@@ -2739,7 +2898,7 @@ bool SearchJobWidget::eventFilter(QObject *watched, QEvent *event)
     if ((watched == m_ui->resultsBrowser) && (event->type() == QEvent::KeyPress) && Pictures::instance()->isEnabled())
     {
         const auto *key = static_cast<QKeyEvent *>(event);
-        if ((key->key() == Qt::Key_Space) && (key->modifiers() == Qt::NoModifier) && !m_viewer->isSampling())
+        if ((key->key() == Qt::Key_Space) && (key->modifiers() == Qt::NoModifier) && !m_viewer->isSampling() && !m_views->isGallery())
         {
             // like a quick look in the Finder
             if (m_viewer->isHidden())

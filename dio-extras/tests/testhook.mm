@@ -156,6 +156,31 @@ QJsonObject TestHook::perform(const QJsonObject &step)
         return no(u"no such action"_s);
     }
 
+    if (what == u"submenu")
+    {
+        // one of a menu's entries, without opening the menu on the screen
+        QJsonArray items;
+        for (QWidget *top : QApplication::topLevelWidgets())
+        {
+            for (QMenu *menu : top->findChildren<QMenu *>())
+            {
+                if (plain(menu->title()) != step[u"title"_s].toString())
+                    continue;
+                emit menu->aboutToShow();
+                for (QAction *action : menu->actions())
+                {
+                    items.append(QString(plain(action->text()) + (action->isChecked() ? u" *"_s : QString())));
+                    if (plain(action->text()) == step[u"item"_s].toString())
+                    {
+                        action->trigger();
+                        return yes;
+                    }
+                }
+            }
+        }
+        return {{u"ok"_s, step[u"item"_s].toString().isEmpty()}, {u"items"_s, items}};
+    }
+
     QWidget *widget = find(step);
     if (!widget)
         return no(u"no such widget"_s);
@@ -183,7 +208,11 @@ QJsonObject TestHook::perform(const QJsonObject &step)
     }
     if (what == u"grab")
     {
-        return widget->grab().save(step[u"file"_s].toString()) ? yes : no(u"not saved"_s);
+        // buttons and menus ask what the window looks like
+        __block bool isSaved = false;
+        const QString file = step[u"file"_s].toString();
+        [NSApp.effectiveAppearance performAsCurrentDrawingAppearance:^{ isSaved = widget->grab().save(file); }];
+        return isSaved ? yes : no(u"not saved"_s);
     }
     if (what == u"screen")
     {

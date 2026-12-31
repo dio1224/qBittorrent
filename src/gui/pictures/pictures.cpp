@@ -61,6 +61,7 @@
 #include "base/utils/compare.h"
 #include "base/utils/foreignapps.h"
 #include "base/utils/fs.h"
+#include "chromereader.h"
 #include "sample.h"
 
 using namespace std::chrono_literals;
@@ -81,6 +82,9 @@ namespace
     {
         if ((url.scheme() != u"https") && (url.scheme() != u"http"))
             return false;
+        static const QStringList testSites = qEnvironmentVariable("SHAREWRIGHT_TEST_SITE").split(u',', Qt::SkipEmptyParts);
+        if (testSites.contains(url.authority()))
+            return true;
         const QString host = url.host().toLower();
         if (host.isEmpty() || !host.contains(u'.') || host.endsWith(u".local") || host.endsWith(u".lan") || host.endsWith(u".home") || host.endsWith(u".internal"))
             return QHostAddress(host).isGlobal();
@@ -247,6 +251,7 @@ Pictures::Pictures(AddTorrentManager *addTorrentManager, QObject *parent)
     , m_addTorrentManager {addTorrentManager}
     , m_storeEnabled {u"Dio/Pictures"_s}
     , m_storeArtwork {u"Dio/MatchArtwork"_s}
+    , m_storeSearchStills {u"Dio/SearchStills"_s}
     , m_folder {specialFolderLocation(SpecialFolder::Cache) / Path(u"pictures"_s)}
     , m_restTimer {new QTimer(this)}
     , m_pixmaps {96 * 1024}     // KB
@@ -260,6 +265,28 @@ Pictures::Pictures(AddTorrentManager *addTorrentManager, QObject *parent)
 
     m_restTimer->setSingleShot(true);
     connect(m_restTimer, &QTimer::timeout, this, &Pictures::readNext);
+
+    auto *chrome = ChromeReader::instance();
+    connect(chrome, &ChromeReader::pageRead, this, &Pictures::readGiven);
+    connect(chrome, &ChromeReader::pageFailed, this, [this](const QString &page)
+    {
+        m_pages[page].state = Page::Failed;
+        emit pageChanged(page);
+    });
+    connect(chrome, &ChromeReader::siteAsks, this, [this](const QString &site)
+    {
+        QStringList changed;
+        for (auto iter = m_pages.begin(); iter != m_pages.end(); ++iter)
+        {
+            if (((iter->state == Page::Unknown) || (iter->state == Page::Waiting)) && (QUrl(iter.key()).host() == site))
+            {
+                iter->state = Page::Asks;
+                changed.append(iter.key());
+            }
+        }
+        for (const QString &page : asConst(changed))
+            emit pageChanged(page);
+    });
     m_saveTimer->setSingleShot(true);
     connect(m_saveTimer, &QTimer::timeout, this, &Pictures::save);
     connect(m_lookTimer, &QTimer::timeout, this, &Pictures::lookAgain);
@@ -343,6 +370,19 @@ void Pictures::setArtworkEnabled(const bool enabled)
     emit switched();
 }
 
+bool Pictures::areSearchStillsEnabled() const
+{
+    return m_storeSearchStills.get(true);
+}
+
+void Pictures::setSearchStillsEnabled(const bool enabled)
+{
+    if (enabled == areSearchStillsEnabled())
+        return;
+    m_storeSearchStills = enabled;
+    emit switched();
+}
+
 // ---- The script
 
 void Pictures::ask(const QJsonObject &question)
@@ -419,8 +459,10 @@ void Pictures::handleAnswer(const QJsonObject &answer)
         }
         else if (answer[u"check"].toBool())
         {
-            info.state = Page::Asks;
-            m_asking.insert(QUrl(page).host());
+            // your own browser may be let in
+            const QString site = QUrl(page).host();
+            m_asking.insert(site);
+            info.state = ChromeReader::instance()->canRead(site) ? Page::Unknown : Page::Asks;
         }
         else if (answer.contains(u"later"))
         {
@@ -466,11 +508,11 @@ void Pictures::handleAnswer(const QJsonObject &answer)
     }
 }
 
-void Pictures::readPages(const QObject *who, const QStringList &pages)
+void Pictures::readPages(const QObject *who, const QStringList &pages, const bool isInFront)
 {
     if (!m_wanted.contains(who) && (who != this))
         connect(who, &QObject::destroyed, this, [this, who] { m_wanted.remove(who); });
-    m_wanted[who] = pages;
+    m_wanted[who] = {.pages = pages, .isInFront = isInFront};
     readNext();
 }
 
@@ -484,55 +526,87 @@ void Pictures::readNext()
     for (const QString &page : asConst(m_reading))
         ++perSite[QUrl(page).host()];
 
-    qint64 soonest = 0;
-    for (const QStringList &pages : asConst(m_wanted))
+    QStringList inOrder;
+    for (const bool isInFront : {true, false})
     {
-        for (const QString &page : pages)
+        for (const Wanted &wanted : asConst(m_wanted))
         {
-            if (m_reading.size() >= MOST_PAGES)
-                return;
-            PageInfo &info = m_pages[page];
-            if (((info.state != Page::Unknown) && (info.state != Page::Waiting)) || m_reading.contains(page))
-                continue;
-            const QUrl url {page};
-            if (!isOutside(url))
-            {
-                info.state = Page::Failed;
-                continue;
-            }
-            const QString site = url.host();
-            if (m_asking.contains(site))
-            {
-                info.state = Page::Asks;
-                emit pageChanged(page);
-                continue;
-            }
-            if (const qint64 until = m_resting.value(site); until > now)
-            {
-                soonest = (soonest == 0) ? until : std::min(soonest, until);
-                continue;
-            }
-            if (perSite[site] >= MOST_PER_SITE)
-                continue;
-            ++perSite[site];
-            info.state = Page::Waiting;
-            m_reading.insert(page);
-            ask({{u"do"_s, u"page"_s}, {u"url"_s, page}});
-            if (!m_reader)
-            {
-                // no Python, so nothing to read with
-                m_reading.remove(page);
-                info.state = Page::Failed;
-            }
+            if (wanted.isInFront == isInFront)
+                inOrder += wanted.pages;
         }
     }
+
+    qint64 soonest = 0;
+    auto *chrome = ChromeReader::instance();
+    QHash<QString, bool> chromeReads;
+    QStringList forChrome;
+    for (const QString &page : asConst(inOrder))
+    {
+        PageInfo &info = m_pages[page];
+        if (const Page state = pageState(page); ((state != Page::Unknown) && (state != Page::Waiting)) || m_reading.contains(page))
+            continue;
+        const QUrl url {page};
+        if (!isOutside(url))
+        {
+            info.state = Page::Failed;
+            continue;
+        }
+        const QString site = url.host();
+        if (m_asking.contains(site))
+        {
+            if (!chromeReads.contains(site))
+                chromeReads[site] = chrome->canRead(site);
+            if (chromeReads.value(site))
+            {
+                forChrome.append(page);
+                continue;
+            }
+            info.state = Page::Asks;
+            emit pageChanged(page);
+            continue;
+        }
+        if (const qint64 until = m_resting.value(site); until > now)
+        {
+            soonest = (soonest == 0) ? until : std::min(soonest, until);
+            continue;
+        }
+        if ((m_reading.size() >= MOST_PAGES) || (perSite[site] >= MOST_PER_SITE))
+            continue;
+        ++perSite[site];
+        info.state = Page::Waiting;
+        m_reading.insert(page);
+        ask({{u"do"_s, u"page"_s}, {u"url"_s, page}});
+        if (!m_reader)
+        {
+            // no Python, so nothing to read with
+            m_reading.remove(page);
+            info.state = Page::Failed;
+        }
+    }
+    chrome->setWanted(forChrome);
     if (soonest > 0)
         m_restTimer->start(static_cast<int>(soonest - now) + 200);
 }
 
 Pictures::Page Pictures::pageState(const QString &page) const
 {
-    return m_pages.value(page).state;
+    const auto iter = m_pages.constFind(page);
+    if (iter == m_pages.cend())
+        return Page::Unknown;
+    // there may be a way now that wasn't there the last time
+    if ((iter->state == Page::Asks) && ChromeReader::instance()->canRead(QUrl(page).host()))
+        return Page::Unknown;
+    return iter->state;
+}
+
+void Pictures::startAfresh()
+{
+    ChromeReader::instance()->startAfresh();
+}
+
+bool Pictures::isAsking(const QString &page) const
+{
+    return m_asking.contains(QUrl(page).host());
 }
 
 QJsonObject Pictures::pageDetails(const QString &page) const
@@ -665,16 +739,32 @@ void Pictures::fetch(const QString &address)
     m_toFetch.prepend(address);
     while (m_toFetch.size() > 400)
         m_queued.remove(m_toFetch.takeLast());
-    // not from in here: a list may be asking while it's being painted
-    if (!m_isFetchDue)
+    fetchSoon();
+}
+
+void Pictures::prefetch(const QString &address)
+{
+    if (address.isEmpty() || !isEnabled() || m_missing.contains(address) || m_fetching.contains(address) || m_queued.contains(address)
+        || (m_toFetch.size() >= 400) || !smallFile(address).isEmpty())
     {
-        m_isFetchDue = true;
-        QMetaObject::invokeMethod(this, [this]
-        {
-            m_isFetchDue = false;
-            fetchNext();
-        }, Qt::QueuedConnection);
+        return;
     }
+    m_queued.insert(address);
+    m_toFetch.append(address);
+    fetchSoon();
+}
+
+void Pictures::fetchSoon()
+{
+    // not from in here: a list may be asking while it's being painted
+    if (m_isFetchDue)
+        return;
+    m_isFetchDue = true;
+    QMetaObject::invokeMethod(this, [this]
+    {
+        m_isFetchDue = false;
+        fetchNext();
+    }, Qt::QueuedConnection);
 }
 
 void Pictures::fetchNext()
@@ -876,7 +966,7 @@ void Pictures::setPageOf(BitTorrent::Torrent *torrent, const QString &page)
         entry.page = page;
         entry.fromPage = ofPage(page);
         if (pageState(page) == Page::Unknown)
-            readPages(this, (m_wanted.value(this) << page));
+            readPages(this, (m_wanted.value(this).pages << page));
         changed(torrent->id());
     }
     consider(torrent);
@@ -944,7 +1034,7 @@ void Pictures::consider(BitTorrent::Torrent *torrent)
             entry.ownDone = takeOwn(torrent, entry);
         const bool isPlentiful = std::ranges::count_if(asConst(entry.fromPage), [this](const Picture &p) { return !m_missing.contains(p.small); }) >= 3;
         const Page page = entry.page.isEmpty() ? Page::Read : pageState(entry.page);
-        const bool isPageComing = isEnabled() && ((page == Page::Unknown) || (page == Page::Waiting)) && m_wanted.value(this).contains(entry.page);
+        const bool isPageComing = isEnabled() && ((page == Page::Unknown) || (page == Page::Waiting)) && m_wanted.value(this).pages.contains(entry.page);
         if ((video > 0) && !entry.isMusic && !entry.stillsDone && !isPlentiful && !isPageComing && (entry.stillTries < 3) && Sample::isPossible()
             && !m_stillQueue.contains(id))
         {

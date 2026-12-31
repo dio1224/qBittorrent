@@ -39,13 +39,15 @@
 namespace
 {
     // Wide ones fill the box, covers and posters keep their shape
-    QPixmap small(const QString &address, const qreal ratio)
+    QPixmap small(const QString &address, const QSize &box, const qreal ratio)
     {
+        // while the size is being changed, not every one of them is made: the next larger one is shown smaller
+        const QSize made = (box == PictureRow::BOX) ? box : PictureRow::boxOf(((box.width() + 27) / 28) * 28);
         auto *pictures = Pictures::instance();
-        const QPixmap whole = pictures->pixmap(address, PictureRow::BOX, ratio);
+        const QPixmap whole = pictures->pixmap(address, made, ratio);
         if (whole.isNull())
             return {};
-        return (whole.width() > (whole.height() * 1.25)) ? pictures->pixmap(address, PictureRow::BOX, ratio, true) : whole;
+        return (whole.width() > (whole.height() * 1.25)) ? pictures->pixmap(address, made, ratio, true) : whole;
     }
 }
 
@@ -71,8 +73,33 @@ void PictureList::setHint(const Hint &hint)
     m_hint = hint;
 }
 
+QString PictureList::hint(const QModelIndex &index) const
+{
+    return m_hint ? m_hint(index) : QString();
+}
+
+PictureList::Entry PictureList::entry(const QModelIndex &index) const
+{
+    return m_source(index);
+}
+
+QSize PictureList::box() const
+{
+    return m_box;
+}
+
+void PictureList::setBox(const QSize &box)
+{
+    if (box == m_box)
+        return;
+    m_box = box;
+    m_view->doItemsLayout();
+    m_view->viewport()->update();
+}
+
 void PictureList::fill(PictureRow::Content &content, const QModelIndex &index, const qreal ratio) const
 {
+    content.box = m_box;
     const Entry entry = m_source(index);
     content.count = static_cast<int>(entry.pictures.size());
     if (content.count == 0)
@@ -82,9 +109,9 @@ void PictureList::fill(PictureRow::Content &content, const QModelIndex &index, c
     const int chosen = std::min(current(entry.key), last);
     const bool isHovered = (m_hoveredPicture >= 0) && (m_hovered == index);
     content.current = isHovered ? std::min(m_hoveredPicture, last) : chosen;
-    content.picture = small(entry.pictures[content.current].small, ratio);
+    content.picture = small(entry.pictures[content.current].small, m_box, ratio);
     if (content.picture.isNull() && (content.current != chosen))
-        content.picture = small(entry.pictures[chosen].small, ratio);
+        content.picture = small(entry.pictures[chosen].small, m_box, ratio);
 }
 
 int PictureList::current(const QString &key) const
@@ -98,6 +125,7 @@ void PictureList::setCurrent(const QString &key, const int index)
         return;
     m_current[key] = index;
     m_view->viewport()->update();
+    emit currentChanged(key, index);
 }
 
 void PictureList::clear()
@@ -114,7 +142,7 @@ QModelIndex PictureList::pictureUnder(const QPoint &pos, QRect &box) const
     const QModelIndex index = m_view->indexAt(pos);
     if (!index.isValid() || (index.column() != m_column))
         return {};
-    box = PictureRow::pictureRect(m_view->visualRect(index));
+    box = PictureRow::pictureRect(m_view->visualRect(index), m_box);
     return box.contains(pos) ? index : QModelIndex();
 }
 

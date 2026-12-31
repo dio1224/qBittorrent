@@ -31,6 +31,7 @@
 
 #include <QStyledItemDelegate>
 
+#include "pictures/picturerow.h"
 #include "progressbarpainter.h"
 
 class PictureList;
@@ -48,6 +49,8 @@ public:
 
     // Dio: a picture of what's in it, and what it's doing under its name
     void setPictures(const PictureList *pictures);
+    // The same in words: how much of it is here, then what it's doing
+    static PictureRow::Content contentOf(const QModelIndex &index, QStringList &detail);
 
 private:
     void paintName(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const;

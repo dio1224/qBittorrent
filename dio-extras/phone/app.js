@@ -9,6 +9,7 @@ const I = {
   look: '<circle cx="11" cy="11" r="5.5"/><path d="m15.5 15.5 4 4"/>', found: '<path d="m5 12.5 4.5 4.5L19 7.5"/>', name: '<path d="m12 4 2.4 5 5.4.7-4 3.8 1 5.4-4.8-2.7-4.8 2.7 1-5.4-4-3.8L9.600 9z" fill="currentColor"/>', no: '<circle cx="12" cy="12" r="7.500"/><path d="M8.500 12h7"/>', next: '<path d="m9.500 6 6 6-6 6"/>',
   film: '<rect x="3.500" y="6" width="17" height="12" rx="2.500"/><path d="M10.500 9.500v5l4-2.500z" fill="currentColor"/>', note: '<path d="M9.500 17V6.500l8-1.500v10"/><circle cx="7.300" cy="17" r="2.200" fill="currentColor"/><circle cx="15.300" cy="15" r="2.200" fill="currentColor"/>', file: '<path d="M7 4h6.500L18 8.500V20H7zM13.500 4v4.500H18"/>',
 };
+I.rows = '<path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/>'; I.tiles = '<rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/>';
 const svg = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${I[n]}</svg>`;
 const ic = (n, label, act, id = "") => `<button class="ic" aria-label="${label}" data-act="${act}" data-id="${id}">${svg(n)}</button>`;
 const size = (b) => b >= 1e9 ? (b / 1e9).toFixed(b >= 1e10 ? 1 : 2) + " GB" : b >= 1e6 ? Math.round(b / 1e6) + " MB" : Math.round(b / 1e3) + " KB";
@@ -163,6 +164,19 @@ function item(i) {
 
 // ---- Torrents
 
+// How the lists look on this phone, and in which order the torrents are
+let LK = { tor: { tiles: false, list: 0, grid: 25, sort: "new" }, res: { tiles: false, list: 0, grid: 25 } };
+try { const had = JSON.parse(localStorage.getItem("looks") || "{}"); for (const k in LK) Object.assign(LK[k], had[k]); } catch {}
+const keepLooks = () => { try { localStorage.setItem("looks", JSON.stringify(LK)); } catch {} };
+const wide = (l) => l.tiles ? 104 + l.grid * 2.6 : 76 + l.list * .74;            // of a picture, or of a tile at least
+const sizer = (which) => `<input type="range" min="0" max="100" value="${LK[which].tiles ? LK[which].grid : LK[which].list}" data-act="wide" data-id="${which}" aria-label="Size of the pictures">`;
+const views = (which) => { const on = LK[which].tiles; return `<div class="seg" role="group" aria-label="View"><button data-act="tiles" data-id="${which}:" aria-label="List" aria-pressed="${!on}">${svg("rows")}</button><button data-act="tiles" data-id="${which}:1" aria-label="Grid" aria-pressed="${on}">${svg("tiles")}</button></div>`; };
+const listOf = (which) => { const l = LK[which]; return `class="card list ${l.tiles ? "tiles" : l.list > 25 ? "large" : ""}" style="--w:${wide(l)}px"`; };
+const ORDER = { new: ["Newest first", null], done: ["Progress, highest first", (a, b) => b.progress - a.progress], todo: ["Progress, lowest first", (a, b) => a.progress - b.progress], fast: ["Fastest first", (a, b) => b.dlspeed - a.dlspeed || b.upspeed - a.upspeed],
+  soon: ["Finished soonest", (a, b) => left(a) - left(b)], big: ["Largest first", (a, b) => b.size - a.size], name: ["Name", (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })] };
+const left = (t) => t.progress >= 1 ? 1e12 : t.eta > 0 && t.eta < 8640000 ? t.eta : 1e11;
+const inOrder = (l) => { const by = ORDER[LK.tor.sort]?.[1]; return by ? l.map((t, i) => [t, i]).sort((a, b) => by(a[0], b[0]) || a[1] - b[1]).map((x) => x[0]) : l; };
+
 const TS = { downloading: "Downloading", forcedDL: "Downloading", metaDL: "Getting details", stalledDL: "Waiting for sources", uploading: "Sharing", forcedUP: "Sharing", stalledUP: "Finished", pausedDL: "Paused", stoppedDL: "Paused", pausedUP: "Finished", stoppedUP: "Finished", queuedDL: "Waiting its turn", queuedUP: "Finished", checkingDL: "Checking", checkingUP: "Checking", checkingResumeData: "Checking", moving: "Moving", error: "Error", missingFiles: "Files are missing" };
 const eta = (s) => s <= 0 || s >= 8640000 ? "" : s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min left` : s >= 90 ? `${Math.round(s / 60)} min left` : `${s} s left`;
 function torrents() { return (T?.on && T.search ? `<div class="seg" role="group" aria-label="Torrents or search"><button data-act="part" data-id="" aria-pressed="${!finding}">Torrents</button><button data-act="part" data-id="1" aria-pressed="${finding}">Search</button></div>` : "") + (finding && T?.on && T.search ? search() : torrentList()); }
@@ -170,8 +184,9 @@ function torrentList() {
   if (!T) return '<div class="none"><span class="spin"></span>Asking Sharewright…</div>';
   if (!T.on) return `<div class="card box"><h2 style="font-size:17px">Sharewright isn't answering</h2><p>Open it on your Mac and your torrents show up here by themselves.</p><details><summary>I use the official qBittorrent</summary><div style="display:grid;gap:9px;margin-top:10px"><p>In its Settings, under Web UI, turn on <b>Web User Interface</b>, set the IP address to <b>127.0.0.1</b> and turn on <b>Bypass authentication for clients on localhost</b>.</p><form class="ask" data-act="port"><input type="text" inputmode="numeric" name="text" value="${T.port}" aria-label="Port"><button class="plain">Use This Port</button></form></div></details></div>`;
   return `<form class="ask" data-act="torrent"><input type="text" name="text" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste a magnet link" aria-label="A magnet link or the address of a torrent file"><button class="main">Add</button></form>
-  <section style="margin-top:22px"><div class="head"><h2>${T.list.length} torrent${T.list.length === 1 ? "" : "s"}</h2><span class="d">↓ ${size(T.down)}/s · ↑ ${size(T.up)}/s</span></div><div class="links" style="margin-bottom:8px"><button class="link" data-act="tor.pause" data-id="all">Pause All</button><button class="link" data-act="tor.resume" data-id="all">Resume All</button></div>
-  <div class="card list">${T.list.map((t) => { const off = /^(paused|stopped)/.test(t.state), end = t.progress >= 1; return `<div class="item ${t.pics ? "" : "slim"}" data-key="${t.hash}">${t.pics ? shot("t", t.hash, t) : ""}<div><div class="t">${esc(t.name)}</div>${end ? "" : bar(t.progress, off)}<div class="d ${/error|missing/i.test(t.state) ? "bad" : end ? "good" : ""}">${[TS[t.state] || t.state, end ? size(t.size) : `${(t.progress * 100).toFixed(1)}% of ${size(t.size)}`, t.dlspeed > 1000 ? size(t.dlspeed) + "/s" : "", off || end ? "" : eta(t.eta), off || end ? "" : `${t.num_seeds} sources`].filter(Boolean).join(" · ")}</div>${t.nas ? `<div class="d ${/needs you/.test(t.nas) ? "bad" : ""}">${esc(t.nas)}</div>` : end && T.nas && !ONLY && !/missing/i.test(t.state) ? `<button class="plain" style="margin-top:9px" data-act="toNAS" data-id="${t.hash}">Send to NAS</button>` : ""}</div><div class="acts">${ic(off ? "play" : "pause", off ? "Resume" : "Pause", off ? "tor.resume" : "tor.pause", t.hash)}${ic("more", "More", "torMenu", t.hash)}</div></div>`; }).join("") || '<div class="none">No torrents</div>'}</div></section>`;
+  <section style="margin-top:22px"><div class="head"><h2>${T.list.length} torrent${T.list.length === 1 ? "" : "s"}</h2><span class="d">↓ ${size(T.down)}/s · ↑ ${size(T.up)}/s</span></div><div class="links" style="margin-bottom:10px"><button class="link" data-act="tor.pause" data-id="all">Pause All</button><button class="link" data-act="tor.resume" data-id="all">Resume All</button>${sizer("tor")}</div>
+  <div class="looks"><select data-act="torSort" aria-label="Order">${opts(Object.entries(ORDER).map(([k, v]) => [k, v[0]]), LK.tor.sort)}</select>${views("tor")}</div>
+  <div ${listOf("tor")}>${inOrder(T.list).map((t) => { const off = /^(paused|stopped)/.test(t.state), end = t.progress >= 1; return `<div class="item ${t.pics ? "" : "slim"}" data-key="${t.hash}">${t.pics ? shot("t", t.hash, t) : ""}<div><div class="t">${esc(t.name)}</div>${end ? "" : bar(t.progress, off)}<div class="d ${/error|missing/i.test(t.state) ? "bad" : end ? "good" : ""}">${[TS[t.state] || t.state, end ? size(t.size) : `${(t.progress * 100).toFixed(1)}% of ${size(t.size)}`, t.dlspeed > 1000 ? size(t.dlspeed) + "/s" : "", off || end ? "" : eta(t.eta), off || end ? "" : `${t.num_seeds} sources`].filter(Boolean).join(" · ")}</div>${t.nas ? `<div class="d ${/needs you/.test(t.nas) ? "bad" : ""}">${esc(t.nas)}</div>` : end && T.nas && !ONLY && !/missing/i.test(t.state) ? `<button class="plain" style="margin-top:9px" data-act="toNAS" data-id="${t.hash}">Send to NAS</button>` : ""}</div><div class="acts">${ic(off ? "play" : "pause", off ? "Resume" : "Pause", off ? "tor.resume" : "tor.pause", t.hash)}${ic("more", "More", "torMenu", t.hash)}</div></div>`; }).join("") || '<div class="none">No torrents</div>'}</div></section>`;
 }
 
 // ---- Pictures of a torrent, and a sample of it before (or while) it's downloaded
@@ -179,7 +194,7 @@ function torrentList() {
 let V = null, tries = {};
 const clock = (s) => { s = Math.max(0, Math.floor(s || 0)); const m = Math.floor(s / 60), two = (n) => String(n).padStart(2, "0"); return (m >= 60 ? Math.floor(m / 60) + ":" + two(m % 60) : m) + ":" + two(s % 60); };
 const mark = (t) => svg(t.music ? "note" : t.play ? "film" : "file"), turning = '<span class="spin"></span>';
-const shot = (from, id, t) => `<button class="shot ${t.music ? "square" : ""}" data-act="view" data-id="${from}${id}" aria-label="${t.pics.length > 1 ? t.pics.length + " pictures" : t.pics.length ? "Picture" : "No pictures yet"}: ${esc(t.name)}">${t.pics.length ? `<img src="/api/pic/${t.pics[0]}/s" alt="" loading="lazy">${t.pics.length > 1 ? `<b>${t.pics.length}</b>` : ""}` : t.looking || t.making ? turning : mark(t)}</button>`;
+const shot = (from, id, t) => `<button class="shot ${t.music ? "square" : ""}" data-act="view" data-id="${from}${id}" aria-label="${t.pics.length > 1 ? t.pics.length + " pictures" : t.pics.length ? "Picture" : "No pictures yet"}: ${esc(t.name)}">${t.pics.length ? `<img src="/api/pic/${t.pics[0]}/${wide(LK[from === "t" ? "tor" : "res"]) * devicePixelRatio > 640 ? "b" : "s"}" alt="" loading="lazy">${t.pics.length > 1 ? `<b>${t.pics.length}</b>` : ""}` : t.looking || t.making ? turning : mark(t)}</button>`;
 const rowOf = (row) => R?.rows.find((x) => x.row === +row) || (V?.from === "s" && V.id === +row ? V.last : null);
 const shown = () => (V.from === "s" ? R?.rows.find((x) => x.row === V.id && x.name === V.name) : T?.list?.find((x) => x.hash === V.id)) || V.last;
 const good = (t) => t.quality.filter((q) => q !== "SDR");
@@ -269,7 +284,8 @@ function results() {
   ${showF ? `<div class="card box" style="margin-top:10px">${rulesBox()}${sendBox()}${R.columns.filter((c) => c.values.length > 1 || c.values.some((v) => v[2])).map((c) => `<details data-key="c${c.id}"><summary>${esc(c.name)}${c.values.some((v) => v[2]) ? `: ${esc(c.values.filter((v) => v[2]).map((v) => v[0] || "blank").join(", "))}` : ""}</summary>${c.values.map(([v, n, on]) => `<label class="tick" data-key="${esc(v)}" style="padding:9px 0"><input type="checkbox" data-act="value" data-id="${c.id}" data-v="${esc(v)}" ${on ? "checked" : ""}><span>${esc(v || "Blank")} <span class="d">${n}</span></span></label>`).join("")}</details>`).join("")}
     <select data-act="sort2" aria-label="Then sort by">${opts([["", "Then sort by"], ...ways.filter((w) => w[0].split(":")[0] !== at(S1).split(":")[0])], at(S2))}</select>
     <label class="tick" style="padding:4px 0"><input type="checkbox" data-act="names" ${R.names ? "checked" : ""}><span>Only names with every word I typed</span></label></div>` : ""}
-  <div class="card list" style="margin-top:12px">${R.rows.map((t) => `<div class="item ${t.pics ? "" : "slim"}" data-key="${t.row}">${t.pics ? shot("s", t.row, t) : ""}<div><div class="t">${esc(t.name)}</div>${good(t).length ? `<div class="d" style="color:var(--ink)">${esc(good(t).join(" · "))}</div>` : ""}<div class="d">${esc([t.size, `${t.seeds < 0 ? "?" : t.seeds} seeder${t.seeds === 1 ? "" : "s"}`, t.site, ago(t.date)].filter(Boolean).join(" · "))}</div>${t.have ? `<div class="d good">${esc(t.have)}</div>` : ""}${t.warning ? `<div class="d warn">${esc(t.warning.replace(/\n/g, ". "))}</div>` : ""}${t.added && !/^add(ed|ing)$/.test(t.added) ? `<div class="d bad">${esc(t.added)}</div>` : ""}</div>
+  <div class="looks" style="margin-top:10px">${sizer("res")}${views("res")}</div>
+  <div ${listOf("res")}>${R.rows.map((t) => `<div class="item ${t.pics ? "" : "slim"}" data-key="${t.row}">${t.pics ? shot("s", t.row, t) : ""}<div><div class="t">${esc(t.name)}</div>${good(t).length ? `<div class="d" style="color:var(--ink)">${esc(good(t).join(" · "))}</div>` : ""}<div class="d">${esc([t.size, `${t.seeds < 0 ? "?" : t.seeds} seeder${t.seeds === 1 ? "" : "s"}`, t.site, ago(t.date)].filter(Boolean).join(" · "))}</div>${t.have ? `<div class="d good">${esc(t.have)}</div>` : ""}${t.warning ? `<div class="d warn">${esc(t.warning.replace(/\n/g, ". "))}</div>` : ""}${t.added && !/^add(ed|ing)$/.test(t.added) ? `<div class="d bad">${esc(t.added)}</div>` : ""}</div>
     <div class="acts" style="margin:0;flex-direction:column;align-items:center">${t.added === "added" ? '<span class="d good" style="padding:11px 0">Added</span>' : t.added === "adding" ? '<span style="padding:11px 0"><span class="spin"></span></span>' : ic("down", "Download " + esc(t.name), "fetch", t.row)}${t.pics ? ic("more", "More", "rowMenu", t.row) : t.page ? `<button class="link" style="font-size:14px;margin:0" data-act="page" data-id="${esc(t.page)}">Page</button>` : ""}</div></div>`).join("") || `<div class="none">${R.busy ? "Results show up here as the sites answer" : R.total ? "Nothing fits your filters" : "Nothing was found"}</div>`}</div>
   ${R.shown > R.rows.length ? '<p style="height:12px"></p><button class="plain" style="width:100%" data-act="moreFind">Show More</button>' : ""}</div>`;
 }
@@ -306,6 +322,7 @@ const pick = (title, rows) => () => `<h3>${esc(title)}</h3><div class="menu">${r
 const byId = (l, id) => l.find((x) => x.id === id);
 
 const does = {
+  tiles(id) { const [which, on] = id.split(":"); LK[which].tiles = !!on; keepLooks(); draw(); },
   part(on) { finding = !!on; scrollTo(0, 0); draw(); tick(true); },
   rule() { rules.push({ n: ++ruleN, f: 0, o: 0, u: 1, v: "" }); draw(); $(`[data-act=ruleV][data-id="${ruleN}"]`)?.focus(); },
   unrule(n) { rules = rules.filter((x) => x.n !== +n); draw(); sendRules(); },
@@ -405,6 +422,7 @@ document.addEventListener("input", (e) => {
   if (a === "findText") D.text = b.value;
   if (a === "ruleV") { const x = rules.find((x) => x.n === +b.dataset.id); if (x) x.v = kind(x) === "number" || inDays(x) && kind(x) === "date" ? b.value.replace(",", ".").replace(/[^0-9.]/g, "") : b.value; }
   if (a === "nasFind") { nasFind = b.value; draw(); }
+  if (a === "wide") { const l = LK[b.dataset.id]; l[l.tiles ? "grid" : "list"] = +b.value; keepLooks(); draw(); }
   if (a === "spot") { V.sample.drag = +b.value; draw(); }
   if (a === "field") { typing[b.dataset.id] = b.value; pendingField = [b.dataset.id, b.value]; }
 });
@@ -428,6 +446,7 @@ document.addEventListener("change", (e) => {
   if (a === "names") ask("names", { id: F, on: b.checked }).then(() => tick(true));
   if (a === "value") { const c = R.columns.find((c) => c.id === +b.dataset.id), v = c.values.find((v) => v[0] === b.dataset.v); v[2] = b.checked; draw(); ask("values", { id: F, column: c.id, values: c.values.filter((v) => v[2]).map((v) => v[0]) }).then(() => tick(true)); }
   if (a === "sort1" || a === "sort2") { const k = (s) => s ? s[0] + ":" + +s[1] : ""; b.blur(); a === "sort1" ? sortBy(b.value, k(R.sort.slice(1).find((s) => s[0] !== +b.value.split(":")[0]))) : sortBy(k(R.sort[0]), b.value); }
+  if (a === "torSort") { LK.tor.sort = b.value; keepLooks(); b.blur(); draw(); }
   if (a === "to") { to = b.value; try { localStorage.setItem("to", to); } catch {} b.blur(); }
   if (a === "sound") sound = b.checked;
   if (a === "nasShow") { nasShow = b.value; b.blur(); draw(); }
