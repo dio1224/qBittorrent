@@ -1,4 +1,8 @@
-# Dio's qBittorrent build
+# Sharewright (Dio's qBittorrent build)
+
+The app is called Sharewright. `NameTranslator` in `src/app/application.cpp` swaps the name in every text as it is shown, so the
+source texts stay as upstream has them. Kept on purpose: the program file, settings folder and bundle id (so settings, torrents and
+magnet links carry over), the name told to trackers (some only accept known clients), and qBittorrent's own credits in About.
 
 This is qBittorrent (based on the official release 5.3.2) with a few additions:
 
@@ -27,8 +31,8 @@ This is qBittorrent (based on the official release 5.3.2) with a few additions:
 - **Control from the phone.** Tools > Control From Phone shows a code; the paired phone gets a page with the torrents (add,
   pause, resume, recheck, remove without deleting files). It is its own small server (`src/base/phonecontrol*`, port 8788),
   separate from the Web UI, for home networks and Tailscale only. Off by default; it then listens to this computer alone, for
-  Reelwright, which reads its key from `~/.seedwright/link.json`. The page is `dio-extras/phone` (app.js and app.css are
-  copies of Reelwright's). Settings `Dio/PhoneControl`, `Dio/PhoneDevices`.
+  Mediawright, which reads its key from `~/.sharewright/link.json`. The page is `dio-extras/phone` (app.js and app.css are
+  copies of Mediawright's). Settings `Dio/PhoneControl`, `Dio/PhoneDevices`.
 - **No program update check.** The official app's own update check (startup, daily, menu item and
   setting) is removed, because it offers the official build, which would replace this one.
 

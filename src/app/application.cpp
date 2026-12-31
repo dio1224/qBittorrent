@@ -30,6 +30,7 @@
 #include "application.h"
 
 #include <algorithm>
+#include <cstring>
 
 #ifdef DISABLE_GUI
 #include <cstdio>
@@ -123,6 +124,37 @@
 
 namespace
 {
+    // Dio: this build is called Sharewright. The texts stay as the qBittorrent project wrote them, so translations and
+    // updates keep working; its name is replaced when a text is shown. The About window keeps the project's own name.
+    class NameTranslator final : public QTranslator
+    {
+        Q_DISABLE_COPY_MOVE(NameTranslator)
+
+    public:
+        explicit NameTranslator(const QTranslator *texts)
+            : m_texts {texts}
+        {
+        }
+
+        bool isEmpty() const override
+        {
+            return false;
+        }
+
+        QString translate(const char *context, const char *sourceText, const char *disambiguation, const int n) const override
+        {
+            if (!sourceText || !std::strstr(sourceText, "qBittorrent") || (context && (std::strcmp(context, "AboutDialog") == 0)))
+                return {};
+            QString text = m_texts->translate(context, sourceText, disambiguation, n);
+            if (text.isEmpty())
+                text = QString::fromUtf8(sourceText);
+            return text.replace(u"qBittorrent"_s, u"Sharewright"_s);
+        }
+
+    private:
+        const QTranslator *m_texts = nullptr;
+    };
+
 #define SETTINGS_KEY(name) u"Application/" name
 #define FILELOGGER_SETTINGS_KEY(name) (SETTINGS_KEY(u"FileLogger/") name)
 #define NOTIFICATIONS_SETTINGS_KEY(name) (SETTINGS_KEY(u"GUI/Notifications/"_s) name)
@@ -1170,7 +1202,7 @@ int Application::exec()
 #endif // DISABLE_GUI
 
         // Dio: control from the phone. Not in a copy started with its own profile, which is for tests.
-        if (Profile::instance()->rootPath().isEmpty() || qEnvironmentVariableIsSet("SEEDWRIGHT_LINK_DIR"))
+        if (Profile::instance()->rootPath().isEmpty() || qEnvironmentVariableIsSet("SHAREWRIGHT_LINK_DIR"))
             new PhoneControl(m_addTorrentManager, this);
 
 #ifndef DISABLE_WEBUI
@@ -1369,6 +1401,8 @@ void Application::initializeTranslation()
 {
     QCoreApplication::installTranslator(&m_qtTranslator);
     QCoreApplication::installTranslator(&m_translator);
+    m_nameTranslator = std::make_unique<NameTranslator>(&m_translator);
+    QCoreApplication::installTranslator(m_nameTranslator.get());
 
     const auto *pref = Preferences::instance();
     const QString localeStr = pref->getLocale();

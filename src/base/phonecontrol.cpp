@@ -151,13 +151,13 @@ namespace
 
     QString linkFolder()
     {
-        const QString testFolder = qEnvironmentVariable("SEEDWRIGHT_LINK_DIR");
-        return testFolder.isEmpty() ? (QDir::homePath() + u"/.seedwright"_s) : testFolder;
+        const QString testFolder = qEnvironmentVariable("SHAREWRIGHT_LINK_DIR");
+        return testFolder.isEmpty() ? (QDir::homePath() + u"/.sharewright"_s) : testFolder;
     }
 
     quint16 port()
     {
-        const int testPort = qEnvironmentVariableIntValue("SEEDWRIGHT_PHONE_PORT");
+        const int testPort = qEnvironmentVariableIntValue("SHAREWRIGHT_PHONE_PORT");
         return (testPort > 0) ? static_cast<quint16>(testPort) : PORT;
     }
 }
@@ -473,7 +473,7 @@ void PhoneControl::processRequest(const Http::Request &request, const Http::Envi
     }
 
     // Another site can't add this header to a request, so it can't send commands from your browser
-    if (isPost && (request.headers.value(u"x-reelwright"_s) != u"1"))
+    if (isPost && (request.headers.value(u"x-mediawright"_s) != u"1"))
         return answer(403, refusal(tr("Not from the app")));
 
     const QJsonObject body = isPost ? QJsonDocument::fromJson(request.posts.value(u"j"_s).toUtf8()).object() : QJsonObject();

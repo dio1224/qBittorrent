@@ -49,7 +49,7 @@ namespace Http
 // Dio: a small page for the phone that lists and controls the torrents. It has nothing to do with the Web UI: it is
 // its own server, with its own few commands. It only answers devices that were paired with a code shown on this
 // computer, and only on a home network or over Tailscale. While it is switched off it listens to this computer alone,
-// for Reelwright, which finds the key in ~/.seedwright/link.json.
+// for Mediawright, which finds the key in ~/.sharewright/link.json.
 class PhoneControl final : public QObject, public Http::IRequestHandler
 {
     Q_OBJECT

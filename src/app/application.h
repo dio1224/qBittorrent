@@ -203,6 +203,7 @@ private:
 
     QTranslator m_qtTranslator;
     QTranslator m_translator;
+    std::unique_ptr<QTranslator> m_nameTranslator;  // Dio: the app's name
 
     qint64 m_launchTimeSecsSinceEpoch = -1;
 

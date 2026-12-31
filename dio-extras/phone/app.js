@@ -1,6 +1,6 @@
 "use strict";
-// Reelwright on the phone. The Mac does the work; this shows it and passes on what you tap.
-// The same page, with only the torrents, is in qBittorrent (data-only in its index.html).
+// Mediawright on the phone. The Mac does the work; this shows it and passes on what you tap.
+// The same page, with only the torrents, is in Sharewright (data-only in its index.html).
 const $ = (s) => document.querySelector(s), esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const I = {
   down: '<path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14"/>', nas: '<rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M8 7.5h.01M8 16.5h.01"/>',
@@ -12,12 +12,12 @@ const svg = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 const ic = (n, label, act, id = "") => `<button class="ic" aria-label="${label}" data-act="${act}" data-id="${id}">${svg(n)}</button>`;
 const size = (b) => b >= 1e9 ? (b / 1e9).toFixed(b >= 1e10 ? 1 : 2) + " GB" : b >= 1e6 ? Math.round(b / 1e6) + " MB" : Math.round(b / 1e3) + " KB";
 
-const ONLY = document.documentElement.dataset.only === "torrents", APP = ONLY ? "qBittorrent" : "Reelwright";
+const ONLY = document.documentElement.dataset.only === "torrents", APP = ONLY ? "Sharewright" : "Mediawright";
 let S = ONLY ? { downloads: [], lookups: [] } : null, tab = ONLY ? "torrents" : "downloads", open = null, L = null, menu = null, T = null, H = null, lost = 0, paired = true, hash = "", lookHash = "", pic = {}, filter = "", nasFind = "", nasShow = "all", sound = false, to = "", steps = false, typing = {};
 try { to = localStorage.getItem("to") || ""; } catch {}
 
 async function api(path, body) {
-  const r = await fetch("/api/" + path, body ? { method: "POST", headers: { "Content-Type": ONLY ? "application/x-www-form-urlencoded" : "application/json", "X-Reelwright": "1" }, body: ONLY ? "j=" + encodeURIComponent(JSON.stringify(body)) : JSON.stringify(body) } : {});
+  const r = await fetch("/api/" + path, body ? { method: "POST", headers: { "Content-Type": ONLY ? "application/x-www-form-urlencoded" : "application/json", "X-Mediawright": "1" }, body: ONLY ? "j=" + encodeURIComponent(JSON.stringify(body)) : JSON.stringify(body) } : {});
   const d = await r.json();
   if (r.status === 401) { if (d.why === "pair") { paired = false; draw(); } }
   return d;
@@ -57,10 +57,10 @@ const bar = (p, still) => p >= 0 ? `<div class="bar ${still ? "still" : ""}"><i 
 function draw() {
   if (!paired) return put(pairing());
   if (!S) return put(`<div class="pairing"><img src="/icon.png" alt=""><p>${lost > 2 ? "Your Mac isn't answering. It has to be on, awake and on the same network." : "Connecting to your Mac…"}</p></div>`);
-  if (ONLY) return put(`<header><div class="row"><h1>qBittorrent</h1></div></header><main style="padding-bottom:40px">${lostNote()}${torrents()}</main>${menuBox()}`);
+  if (ONLY) return put(`<header><div class="row"><h1>Sharewright</h1></div></header><main style="padding-bottom:40px">${lostNote()}${torrents()}</main>${menuBox()}`);
   const n = S.downloads.filter((d) => d.phase === "working" || d.phase === "saving").length + S.lookups.length;
   const tabs = [["downloads", "Downloads", "down", n], ["nas", "NAS", "nas", 0], ["torrents", "Torrents", "mag", 0], ["history", "History", "clock", 0], ["settings", "Settings", "gear", 0]];
-  put(`<header><div class="row"><h1>${tabs.find((t) => t[0] === tab)[1] === "Downloads" ? "Reelwright" : tabs.find((t) => t[0] === tab)[1]}</h1><div class="nas"><span class="dot ${S.nasOK ? "on" : ""}"></span>${S.nasOK ? "NAS connected" : "NAS away"}</div></div></header>
+  put(`<header><div class="row"><h1>${tabs.find((t) => t[0] === tab)[1] === "Downloads" ? "Mediawright" : tabs.find((t) => t[0] === tab)[1]}</h1><div class="nas"><span class="dot ${S.nasOK ? "on" : ""}"></span>${S.nasOK ? "NAS connected" : "NAS away"}</div></div></header>
   <main data-key="${tab}">${lostNote()}${{ downloads, nas, torrents, history: past, settings }[tab]()}</main>
   <nav>${tabs.map(([k, t, i, c]) => `<button data-act="tab" data-id="${k}" ${k === tab ? 'aria-current="page"' : ""}>${svg(i)}${t}${c ? `<b>${c}</b>` : ""}</button>`).join("")}</nav>
   ${open ? sheet() : ""}${menuBox()}`);
@@ -68,7 +68,7 @@ function draw() {
 const lostNote = () => lost > 2 ? '<div class="lost">Your Mac stopped answering. It may be asleep, or this phone may be away from home without Tailscale. This picks up again by itself.</div>' : "";
 const menuBox = () => menu ? `<div class="veil" data-act="shut"><div role="dialog">${menu()}</div></div>` : "";
 
-const pairing = () => `<div class="pairing"><img src="/icon.png" alt=""><h1>${APP}</h1><p>On your Mac, ${ONLY ? "open the Tools menu in qBittorrent, choose Control From Phone" : "open Reelwright, then Settings, then Phone"}, and click Show a Code.</p>
+const pairing = () => `<div class="pairing"><img src="/icon.png" alt=""><h1>${APP}</h1><p>On your Mac, ${ONLY ? "open the Tools menu in Sharewright, choose Control From Phone" : "open Mediawright, then Settings, then Phone"}, and click Show a Code.</p>
   <form data-act="pair"><input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" aria-label="Six-digit code" placeholder="······"><p style="height:16px"></p><button class="main wide">Pair This Phone</button></form></div>`;
 
 // ---- Downloads
@@ -108,7 +108,7 @@ function one() {
   return `<div class="hero">${/^https?:/.test(v.picture) && !pic[v.picture] ? `<img src="${esc(v.picture)}" alt="" referrerpolicy="no-referrer">` : ""}<h2>${esc(v.title)}</h2><p class="d">${esc(v.detail)}${v.by ? " · " + esc(v.by) : ""}</p>${version(v)}
     ${L.others.length || L.canMore ? '<button class="plain" data-act="others">Not This One?</button>' : ""}
     ${v.live ? '<p class="d">This is live. It records until you stop it or the stream ends.</p>' : ""}
-    ${L.person ? '<p class="d warn">This site wants to check that you\'re a person. Open the page in Chrome on your Mac, answer it, and press the Reelwright button there.</p>' : ""}
+    ${L.person ? '<p class="d warn">This site wants to check that you\'re a person. Open the page in Chrome on your Mac, answer it, and press the Mediawright button there.</p>' : ""}
     ${L.refused ? `<p class="d">This page also lists ${L.refused}p, but the site didn't hand it over.</p>` : ""}${L.note ? `<p class="d good">${esc(L.note)}</p>` : ""}${L.before ? `<p class="d good">${esc(L.before)}</p>` : ""}</div>
   ${B.kind === "looking" ? `<div class="card box"><p><span class="spin"></span>${esc(L.searched ? L.comparing || "Searching…" : "Looking for a better version…")}</p>${L.left ? `<p class="d">${esc(L.left)}</p>` : ""}<button class="plain" data-act="look.enough">Stop Here</button></div>` : ""}
   ${B.kind === "found" ? `<div class="card box"><h3>${B.longer ? "This may be a clip. A longer one was found" : B.sure ? "Better version found" : "Probably the same video, in better quality"}</h3><p class="d">${B.video.height}p on ${esc(B.video.by)}${B.was ? `, instead of ${B.was}p` : ""} · ${esc(B.video.detail)}</p><p class="d">${esc(B.video.title)}</p><div class="pair2"><button class="main" data-act="look.better">Use This One</button><button class="plain" data-act="page" data-id="${esc(B.video.page)}">Open Page</button></div></div>` : ""}
@@ -163,8 +163,8 @@ function item(i) {
 const TS = { downloading: "Downloading", forcedDL: "Downloading", metaDL: "Getting details", stalledDL: "Waiting for sources", uploading: "Sharing", forcedUP: "Sharing", stalledUP: "Finished", pausedDL: "Paused", stoppedDL: "Paused", pausedUP: "Finished", stoppedUP: "Finished", queuedDL: "Waiting its turn", queuedUP: "Finished", checkingDL: "Checking", checkingUP: "Checking", checkingResumeData: "Checking", moving: "Moving", error: "Error", missingFiles: "Files are missing" };
 const eta = (s) => s <= 0 || s >= 8640000 ? "" : s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min left` : s >= 90 ? `${Math.round(s / 60)} min left` : `${s} s left`;
 function torrents() {
-  if (!T) return '<div class="none"><span class="spin"></span>Asking qBittorrent…</div>';
-  if (!T.on) return `<div class="card box"><h2 style="font-size:17px">qBittorrent isn't answering</h2><p>Open it on your Mac and your torrents show up here by themselves.</p><details><summary>I use the official qBittorrent</summary><div style="display:grid;gap:9px;margin-top:10px"><p>In its Settings, under Web UI, turn on <b>Web User Interface</b>, set the IP address to <b>127.0.0.1</b> and turn on <b>Bypass authentication for clients on localhost</b>.</p><form class="ask" data-act="port"><input type="text" inputmode="numeric" name="text" value="${T.port}" aria-label="Port"><button class="plain">Use This Port</button></form></div></details></div>`;
+  if (!T) return '<div class="none"><span class="spin"></span>Asking Sharewright…</div>';
+  if (!T.on) return `<div class="card box"><h2 style="font-size:17px">Sharewright isn't answering</h2><p>Open it on your Mac and your torrents show up here by themselves.</p><details><summary>I use the official qBittorrent</summary><div style="display:grid;gap:9px;margin-top:10px"><p>In its Settings, under Web UI, turn on <b>Web User Interface</b>, set the IP address to <b>127.0.0.1</b> and turn on <b>Bypass authentication for clients on localhost</b>.</p><form class="ask" data-act="port"><input type="text" inputmode="numeric" name="text" value="${T.port}" aria-label="Port"><button class="plain">Use This Port</button></form></div></details></div>`;
   return `<form class="ask" data-act="torrent"><input type="text" name="text" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste a magnet link" aria-label="A magnet link or the address of a torrent file"><button class="main">Add</button></form>
   <section style="margin-top:22px"><div class="head"><h2>${T.list.length} torrent${T.list.length === 1 ? "" : "s"}</h2><span class="d">↓ ${size(T.down)}/s · ↑ ${size(T.up)}/s</span></div><div class="links" style="margin-bottom:8px"><button class="link" data-act="tor.pause" data-id="all">Pause All</button><button class="link" data-act="tor.resume" data-id="all">Resume All</button></div>
   <div class="card list">${T.list.map((t) => { const off = /^(paused|stopped)/.test(t.state), end = t.progress >= 1; return `<div class="item slim" data-key="${t.hash}"><div><div class="t">${esc(t.name)}</div>${end ? "" : bar(t.progress, off)}<div class="d ${/error|missing/i.test(t.state) ? "bad" : end ? "good" : ""}">${[TS[t.state] || t.state, end ? size(t.size) : `${(t.progress * 100).toFixed(1)}% of ${size(t.size)}`, t.dlspeed > 1000 ? size(t.dlspeed) + "/s" : "", off || end ? "" : eta(t.eta), off || end ? "" : `${t.num_seeds} sources`].filter(Boolean).join(" · ")}</div></div><div class="acts">${ic(off ? "play" : "pause", off ? "Resume" : "Pause", off ? "tor.resume" : "tor.pause", t.hash)}${ic("more", "More", "torMenu", t.hash)}</div></div>`; }).join("") || '<div class="none">No torrents</div>'}</div></section>`;
