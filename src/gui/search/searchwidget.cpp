@@ -58,6 +58,7 @@
 
 #include "base/global.h"
 #include "base/logger.h"
+#include "base/phonecontrol.h"
 #include "base/preferences.h"
 #include "base/profile.h"
 #include "base/search/searchhandler.h"
@@ -479,6 +480,8 @@ SearchWidget::SearchWidget(IGUIApplication *app, QWidget *parent)
 
     loadHistory();
     restoreSession();
+
+    PhoneControl::setSearchHandler([this](const QJsonObject &request) { return answerPhone(request); });
 }
 
 bool SearchWidget::eventFilter(QObject *object, QEvent *event)
@@ -814,6 +817,7 @@ void SearchWidget::selectActivePage()
 
 SearchWidget::~SearchWidget()
 {
+    PhoneControl::setSearchHandler({});
     qDebug("Search destruction");
     delete m_ui;
 }
@@ -955,6 +959,116 @@ void SearchWidget::searchButtonClicked()
     adjustSearchButton();
     updateHistory(pattern);
     saveSession();
+}
+
+QJsonObject SearchWidget::answerPhone(const QJsonObject &request)
+{
+    const auto no = [](const QString &why) { return QJsonObject {{u"ok"_s, false}, {u"why"_s, why}}; };
+    const auto texts = [&request](const QString &key)
+    {
+        QStringList list;
+        for (const QJsonValue &value : request[key].toArray())
+            list.append(value.toString());
+        return list;
+    };
+    auto *plugins = SearchPluginManager::instance();
+    const QString what = request[u"do"_s].toString();
+
+    if (what == u"start")
+    {
+        const QString pattern = request[u"text"_s].toString().trimmed();
+        if (pattern.isEmpty())
+            return no(tr("Type something to search for"));
+        if (!Utils::ForeignApps::pythonInfo().isValid())
+            return no(tr("Please install Python to use the Search Engine."));
+
+        QStringList sites;
+        for (const QString &name : texts(u"sites"_s))
+        {
+            if (plugins->allPlugins().contains(name))
+                sites.append(name);
+        }
+        if (sites.isEmpty())
+            sites = plugins->enabledPlugins();
+        if (sites.isEmpty())
+            return no(tr("No search sites are switched on. Add some on your computer under Search plugins"));
+
+        const QString category = request[u"category"_s].toString();
+        const bool matchAll = request[u"all"_s].toBool(true);
+        const QString tabID = generateTabID();
+        auto *tab = new SearchJobWidget(tabID, app(), this);
+        tab->setSearchFilters(texts(u"rows"_s), matchAll);
+        const QStringList words = request[u"send"_s].toBool(true) ? tab->filterWords() : QStringList();
+        tab->runSearches(pattern, planQueries(pattern, words, matchAll), (category.isEmpty() ? u"all"_s : category), sites);
+        const int index = addTab(tabID, tab);
+        storeTabFilters(tab);
+        m_ui->tabWidget->setTabToolTip(index, tab->statusTip());
+        m_ui->tabWidget->setTabIcon(index, UIThemeManager::instance()->getIcon(statusIconName(tab->status())));
+        updateHistory(pattern);
+        saveSession();
+        return {{u"ok"_s, true}, {u"id"_s, tabID}};
+    }
+
+    if (what == u"preset")
+    {
+        const QString name = request[u"name"_s].toString().trimmed().left(80);
+        if (name.isEmpty())
+            return no(tr("Type a name for these filters"));
+        SearchFilterBuilder::setPreset(name, texts(u"rows"_s), request[u"all"_s].toBool(true));
+        return {{u"ok"_s, true}};
+    }
+
+    if (what == u"home")
+    {
+        QJsonArray sites;
+        for (const QString &name : asConst(plugins->allPlugins()))
+            sites.append(QJsonArray {name, plugins->pluginFullName(name), plugins->enabledPlugins().contains(name)});
+        QJsonArray categories {QJsonArray {u"all"_s, SearchPluginManager::categoryFullName(u"all"_s)}};
+        for (const QString &category : asConst(plugins->getPluginCategories(u"enabled"_s)))
+        {
+            if (category != u"all")
+                categories.append(QJsonArray {category, SearchPluginManager::categoryFullName(category)});
+        }
+        QJsonArray tabs;
+        for (int i = m_ui->tabWidget->count() - 1; i >= 0; --i)
+        {
+            const auto *tab = static_cast<SearchJobWidget *>(m_ui->tabWidget->widget(i));
+            tabs.append(QJsonObject {{u"id"_s, tab->id()}, {u"pattern"_s, tab->searchPattern()}
+                , {u"busy"_s, (tab->status() == SearchJobWidget::Status::Ongoing)}, {u"shown"_s, tab->visibleResultsCount()}});
+        }
+        return {
+            {u"ok"_s, true}, {u"sites"_s, sites}, {u"categories"_s, categories}, {u"tabs"_s, tabs},
+            {u"presets"_s, SearchFilterBuilder::presets()}, {u"words"_s, SearchFilterBuilder::vocabulary()},
+            {u"rows"_s, QJsonArray::fromStringList(m_filterBuilder->serializedRows())}, {u"all"_s, m_filterBuilder->matchAll()},
+            {u"send"_s, m_filterBuilder->sendsWordsToSites()}
+        };
+    }
+
+    SearchJobWidget *tab = m_tabWidgets.value(request[u"id"_s].toString());
+    if (!tab)
+        return {{u"ok"_s, false}, {u"gone"_s, true}, {u"why"_s, tr("That search was closed")}};
+
+    if (what == u"tab")
+        return tab->phoneState(std::clamp(request[u"limit"_s].toInt(50), 1, 1000));
+    if (what == u"stop")
+    {
+        tab->cancelSearch();
+        return {{u"ok"_s, true}};
+    }
+    if (what == u"close")
+    {
+        closeTab(m_ui->tabWidget->indexOf(tab));
+        return {{u"ok"_s, true}};
+    }
+    if (what == u"again")
+    {
+        const QStringList words = request[u"send"_s].toBool(true) ? tab->filterWords() : QStringList();
+        const QStringList sites = tab->plugins().isEmpty() ? plugins->enabledPlugins() : tab->plugins();
+        tab->runSearches(tab->searchPattern(), planQueries(tab->searchPattern(), words, tab->searchFiltersMatchAll())
+            , (tab->category().isEmpty() ? u"all"_s : tab->category()), sites);
+        return {{u"ok"_s, true}};
+    }
+    return tab->phoneAct(what, request);
 }
 
 void SearchWidget::stopButtonClicked()

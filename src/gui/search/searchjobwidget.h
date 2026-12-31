@@ -46,6 +46,7 @@
 
 class QFrame;
 class QHeaderView;
+class QJsonObject;
 class QLabel;
 class QPushButton;
 class QModelIndex;
@@ -110,6 +111,12 @@ public:
     QStringList filterWords() const;
     void setFilterRules(const QList<SearchSortModel::FilterRule> &rules, bool matchAll);
     void cancelSearch();
+
+    // The phone page: this tab as it's shown there, and what is changed or picked there
+    QJsonObject phoneState(int limit) const;
+    QJsonObject phoneAct(const QString &what, const QJsonObject &request);
+    QString category() const;
+    QStringList plugins() const;
 
 signals:
     void resultsCountUpdated();
@@ -196,6 +203,8 @@ private:
     SettingValue<NameFilteringMode> m_nameFilteringMode;
 
     QString m_id;
+    QHash<QString, QString> m_phoneAdded;       // download link -> how adding it from the phone went
+    QStringList m_askedPlugins;                 // the sites the search was for (a retry only asks some of them)
     QString m_searchPattern;
     QList<SearchResult> m_searchResults;
     Ui::SearchJobWidget *m_ui = nullptr;

@@ -106,3 +106,12 @@ nav b { position: absolute; top: 5px; left: calc(50% + 7px); min-width: 17px; he
 .lost { background: var(--bad-back); color: var(--bad); padding: 10px 14px; border-radius: 12px; margin-bottom: 14px; font-size: 15px; }
 @media (prefers-reduced-motion: reduce) { * { animation-duration: 3s !important; transition: none !important; } }
 summary { min-height: 44px; display: flex; align-items: center; color: var(--blue); font-size: 15px; cursor: pointer; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; background: var(--well); border-radius: 12px; margin-bottom: 14px; }
+.seg button { min-height: 40px; border-radius: 10px; font-size: 15px; font-weight: 550; color: var(--soft); }
+.seg [aria-pressed=true] { background: var(--card); color: var(--ink); }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.rule { display: grid; grid-template-columns: 2fr 3fr 40px; gap: 7px; align-items: center; padding-bottom: 11px; border-bottom: 1px solid var(--line); }
+.rule .ic { width: 40px; }
+.rule .val { grid-column: 1 / -1; display: flex; gap: 8px; align-items: center; }
+.rule .val select { width: 92px; flex: none; }
+input[type=date] { width: 100%; min-height: 46px; padding: 0 13px; border: 1px solid var(--line); border-radius: 11px; background: var(--card); }

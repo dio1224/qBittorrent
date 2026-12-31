@@ -124,7 +124,8 @@ function stepsBox() {
   const s = steps ? L.steps : L.busy ? L.steps.slice(-4) : L.steps.filter((x) => x.k === "name").slice(-1);
   return `<div class="card box"><div class="steps">${s.map((x) => `<p class="${x.k}"><span class="${{ found: "good", name: "warn" }[x.k] || ""}">${svg(I[x.k] && ["found", "name", "no"].includes(x.k) ? x.k : "look")}</span><span>${esc(x.t)}</span></p>`).join("")}</div>${L.steps.length > s.length || steps ? `<button class="link" style="justify-self:start" data-act="steps">${steps ? "Show Less" : `Show All ${L.steps.length} Steps`}</button>` : ""}</div>`;
 }
-const liveBox = () => L.live.length ? `<div><div class="head"><h2>${L.live.length} found so far</h2></div><div class="card list">${L.live.map((v) => `<div class="item slim" data-key="${v.id}"><div><div class="t">${esc(v.title)}</div><div class="d">${esc(v.detail)}${v.by ? " · " + esc(v.by) : ""}</div></div><button class="plain" data-act="take" data-id="${v.id}">Use</button></div>`).join("")}</div></div>` : "";
+const picks = () => L.live.length ? L.live : L.maybe || [];
+const liveBox = () => picks().length ? `<div><div class="head"><h2>${L.live.length ? `${L.live.length} found so far` : `It could also be ${picks().length === 1 ? "this one" : `one of these ${picks().length}`}`}</h2></div><div class="card list">${picks().map((v) => `<div class="item slim" data-key="${v.id}"><div><div class="t">${esc(v.title)}</div><div class="d">${esc(v.detail)}${v.by ? " · " + esc(v.by) : ""}</div></div><div class="pair2" style="flex-wrap:nowrap">${L.live.length ? "" : `<button class="plain" data-act="page" data-id="${esc(v.page)}">Open</button>`}<button class="plain" data-act="take" data-id="${v.id}">Use</button></div></div>`).join("")}</div></div>` : "";
 
 // "word -not 10-20", as on the Mac
 function fits(title, typed) {
@@ -162,12 +163,69 @@ function item(i) {
 
 const TS = { downloading: "Downloading", forcedDL: "Downloading", metaDL: "Getting details", stalledDL: "Waiting for sources", uploading: "Sharing", forcedUP: "Sharing", stalledUP: "Finished", pausedDL: "Paused", stoppedDL: "Paused", pausedUP: "Finished", stoppedUP: "Finished", queuedDL: "Waiting its turn", queuedUP: "Finished", checkingDL: "Checking", checkingUP: "Checking", checkingResumeData: "Checking", moving: "Moving", error: "Error", missingFiles: "Files are missing" };
 const eta = (s) => s <= 0 || s >= 8640000 ? "" : s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.floor(s % 3600 / 60)} min left` : s >= 90 ? `${Math.round(s / 60)} min left` : `${s} s left`;
-function torrents() {
+function torrents() { return (T?.on && T.search ? `<div class="seg" role="group" aria-label="Torrents or search"><button data-act="part" data-id="" aria-pressed="${!finding}">Torrents</button><button data-act="part" data-id="1" aria-pressed="${finding}">Search</button></div>` : "") + (finding && T?.on && T.search ? search() : torrentList()); }
+function torrentList() {
   if (!T) return '<div class="none"><span class="spin"></span>Asking Sharewright…</div>';
   if (!T.on) return `<div class="card box"><h2 style="font-size:17px">Sharewright isn't answering</h2><p>Open it on your Mac and your torrents show up here by themselves.</p><details><summary>I use the official qBittorrent</summary><div style="display:grid;gap:9px;margin-top:10px"><p>In its Settings, under Web UI, turn on <b>Web User Interface</b>, set the IP address to <b>127.0.0.1</b> and turn on <b>Bypass authentication for clients on localhost</b>.</p><form class="ask" data-act="port"><input type="text" inputmode="numeric" name="text" value="${T.port}" aria-label="Port"><button class="plain">Use This Port</button></form></div></details></div>`;
   return `<form class="ask" data-act="torrent"><input type="text" name="text" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Paste a magnet link" aria-label="A magnet link or the address of a torrent file"><button class="main">Add</button></form>
   <section style="margin-top:22px"><div class="head"><h2>${T.list.length} torrent${T.list.length === 1 ? "" : "s"}</h2><span class="d">↓ ${size(T.down)}/s · ↑ ${size(T.up)}/s</span></div><div class="links" style="margin-bottom:8px"><button class="link" data-act="tor.pause" data-id="all">Pause All</button><button class="link" data-act="tor.resume" data-id="all">Resume All</button></div>
   <div class="card list">${T.list.map((t) => { const off = /^(paused|stopped)/.test(t.state), end = t.progress >= 1; return `<div class="item slim" data-key="${t.hash}"><div><div class="t">${esc(t.name)}</div>${end ? "" : bar(t.progress, off)}<div class="d ${/error|missing/i.test(t.state) ? "bad" : end ? "good" : ""}">${[TS[t.state] || t.state, end ? size(t.size) : `${(t.progress * 100).toFixed(1)}% of ${size(t.size)}`, t.dlspeed > 1000 ? size(t.dlspeed) + "/s" : "", off || end ? "" : eta(t.eta), off || end ? "" : `${t.num_seeds} sources`].filter(Boolean).join(" · ")}</div>${t.nas ? `<div class="d ${/needs you/.test(t.nas) ? "bad" : ""}">${esc(t.nas)}</div>` : end && T.nas && !ONLY && !/missing/i.test(t.state) ? `<button class="plain" style="margin-top:9px" data-act="toNAS" data-id="${t.hash}">Send to NAS</button>` : ""}</div><div class="acts">${ic(off ? "play" : "pause", off ? "Resume" : "Pause", off ? "tor.resume" : "tor.pause", t.hash)}${ic("more", "More", "torMenu", t.hash)}</div></div>`; }).join("") || '<div class="none">No torrents</div>'}</div></section>`;
+}
+
+// ---- Searching for a torrent, on Sharewright's own search. A search made here is a tab there, with the same filters.
+
+let finding = false, Q = null, F = null, R = null, D = null, more = 50, showF = false, rules = [], anyRule = false, beat = 0, ruleN = 0;
+const ask = async (what, body = {}) => { try { const r = await api("search", { do: what, ...body }); if (!r.ok && !r.gone) say(r.why || "That didn't work"); return r; } catch { say("Your Mac didn't answer"); return {}; } };
+// a rule is "field|condition|size unit|value", as Sharewright keeps it
+const ruleOf = (t) => { const p = t.split("|"); return { n: ++ruleN, f: +p[0], o: +p[1], u: +p[2], v: p.slice(3).join("|") }; };
+const texts = (l) => l.filter((x) => String(x.v).trim() !== "").map((x) => [x.f, x.o, x.u, x.v].join("|"));
+const kind = (x) => Q.words.fields.find((f) => f[0] === x.f)?.[2] || "text", inDays = (x) => Q.words.days.includes(x.o);
+const opts = (l, on) => l.map(([k, t]) => `<option value="${esc(k)}" ${String(k) === String(on) ? "selected" : ""}>${esc(t)}</option>`).join("");
+function ruleBox(x) {
+  const k = kind(x), day = k === "date" && inDays(x);
+  return `<div class="rule" data-key="r${x.n}"><select data-act="ruleF" data-id="${x.n}" aria-label="What to filter by">${opts(Q.words.fields, x.f)}</select><select data-act="ruleO" data-id="${x.n}" aria-label="Condition">${opts(Q.words[k], x.o)}</select>${ic("x", "Remove this filter", "unrule", x.n)}
+    <div class="val"><input type="${k === "date" && !day ? "date" : "text"}" data-key="${k + day}" data-act="ruleV" data-id="${x.n}" value="${esc(x.v)}" ${k === "number" || day ? 'inputmode="decimal"' : 'autocapitalize="off" autocorrect="off" spellcheck="false"'} placeholder="${k === "text" ? "e.g. REMUX" : day ? "30" : "0"}" aria-label="Value">${x.f === 1 ? `<select data-act="ruleU" data-id="${x.n}" aria-label="Size unit">${opts(Q.words.units.map((u, i) => [i, u]), x.u)}</select>` : day ? '<span class="d">days</span>' : ""}</div></div>`;
+}
+const rulesBox = () => `${rules.map(ruleBox).join("")}${rules.length > 1 ? `<select data-act="ruleAll" aria-label="How filters combine">${opts([["1", "Every filter must match"], ["", "Any one filter is enough"]], anyRule ? "" : "1")}</select>` : ""}
+  <div class="pair2"><button class="plain" data-act="rule">Add Filter</button><button class="plain" data-act="presets">Presets</button>${rules.length ? '<button class="plain" data-act="unrules">Clear</button>' : ""}</div>`;
+const sendBox = () => rules.some((x) => x.f === 0 && (x.o === 0 || x.o === 2)) ? `<label class="tick" style="padding:4px 0"><input type="checkbox" data-act="send" ${D.send ? "checked" : ""}><span>Also search the sites for the words above</span></label>` : "";
+
+function search() {
+  if (!Q || F && !R) return '<div class="none"><span class="spin"></span>Loading…</div>';
+  if (F) return results();
+  const on = D.sites || Q.sites.filter((s) => s[2]).map((s) => s[0]);
+  return `<div data-key="find"><form class="ask" data-act="find"><input type="search" name="text" value="${esc(D.text)}" data-act="findText" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search" placeholder="Movie, show or anything else" aria-label="What to search for"><button class="main">Search</button></form>
+  <div class="two"><select data-act="category" aria-label="Category">${opts(Q.categories, D.category)}</select><button class="plain" data-act="sites">${on.length} site${on.length === 1 ? "" : "s"}</button></div>
+  <section><div class="head"><h2>Filters</h2></div><div class="card box">${rulesBox()}${sendBox()}</div></section>
+  <section><div class="head"><h2>Your searches</h2></div><div class="card list">${Q.tabs.map((t) => `<div class="item slim" data-key="${t.id}"><button data-act="openFind" data-id="${t.id}" style="text-align:left;min-height:44px"><div class="t">${esc(t.pattern)}</div><div class="d">${t.busy ? '<span class="spin"></span>Searching, ' : ""}${t.shown} result${t.shown === 1 ? "" : "s"}</div></button><div class="acts">${ic("x", "Close this search", "closeFind", t.id)}</div></div>`).join("") || '<div class="none">Nothing yet</div>'}</div></section></div>`;
+}
+const ago = (t) => { const d = (Date.now() - new Date(t)) / 864e5; return !(d >= 0) ? "" : d < 1 ? "today" : d < 60 ? `${Math.floor(d)} day${d < 2 ? "" : "s"} old` : d < 730 ? `${Math.floor(d / 30.4)} months old` : `${Math.floor(d / 365.25)} years old`; };
+const limited = () => R.columns.reduce((n, c) => n + c.values.some((v) => v[2]), 0) + rules.length;
+function results() {
+  const S1 = R.sort[0], S2 = R.sort[1], ways = R.sortColumns.flatMap(([k, t, text]) => text ? [[k + ":0", t + " A to Z"], [k + ":1", t + " Z to A"]] : [[k + ":1", t + ", highest first"], [k + ":0", t + ", lowest first"]]), at = (k) => k ? k[0] + ":" + +k[1] : "";
+  return `<div data-key="res"><div class="head" style="margin:0"><button class="link" data-act="findBack">Back</button><div class="links">${R.busy ? '<button class="link" data-act="findStop">Stop</button>' : '<button class="link" data-act="findAgain">Search Again</button>'}</div></div>
+  <h2 style="font-size:20px;line-height:1.25">${esc(R.pattern)}</h2><p class="d" style="margin:3px 0 12px">${R.busy ? '<span class="spin"></span>Searching. ' : ""}${R.shown === R.total ? `${R.total} result${R.total === 1 ? "" : "s"}` : `${R.shown} of ${R.total} fit your filters`}</p>
+  ${R.trouble ? `<div class="card box" style="margin-bottom:12px"><p class="d">${esc(R.trouble)}</p>${R.busy ? "" : '<button class="plain" data-act="findRetry">Retry These Sites</button>'}</div>` : ""}
+  <div class="two" style="margin-top:0"><button class="plain" data-act="showF" aria-expanded="${showF}">${showF ? "Hide Filters" : "Filters"}${limited() ? ` (${limited()})` : ""}</button><select data-act="sort1" aria-label="Sort by">${S1 ? "" : '<option value="" selected>Sort by</option>'}${opts(ways, at(S1))}</select></div>
+  ${showF ? `<div class="card box" style="margin-top:10px">${rulesBox()}${sendBox()}${R.columns.filter((c) => c.values.length > 1 || c.values.some((v) => v[2])).map((c) => `<details data-key="c${c.id}"><summary>${esc(c.name)}${c.values.some((v) => v[2]) ? `: ${esc(c.values.filter((v) => v[2]).map((v) => v[0] || "blank").join(", "))}` : ""}</summary>${c.values.map(([v, n, on]) => `<label class="tick" data-key="${esc(v)}" style="padding:9px 0"><input type="checkbox" data-act="value" data-id="${c.id}" data-v="${esc(v)}" ${on ? "checked" : ""}><span>${esc(v || "Blank")} <span class="d">${n}</span></span></label>`).join("")}</details>`).join("")}
+    <select data-act="sort2" aria-label="Then sort by">${opts([["", "Then sort by"], ...ways.filter((w) => w[0].split(":")[0] !== at(S1).split(":")[0])], at(S2))}</select>
+    <label class="tick" style="padding:4px 0"><input type="checkbox" data-act="names" ${R.names ? "checked" : ""}><span>Only names with every word I typed</span></label></div>` : ""}
+  <div class="card list" style="margin-top:12px">${R.rows.map((t) => `<div class="item slim" data-key="${t.row}"><div><div class="t">${esc(t.name)}</div>${t.quality.length ? `<div class="d" style="color:var(--ink)">${esc(t.quality.join(" · "))}</div>` : ""}<div class="d">${esc([t.size, `${t.seeds < 0 ? "?" : t.seeds} seeder${t.seeds === 1 ? "" : "s"}`, t.site, ago(t.date)].filter(Boolean).join(" · "))}</div>${t.have ? `<div class="d good">${esc(t.have)}</div>` : ""}${t.warning ? `<div class="d warn">${esc(t.warning.replace(/\n/g, ". "))}</div>` : ""}${t.added && !/^add(ed|ing)$/.test(t.added) ? `<div class="d bad">${esc(t.added)}</div>` : ""}</div>
+    <div class="acts" style="margin:0;flex-direction:column;align-items:center">${t.added === "added" ? '<span class="d good" style="padding:11px 0">Added</span>' : t.added === "adding" ? '<span style="padding:11px 0"><span class="spin"></span></span>' : ic("down", "Download " + esc(t.name), "fetch", t.row)}${t.page ? `<button class="link" style="font-size:14px;margin:0" data-act="page" data-id="${esc(t.page)}">Page</button>` : ""}</div></div>`).join("") || `<div class="none">${R.busy ? "Results show up here as the sites answer" : R.total ? "Nothing fits your filters" : "Nothing was found"}</div>`}</div>
+  ${R.shown > R.rows.length ? '<p style="height:12px"></p><button class="plain" style="width:100%" data-act="moreFind">Show More</button>' : ""}</div>`;
+}
+async function sendRules() { if (F) { await ask("filter", { id: F, rows: texts(rules), all: !anyRule }); tick(true); } }
+async function sortBy(a, b) { await ask("sort", { id: F, keys: [a, b].filter(Boolean).map((k) => { const [c, d] = k.split(":"); return [+c, d === "1"]; }) }); tick(true); }
+async function readSearch(now) {
+  if (!Q || !F && (now || ++beat % 4 === 0)) {
+    const q = await api("search", { do: "home" });
+    if (q.ok) { Q = q; if (!D) { D = { text: "", category: "all", sites: null, send: q.send }; rules = q.rows.map(ruleOf); anyRule = !q.all; } }
+  }
+  if (F && (now || !R || R.busy || R.rows.some((x) => x.added === "adding") || ++beat % 4 === 0)) {
+    const id = F, t = await api("search", { do: "tab", id, limit: more });
+    if (id !== F) return;
+    if (t.ok) { if (!R) { D.home ||= [rules, anyRule]; rules = t.filters.map(ruleOf); anyRule = !t.all; } R = t; } else if (t.gone) does.findBack();
+  }
 }
 
 // ---- History and settings
@@ -189,6 +247,25 @@ const pick = (title, rows) => () => `<h3>${esc(title)}</h3><div class="menu">${r
 const byId = (l, id) => l.find((x) => x.id === id);
 
 const does = {
+  part(on) { finding = !!on; scrollTo(0, 0); draw(); tick(true); },
+  rule() { rules.push({ n: ++ruleN, f: 0, o: 0, u: 1, v: "" }); draw(); $(`[data-act=ruleV][data-id="${ruleN}"]`)?.focus(); },
+  unrule(n) { rules = rules.filter((x) => x.n !== +n); draw(); sendRules(); },
+  unrules() { rules = []; draw(); sendRules(); },
+  presets() { menu = pick("Filter presets", [...Object.keys(Q.presets).map((n) => [n, "preset", n]), texts(rules).length && ["Save These Filters", "savePreset", ""], Object.keys(Q.presets).length && ["Delete a Preset", "oldPresets", "", true]]); draw(); },
+  preset(n) { const p = Q.presets[n]; menu = null; rules = p.rules.map(ruleOf); anyRule = p.matchAll === false; draw(); sendRules(); },
+  savePreset() { menu = () => `<h3>Save these filters</h3><form class="pad" data-act="presetName"><input type="text" name="text" aria-label="Name" placeholder="Name"><button class="main wide">Save</button></form>`; draw(); $(".veil input")?.focus(); },
+  oldPresets() { menu = pick("Delete a preset", Object.keys(Q.presets).map((n) => [n, "dropPreset", n, true])); draw(); },
+  async dropPreset(n) { menu = null; delete Q.presets[n]; draw(); await ask("preset", { name: n, rows: [] }); },
+  sites() { menu = () => { const on = D.sites || Q.sites.filter((s) => s[2]).map((s) => s[0]); return `<h3>Sites to search</h3><div class="pad" style="gap:0">${Q.sites.map(([k, t]) => `<label class="tick" data-key="${esc(k)}" style="padding:11px 0"><input type="checkbox" data-act="site" data-id="${esc(k)}" ${on.includes(k) ? "checked" : ""}><span>${esc(t)}</span></label>`).join("")}</div><div class="pad"><button class="main wide" data-act="shut">Done</button></div>`; }; draw(); },
+  openFind(id) { F = id; R = null; more = 50; showF = false; scrollTo(0, 0); draw(); tick(true); },
+  findBack() { if (F && D.home) { [rules, anyRule] = D.home; D.home = null; } F = R = null; scrollTo(0, 0); draw(); tick(true); },
+  async closeFind(id) { Q.tabs = Q.tabs.filter((t) => t.id !== id); draw(); await ask("close", { id }); },
+  async findStop() { await ask("stop", { id: F }); tick(true); },
+  async findRetry() { await ask("retry", { id: F }); tick(true); },
+  async findAgain() { await ask("again", { id: F, send: D.send }); tick(true); },
+  showF() { showF = !showF; draw(); },
+  moreFind() { more += 100; tick(true); },
+  async fetch(row) { const t = R.rows.find((x) => x.row === +row); t.added = "adding"; draw(); const r = await ask("get", { id: F, row: +row, name: t.name }); if (r.ok) say("Downloading on your Mac"); tick(true); },
   tab(id) { tab = id; menu = null; scrollTo(0, 0); if (id === "history") H = null; draw(); tick(true); },
   look(id) { open = id; L = null; lookHash = ""; filter = ""; steps = false; typing = {}; draw(); tick(true); },
   back() { open = null; draw(); },
@@ -237,6 +314,8 @@ document.addEventListener("cancel", (e) => { e.preventDefault(); does.shut(); },
 document.addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target, a = f.dataset.act, box = f.querySelector("input"), text = box.value.trim();
+  if (a === "presetName" && text) { menu = null; draw(); if ((await ask("preset", { name: text, rows: texts(rules), all: !anyRule })).ok) { Q.presets[text] = { rules: texts(rules), matchAll: !anyRule }; say("Saved"); } return; }
+  if (a === "find" && text) { box.blur(); const r = await ask("start", { text, category: D.category, sites: D.sites || [], rows: texts(rules), all: !anyRule, send: D.send }); if (r.ok) does.openFind(r.id); return; }
   if (a === "pair") return pairWith(text);
   if (!text) return box.focus();
   if (a === "add") { box.blur(); if (await act("web.open", { text })) box.value = ""; }
@@ -246,12 +325,29 @@ document.addEventListener("submit", async (e) => {
 document.addEventListener("input", (e) => {
   const b = e.target, a = b.dataset?.act;
   if (a === "filter") { filter = b.value; draw(); }
+  if (a === "findText") D.text = b.value;
+  if (a === "ruleV") { const x = rules.find((x) => x.n === +b.dataset.id); if (x) x.v = kind(x) === "number" || inDays(x) && kind(x) === "date" ? b.value.replace(",", ".").replace(/[^0-9.]/g, "") : b.value; }
   if (a === "nasFind") { nasFind = b.value; draw(); }
   if (a === "field") { typing[b.dataset.id] = b.value; pendingField = [b.dataset.id, b.value]; }
 });
 document.addEventListener("change", (e) => {
   const b = e.target, a = b.dataset?.act;
   if (a === "field") flush();
+  if (/^rule/.test(a || "")) {
+    const x = rules.find((x) => x.n === +b.dataset.id);
+    if (a === "ruleAll") anyRule = !b.value;
+    if (a === "ruleF") { const was = kind(x); x.f = +b.value; if (kind(x) !== was) { x.o = Q.words[kind(x)][0][0]; x.v = ""; } }
+    if (a === "ruleO") { const was = inDays(x); x.o = +b.value; if (kind(x) === "date" && inDays(x) !== was) x.v = ""; }
+    if (a === "ruleU") x.u = +b.value;
+    if (b.nodeName === "SELECT") b.blur();
+    draw(); sendRules();
+  }
+  if (a === "category") { D.category = b.value; b.blur(); }
+  if (a === "send") D.send = b.checked;
+  if (a === "site") { const on = new Set(D.sites || Q.sites.filter((s) => s[2]).map((s) => s[0])); b.checked ? on.add(b.dataset.id) : on.delete(b.dataset.id); D.sites = on.size ? [...on] : null; draw(); }
+  if (a === "names") ask("names", { id: F, on: b.checked }).then(() => tick(true));
+  if (a === "value") { const c = R.columns.find((c) => c.id === +b.dataset.id), v = c.values.find((v) => v[0] === b.dataset.v); v[2] = b.checked; draw(); ask("values", { id: F, column: c.id, values: c.values.filter((v) => v[2]).map((v) => v[0]) }).then(() => tick(true)); }
+  if (a === "sort1" || a === "sort2") { const k = (s) => s ? s[0] + ":" + +s[1] : ""; b.blur(); a === "sort1" ? sortBy(b.value, k(R.sort.slice(1).find((s) => s[0] !== +b.value.split(":")[0]))) : sortBy(k(R.sort[0]), b.value); }
   if (a === "to") { to = b.value; try { localStorage.setItem("to", to); } catch {} b.blur(); }
   if (a === "sound") sound = b.checked;
   if (a === "nasShow") { nasShow = b.value; b.blur(); draw(); }
@@ -284,7 +380,7 @@ async function tick(now) {
         const id = open, l = await api(`lookup?id=${id}&h=${L ? lookHash : ""}`);
         if (id === open) { if (l.d) { L = l.d; lookHash = l.h; for (const f of L.fields) if (typing[f.k] === f.v) delete typing[f.k]; } else if (!l.same) { open = null; L = null; } }
       }
-      if (tab === "torrents") { const t = await api("torrents"); if ("on" in t) T = t; }
+      if (tab === "torrents") { if (!finding || !T || beat % 3 === 0) { const t = await api("torrents"); if ("on" in t) T = t; } if (finding && T?.search && paired) await readSearch(now); }
       if (tab === "history" && !H) H = (await api("history")).entries || [];
       lost = 0;
     } catch { lost++; }

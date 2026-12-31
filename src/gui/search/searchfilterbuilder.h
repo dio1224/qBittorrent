@@ -34,6 +34,7 @@
 #include "searchsortmodel.h"
 
 class QCheckBox;
+class QJsonObject;
 class QComboBox;
 class QDateEdit;
 class QDoubleSpinBox;
@@ -76,6 +77,11 @@ public:
     // Words from "Name contains" rules, whatever the mode or the option
     QStringList requiredWords() const;
     bool sendsWordsToSites() const;
+
+    // For the phone page: the saved filter sets, and what a rule can be made of
+    static QJsonObject presets();
+    static void setPreset(const QString &name, const QStringList &rows, bool matchAll);    // no rows: removes it
+    static QJsonObject vocabulary();
 
 signals:
     void rulesChanged();

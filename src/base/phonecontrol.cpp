@@ -165,6 +165,7 @@ namespace
 }
 
 PhoneControl *PhoneControl::m_instance = nullptr;
+PhoneControl::SearchHandler PhoneControl::m_searchHandler;
 
 PhoneControl *PhoneControl::instance()
 {
@@ -297,6 +298,11 @@ QString PhoneControl::pair(const QString &typed, const QString &name)
     return key;
 }
 
+void PhoneControl::setSearchHandler(SearchHandler handler)
+{
+    m_searchHandler = std::move(handler);
+}
+
 QList<PhoneControl::Device> PhoneControl::devices() const
 {
     return m_devices;
@@ -376,7 +382,7 @@ QByteArray PhoneControl::torrentList() const
     }
 
     const BitTorrent::SessionStatus &status = session->status();
-    return toJson({{u"on"_s, true}, {u"nas"_s, true}, {u"down"_s, status.payloadDownloadRate}, {u"up"_s, status.payloadUploadRate}, {u"list"_s, list}});
+    return toJson({{u"on"_s, true}, {u"nas"_s, true}, {u"search"_s, true}, {u"down"_s, status.payloadDownloadRate}, {u"up"_s, status.payloadUploadRate}, {u"list"_s, list}});
 }
 
 QString PhoneControl::act(const QString &what, const QString &hash, const QString &text)
@@ -548,6 +554,13 @@ void PhoneControl::processRequest(const Http::Request &request, const Http::Envi
         }
         const QString problem = act(body[u"do"_s].toString(), body[u"hash"_s].toString(), body[u"text"_s].toString());
         return answer(200, (problem.isEmpty() ? toJson({{u"ok"_s, true}}) : refusal(problem)));
+    }
+
+    if (isPost && (request.path == u"/api/search"))
+    {
+        if (!m_searchHandler)
+            return answer(200, refusal(tr("Search is switched off on your computer. Turn it on there: View > Search Engine")));
+        return answer(200, toJson(m_searchHandler(body)));
     }
 
     answer(404, refusal(tr("Unknown")));

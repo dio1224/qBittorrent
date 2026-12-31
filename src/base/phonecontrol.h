@@ -27,8 +27,11 @@
  */
 #pragma once
 
+#include <functional>
+
 #include <QDateTime>
 #include <QHostAddress>
+#include <QJsonObject>
 #include <QList>
 #include <QObject>
 #include <QPointer>
@@ -68,6 +71,10 @@ public:
 
     static PhoneControl *instance();
 
+    // The search tab answers the phone's searches while it exists
+    using SearchHandler = std::function<QJsonObject (const QJsonObject &request)>;
+    static void setSearchHandler(SearchHandler handler);
+
     bool isEnabled() const;
     void setEnabled(bool enabled);
     bool isListening() const;
@@ -98,6 +105,7 @@ private:
     QString act(const QString &what, const QString &hash, const QString &text);
 
     static PhoneControl *m_instance;
+    static SearchHandler m_searchHandler;
 
     AddTorrentManager *m_addTorrentManager = nullptr;
     Http::Server *m_server = nullptr;

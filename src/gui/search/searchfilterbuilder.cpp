@@ -264,6 +264,47 @@ bool SearchFilterBuilder::sendsWordsToSites() const
     return m_sendWords->isChecked();
 }
 
+QJsonObject SearchFilterBuilder::presets()
+{
+    return loadPresets();
+}
+
+void SearchFilterBuilder::setPreset(const QString &name, const QStringList &rows, const bool matchAll)
+{
+    QJsonObject all = loadPresets();
+    if (rows.isEmpty())
+        all.remove(name);
+    else
+        all.insert(name, QJsonObject {{u"rules"_s, QJsonArray::fromStringList(rows)}, {u"matchAll"_s, matchAll}});
+    storePresets(all);
+}
+
+QJsonObject SearchFilterBuilder::vocabulary()
+{
+    const auto opList = [](const Kind kind)
+    {
+        QJsonArray list;
+        for (const auto &[op, label] : opsFor(kind))
+            list.append(QJsonArray {static_cast<int>(op), label});
+        return list;
+    };
+    const auto field = [](const Field f, const QString &label, const QString &kind)
+    {
+        return QJsonArray {static_cast<int>(f), label, kind};
+    };
+    QJsonArray units;
+    for (const auto &unit : SIZE_UNITS)
+        units.append(unit.first);
+    return {
+        {u"fields"_s, QJsonArray {
+            field(Field::Name, tr("Name"), u"text"_s), field(Field::Size, tr("Size"), u"number"_s),
+            field(Field::Seeds, tr("Seeders"), u"number"_s), field(Field::Leeches, tr("Leechers"), u"number"_s),
+            field(Field::Engine, tr("Engine"), u"text"_s), field(Field::PubDate, tr("Published"), u"date"_s)}},
+        {u"text"_s, opList(Kind::Text)}, {u"number"_s, opList(Kind::Number)}, {u"date"_s, opList(Kind::Date)},
+        {u"units"_s, units}, {u"days"_s, QJsonArray {static_cast<int>(Op::WithinLastDays), static_cast<int>(Op::OlderThanDays)}}
+    };
+}
+
 QStringList SearchFilterBuilder::requiredWords() const
 {
     QStringList words;

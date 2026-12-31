@@ -54,6 +54,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QProcess>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonDocument>
 #include <QUrl>
@@ -733,6 +734,7 @@ void SearchJobWidget::runSearches(const QString &pattern, const QStringList &que
     m_pendingQueries = m_queries;
     m_category = category;
     m_plugins = plugins;
+    m_askedPlugins = plugins;
     m_failedSearches = 0;
     m_searchCancelled = false;
     m_siteStatus.clear();
@@ -1950,6 +1952,214 @@ void SearchJobWidget::retryFailedSites()
     m_siteStatusBar->hide();
     setStatus(Status::Ongoing);
     startPendingSearches();
+}
+
+QString SearchJobWidget::category() const
+{
+    return m_category;
+}
+
+QStringList SearchJobWidget::plugins() const
+{
+    return m_askedPlugins;
+}
+
+QJsonObject SearchJobWidget::phoneState(const int limit) const
+{
+    static const QList<int> valueColumns
+    {
+        SearchSortModel::RESOLUTION, SearchSortModel::HDR_FORMAT, SearchSortModel::SOURCE, SearchSortModel::AUDIO,
+        SearchSortModel::CODEC, SearchSortModel::IN_PLEX, SearchSortModel::WARNING, SearchSortModel::ENGINE_NAME
+    };
+
+    QJsonArray rows;
+    const int shown = m_proxyModel->rowCount();
+    for (int i = 0; i < std::min(shown, limit); ++i)
+    {
+        const auto cell = [this, i](const int column, const int role = Qt::DisplayRole)
+        {
+            return m_proxyModel->index(i, column).data(role);
+        };
+        const QString page = cell(SearchSortModel::DESC_LINK).toString();
+        QJsonArray quality;
+        for (const int column : {SearchSortModel::RESOLUTION, SearchSortModel::HDR_FORMAT, SearchSortModel::SOURCE, SearchSortModel::AUDIO, SearchSortModel::CODEC})
+        {
+            if (const QString text = cell(column).toString(); !text.isEmpty())
+                quality.append(text);
+        }
+        rows.append(QJsonObject {
+            {u"row"_s, m_proxyModel->mapToSource(m_proxyModel->index(i, 0)).row()},
+            {u"name"_s, cell(SearchSortModel::NAME).toString()},
+            {u"size"_s, cell(SearchSortModel::SIZE).toString()},
+            {u"seeds"_s, cell(SearchSortModel::SEEDS, SearchSortModel::UnderlyingDataRole).toInt()},
+            {u"leeches"_s, cell(SearchSortModel::LEECHES, SearchSortModel::UnderlyingDataRole).toInt()},
+            {u"site"_s, cell(SearchSortModel::ENGINE_NAME).toString()},
+            {u"date"_s, cell(SearchSortModel::PUB_DATE, SearchSortModel::UnderlyingDataRole).toDateTime().toString(Qt::ISODate)},
+            {u"quality"_s, quality},
+            {u"have"_s, cell(SearchSortModel::IN_PLEX).toString()},
+            {u"warning"_s, cell(SearchSortModel::WARNING, Qt::ToolTipRole).toString()},
+            {u"page"_s, (page.startsWith(u"http") ? page : QString())},
+            {u"added"_s, m_phoneAdded.value(cell(SearchSortModel::DL_LINK).toString())}
+        });
+    }
+
+    // what each column can be limited to, counted over what the other filters let through
+    QJsonArray columns;
+    for (const int column : valueColumns)
+    {
+        QMap<QString, int> counts;
+        for (int row = 0; row < m_searchListModel->rowCount(); ++row)
+        {
+            if (!m_proxyModel->acceptsRowIgnoringColumn(row, column))
+                continue;
+            const QStringList sites = (column == SearchSortModel::ENGINE_NAME)
+                ? m_searchListModel->index(row, column).data(SearchSortModel::SourcesRole).toStringList() : QStringList();
+            for (const QString &value : (sites.isEmpty() ? QStringList {SearchSortModel::filterValue(m_searchListModel, row, column)} : sites))
+                ++counts[value];
+        }
+        const QSet<QString> current = m_proxyModel->columnValueFilter(column);
+        for (const QString &value : current)
+            counts.insert(value, counts.value(value));
+        QList<std::pair<QString, int>> values;
+        for (auto it = counts.cbegin(); it != counts.cend(); ++it)
+            values.append({it.key(), it.value()});
+        std::stable_sort(values.begin(), values.end(), [](const auto &a, const auto &b)
+        {
+            return (a.first.isEmpty() != b.first.isEmpty()) ? b.first.isEmpty() : (a.second > b.second);
+        });
+        QJsonArray list;
+        for (const auto &[value, count] : asConst(values))
+            list.append(QJsonArray {value, count, current.contains(value)});
+        columns.append(QJsonObject {{u"id"_s, column}, {u"name"_s, m_columnTitles.value(column)}, {u"values"_s, list}});
+    }
+
+    QJsonArray sort;
+    for (const SearchSortModel::SortKey &key : m_proxyModel->sortKeys())
+        sort.append(QJsonArray {key.column, (key.order == Qt::DescendingOrder)});
+    QJsonArray sortColumns;
+    for (int i = 0; i < SearchSortModel::NB_SEARCH_COLUMNS; ++i)
+    {
+        if ((i != SearchSortModel::DL_LINK) && (i != SearchSortModel::DESC_LINK) && (i != SearchSortModel::ENGINE_URL))
+            sortColumns.append(QJsonArray {i, m_columnTitles.value(i), isTextColumn(i)});
+    }
+
+    return {
+        {u"ok"_s, true},
+        {u"id"_s, m_id},
+        {u"pattern"_s, m_searchPattern},
+        {u"busy"_s, (m_status == Status::Ongoing)},
+        {u"status"_s, statusText(m_status)},
+        {u"total"_s, m_searchListModel->rowCount()},
+        {u"shown"_s, shown},
+        {u"queries"_s, QJsonArray::fromStringList(m_queries)},
+        {u"rows"_s, rows},
+        {u"filters"_s, QJsonArray::fromStringList(searchFilterRows())},
+        {u"all"_s, searchFiltersMatchAll()},
+        {u"names"_s, m_proxyModel->isNameFilterEnabled()},
+        {u"columns"_s, columns},
+        {u"sort"_s, sort},
+        {u"sortColumns"_s, sortColumns},
+        {u"trouble"_s, (m_siteStatusBar->isHidden() ? QString() : m_siteStatusLabel->text())}
+    };
+}
+
+QJsonObject SearchJobWidget::phoneAct(const QString &what, const QJsonObject &request)
+{
+    const auto done = []() { return QJsonObject {{u"ok"_s, true}}; };
+    const auto no = [](const QString &why) { return QJsonObject {{u"ok"_s, false}, {u"why"_s, why}}; };
+
+    if (what == u"filter")
+    {
+        QStringList rows;
+        for (const QJsonValue &row : request[u"rows"_s].toArray())
+            rows.append(row.toString());
+        setSearchFilters(rows, request[u"all"_s].toBool(true));
+        return done();
+    }
+    if (what == u"names")
+    {
+        const int mode = static_cast<int>(request[u"on"_s].toBool() ? NameFilteringMode::OnlyNames : NameFilteringMode::Everywhere);
+        m_ui->filterMode->setCurrentIndex(m_ui->filterMode->findData(mode));
+        return done();
+    }
+    if (what == u"values")
+    {
+        const int column = request[u"column"_s].toInt(-1);
+        if ((column < 0) || (column >= SearchSortModel::NB_SEARCH_COLUMNS))
+            return no(tr("Unknown"));
+        QSet<QString> values;
+        for (const QJsonValue &value : request[u"values"_s].toArray())
+            values.insert(value.toString());
+        m_proxyModel->setColumnValueFilter(column, values);
+        updateColumnFilterTitles();
+        updateResultsCount();
+        return done();
+    }
+    if (what == u"clear")
+    {
+        setSearchFilters({}, true);
+        m_proxyModel->clearColumnValueFilters();
+        updateColumnFilterTitles();
+        updateResultsCount();
+        return done();
+    }
+    if (what == u"sort")
+    {
+        QStringList keys;
+        for (const QJsonValue &value : request[u"keys"_s].toArray())
+        {
+            const QJsonArray key = value.toArray();
+            keys.append(u"%1:%2"_s.arg(key.at(0).toInt(-1)).arg(key.at(1).toBool() ? u'd' : u'a'));
+        }
+        applySortKeys(SearchSortModel::sortKeysFromString(keys.join(u',')));
+        return done();
+    }
+    if (what == u"retry")
+    {
+        retryFailedSites();
+        return done();
+    }
+    if (what == u"get")
+    {
+        // the list may have been read again since the phone saw it, so the name has to fit too
+        const QModelIndex index = m_searchListModel->index(request[u"row"_s].toInt(-1), SearchSortModel::NAME);
+        if (!index.isValid() || (index.data().toString() != request[u"name"_s].toString()))
+            return no(tr("The results changed. Try again"));
+        const QString link = index.siblingAtColumn(SearchSortModel::DL_LINK).data().toString();
+        const QString engine = index.siblingAtColumn(SearchSortModel::ENGINE_NAME).data(SearchSortModel::UnderlyingDataRole).toString();
+        if (link.isEmpty())
+            return no(tr("This result has no download link"));
+
+        // nobody is at the computer to answer a dialog
+        const auto add = [this, link](const QString &source)
+        {
+            m_phoneAdded[link] = app()->addTorrentManager()->addTorrent(source, {}, AddTorrentOption::SkipDialog)
+                ? u"added"_s : tr("It couldn't be added. It may already be in the list");
+        };
+        if (link.startsWith(u"magnet:", Qt::CaseInsensitive))
+        {
+            add(link);
+        }
+        else
+        {
+            m_phoneAdded[link] = u"adding"_s;
+            SearchDownloadHandler *handler = SearchPluginManager::instance()->downloadTorrent(engine, link);
+            connect(handler, &SearchDownloadHandler::downloadFinished, this
+                , [this, handler, link, add](const QString &source, const QString &errorMessage)
+            {
+                if (source.isEmpty())
+                    m_phoneAdded[link] = errorMessage.isEmpty() ? tr("The site didn't hand over the torrent") : errorMessage.left(160);
+                else
+                    add(source);
+                handler->deleteLater();
+            });
+        }
+        if (const QModelIndex shown = m_proxyModel->mapFromSource(index); shown.isValid())
+            setRowVisited(shown.row());
+        const QString result = m_phoneAdded.value(link);
+        return ((result == u"added") || (result == u"adding")) ? done() : no(result);
+    }
+    return no(tr("Unknown"));
 }
 
 void SearchJobWidget::setSearchFilters(const QStringList &rows, const bool matchAll)

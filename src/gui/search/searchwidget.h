@@ -42,6 +42,7 @@ class QEvent;
 class QObject;
 class QStringListModel;
 
+class QJsonObject;
 class SearchFilterBuilder;
 class SearchJobWidget;
 
@@ -104,6 +105,8 @@ private:
     void loadHistory();
     void restoreSession();
     void updateHistory(const QString &newSearchPattern);
+    // Searches made on the phone page. They are ordinary tabs here too
+    QJsonObject answerPhone(const QJsonObject &request);
     void saveSession();
 
     void createSearchPatternCompleter();
