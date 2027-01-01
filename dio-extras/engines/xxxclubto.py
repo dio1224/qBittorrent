@@ -1,4 +1,4 @@
-# VERSION: 2.03
+# VERSION: 2.04
 # AUTHORS: BurningMop (original), rewritten for Dio's Mac (built with Claude)
 #
 # XXXClub search for qBittorrent. Rewritten in Nov 2026 for the site's current layout:
@@ -39,15 +39,20 @@ def get(url):
         page = ""
     if page and not blocked(page):
         return page
+    nobody = False
     if os.path.exists(CF_HELPER):
         try:
             p = subprocess.run([CF_PYTHON, CF_HELPER, "fetch", url],
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=240)
             if p.returncode == 0:
                 return p.stdout.decode("utf-8", "replace")
+            nobody = p.returncode == 4      # the check is there, and nobody at this Mac to answer it
         except Exception as e:
             sys.stderr.write("XXXClub: helper failed: %r\n" % (e,))
-    return browser_get(url)
+    page = browser_get(url)
+    if not page and nobody:
+        sys.stderr.write("XXXClub wants to see a person first. Open it in Chrome once, then search again\n")
+    return page
 
 
 def browser_get(url):

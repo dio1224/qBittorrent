@@ -307,6 +307,14 @@ bool SearchFilterBuilder::sendsWordsToSites() const
     return m_sendWords;
 }
 
+void SearchFilterBuilder::setSendsWordsToSites(const bool isOn)
+{
+    if (m_sendWords == isOn)
+        return;
+    m_sendWords = isOn;
+    onChanged();
+}
+
 QJsonObject SearchFilterBuilder::presets()
 {
     return loadPresets();

@@ -80,6 +80,7 @@ public:
     // Words from "Name contains" rules, whatever the mode or the option
     QStringList requiredWords() const;
     bool sendsWordsToSites() const;
+    void setSendsWordsToSites(bool isOn);
 
     // For the phone page: the saved filter sets, and what a rule can be made of
     static QJsonObject presets();

@@ -1206,6 +1206,16 @@ QJsonObject SearchWidget::answerPhone(const QJsonObject &request)
         return {{u"ok"_s, true}};
     }
 
+    // The filters for the next search, as they stand on the phone now. What was taken away there came back with the next visit,
+    // because only the page knew (Jan 1)
+    if (what == u"rules")
+    {
+        if (request.contains(u"send"_s))
+            m_filterBuilder->setSendsWordsToSites(request[u"send"_s].toBool(true));
+        m_filterBuilder->setRows(texts(u"rows"_s), request[u"all"_s].toBool(true));
+        return {{u"ok"_s, true}};
+    }
+
     if (what == u"home")
     {
         QJsonArray sites;

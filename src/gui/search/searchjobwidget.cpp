@@ -928,10 +928,11 @@ void SearchJobWidget::onSearchDone(SearchHandler *handler, const bool failed)
 
     startPendingSearches();
 
-    if (m_searchHandlers.isEmpty() && m_pendingQueries.isEmpty())
+    const bool isOver = m_searchHandlers.isEmpty() && m_pendingQueries.isEmpty();
+    if (!m_searchCancelled)
+        updateSiteStatus(isOver);
+    if (isOver)
     {
-        if (!m_searchCancelled)
-            updateSiteStatus(true);
         if (m_searchCancelled)
             setStatus(Status::Aborted);
         else if (m_failedSearches >= m_queries.size())
@@ -2434,7 +2435,7 @@ void SearchJobWidget::updateSiteStatus(const bool searchFinished)
     for (const SearchEngineStatus &status : asConst(m_siteStatus))
     {
         const bool failed = (status.state != u"ok") && (status.state != u"empty");
-        if (!m_siteStatusCounted)
+        if (searchFinished && !m_siteStatusCounted)
             streaks[status.plugin] = failed ? (streaks.value(status.plugin).toInt() + 1) : 0;
         if (!failed)
             continue;
@@ -2471,13 +2472,13 @@ void SearchJobWidget::updateSiteStatus(const bool searchFinished)
             turnOffNames.append(status.name);
         }
     }
-    if (!m_siteStatusCounted)
+    if (searchFinished && !m_siteStatusCounted)
     {
         storage->storeValue(streakKey, streaks);
         m_siteStatusCounted = true;
     }
 
-    m_askButton->setVisible(!asking.isEmpty());
+    m_askButton->setVisible(searchFinished && !asking.isEmpty());
     if (failedNames.isEmpty() && asking.isEmpty())
     {
         m_siteStatusBar->hide();
@@ -2497,8 +2498,8 @@ void SearchJobWidget::updateSiteStatus(const bool searchFinished)
     }
     m_siteStatusLabel->setText(text);
     m_siteStatusBar->setToolTip(details.join(u'\n'));
-    m_retrySitesButton->setVisible(!m_retrying);
-    m_cloudflareButton->setVisible(anyBlocked);
+    m_retrySitesButton->setVisible(searchFinished && !m_retrying);
+    m_cloudflareButton->setVisible(searchFinished && anyBlocked);
     m_cloudflareButton->setText(DioExtras::isHelperInstalled() ? tr("Get Past Cloudflare and Try Again") : tr("Set Up Cloudflare Helper\u2026"));
     m_turnOffButton->setVisible(!turnOffNames.isEmpty());
     m_turnOffButton->setText(tr("Turn Off %1").arg(turnOffNames.join(u", "_s)));
@@ -2643,6 +2644,14 @@ QJsonObject SearchJobWidget::phoneState(const int limit)
             sortColumns.append(QJsonArray {i, m_columnTitles.value(i), isTextColumn(i)});
     }
 
+    // the sites this search goes without, and whether that's for you to answer
+    QJsonArray missing;
+    for (const SearchEngineStatus &status : asConst(m_siteStatus))
+    {
+        if ((status.state != u"ok") && (status.state != u"empty"))
+            missing.append(QJsonArray {status.name, status.state});
+    }
+
     return {
         {u"ok"_s, true},
         {u"id"_s, m_id},
@@ -2662,7 +2671,8 @@ QJsonObject SearchJobWidget::phoneState(const int limit)
         {u"list"_s, m_listAddress},
         {u"wants"_s, QJsonArray::fromStringList(m_wantedPages.first(std::min<qsizetype>(m_wantedPages.size(), 24)))},
         {u"left"_s, static_cast<int>(m_wantedPages.size())},
-        {u"trouble"_s, (m_siteStatusBar->isHidden() ? QString() : m_siteStatusLabel->text())}
+        {u"trouble"_s, (m_siteStatusBar->isHidden() ? QString() : m_siteStatusLabel->text())},
+        {u"missing"_s, missing}
     };
 }
 

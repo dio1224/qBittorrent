@@ -1,4 +1,4 @@
-# VERSION: 3.02
+# VERSION: 3.03
 # AUTHORS: nbusseneau (original parsing, https://github.com/nbusseneau/qBittorrent-RuTracker-plugin); network layer rewritten for Dio's Mac (built with Claude)
 #
 # RuTracker search for qBittorrent. RuTracker sits behind Cloudflare, which blocks plain requests
@@ -41,7 +41,10 @@ def cf_get(url):
         return browser_get(url)
     if p.returncode != 0:
         sys.stderr.write("RuTracker: helper failed (%d) on %s: %s\n" % (p.returncode, url, p.stderr.decode("utf-8", "replace")[-300:]))
-        return browser_get(url)
+        page = browser_get(url)
+        if not page and p.returncode == 4:      # the check is there, and nobody at this Mac to answer it
+            sys.stderr.write("RuTracker wants to see a person first. Open it in Chrome once, then search again\n")
+        return page
     return p.stdout.decode("utf-8", "replace")
 
 

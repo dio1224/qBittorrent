@@ -2,7 +2,7 @@
 """Cloudflare pass helper for Dio's qBittorrent search plugins (1337x, EXT).
 
 Lives in ~/.qbt-cf and runs with that folder's own Python (~/.qbt-cf/bin/python).
-  cfpass.py fetch <url>    print the page; opens Chrome only if the saved pass stopped working
+  cfpass.py fetch <url>    print the page; opens Chrome only if the saved pass stopped working and somebody is at this Mac
   cfpass.py refresh <url>  always open Chrome on that site and save a fresh pass
   cfpass.py post <url> <form-body|-> <referer> [form]   send a form (EXT magnets, RuTracker login);
                                                       "-" reads the body from stdin, "form" = normal form post
@@ -11,6 +11,7 @@ The pass (Cloudflare cookie + matching browser ID) is saved in ~/.qbt-cf/session
 import fcntl
 import json
 import os
+import plistlib
 import re
 import signal
 import subprocess
@@ -23,7 +24,9 @@ SESSION = os.path.join(BASE, "session.json")
 PROFILE = os.path.join(BASE, "chrome-profile")
 LOCK = os.path.join(BASE, "refresh.lock")
 LOG = os.path.join(BASE, "cfpass.log")
+GAVE_UP = os.path.join(BASE, "gave-up.json")
 BROWSER_WAIT = 120  # seconds to wait for the check to clear (or for a click)
+AGAIN = 180         # a window nobody answered isn't opened again for this long: a search asks the same site three times
 
 
 def log(msg):
@@ -56,6 +59,43 @@ def save(data):
     with open(tmp, "w") as f:
         json.dump(data, f, indent=1)
     os.replace(tmp, SESSION)
+
+
+def nobody_here():
+    """Why nobody can answer a site's check at this Mac now, or "". A window would only wait there, and the search with it: every search from the phone
+    did, for two minutes each time, while the Mac was locked (Jan 1)."""
+    if os.environ.get("QBT_CF_SOMEBODY"):
+        return ""
+    look = lambda *a: subprocess.run(["/usr/sbin/ioreg", *a], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10).stdout
+    try:
+        root = plistlib.loads(look("-n", "Root", "-d1", "-a"))
+        root = root[0] if isinstance(root, list) else root
+        if any(u.get("CGSSessionScreenIsLocked") for u in root.get("IOConsoleUsers") or [] if u.get("kCGSSessionOnConsoleKey")):
+            return "the screen is locked"
+        idle = re.search(rb'"HIDIdleTime" = (\d+)', look("-c", "IOHIDSystem", "-r", "-d", "4"))
+        if idle and int(idle[1]) > 900e9:
+            return "nobody has touched this Mac for a while"
+    except Exception as e:
+        log("could not tell whether somebody is here: %r" % (e,))
+    return ""
+
+
+def gave_up(host, now=None):
+    """Was its window there a moment ago, and nobody went through? now: True says so, False takes it back."""
+    try:
+        with open(GAVE_UP) as f:
+            had = json.load(f)
+    except Exception:
+        had = {}
+    if now is None:
+        return time.time() - had.get(host, 0) < AGAIN
+    if now or host in had:
+        had.pop(host, None)
+        if now:
+            had[host] = int(time.time())
+        with open(GAVE_UP + ".tmp", "w") as f:
+            json.dump(had, f)
+        os.replace(GAVE_UP + ".tmp", GAVE_UP)
 
 
 def fetch_once(url, data=None, referer=None, ajax=True):
@@ -182,7 +222,11 @@ def refresh(url, force=False):
                     return True
             except Exception:
                 pass
-        return open_browser(url)
+            if gave_up(host_of(url)):         # the one before this was given two minutes for the same site
+                return False
+        ok = open_browser(url)
+        gave_up(host_of(url), now=not ok)
+        return ok
 
 
 def main():
@@ -208,7 +252,11 @@ def main():
             return 0 if status < 400 and not challenged(text) else 3
         status, text = fetch_once(url)
         if challenged(text):
-            log("pass not accepted by %s (HTTP %s), opening Chrome" % (host_of(url), status))
+            host = host_of(url)
+            why = nobody_here() or ("its window was there a moment ago" if gave_up(host) else "")
+            log("pass not accepted by %s (HTTP %s), %s" % (host, status, why or "opening Chrome"))
+            if why:
+                return 4
             if not refresh(url):
                 return 3
             status, text = fetch_once(url)

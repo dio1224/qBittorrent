@@ -1,4 +1,4 @@
-# VERSION: 1.05
+# VERSION: 1.06
 # AUTHORS: Dio (built with Claude)
 # LICENSING INFORMATION: personal use
 #
@@ -47,7 +47,10 @@ def cf_get(url):
     if p.returncode != 0:
         dlog("helper failed %d on %s: %s" % (p.returncode, url, p.stderr.decode("utf-8", "replace")[-300:]))
         sys.stderr.write("EXT: helper failed (%d) on %s: %s\n" % (p.returncode, url, p.stderr.decode("utf-8", "replace")[-300:]))
-        return browser_get(url)
+        page = browser_get(url)
+        if not page and p.returncode == 4:      # the check is there, and nobody at this Mac to answer it
+            sys.stderr.write("EXT wants to see a person first. Open it in Chrome once, then search again\n")
+        return page
     return p.stdout.decode("utf-8", "replace")
 
 
