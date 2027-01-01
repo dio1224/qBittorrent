@@ -119,10 +119,35 @@ def close_leftovers():
     return left
 
 
+def close_when_gone():
+    """A search can be stopped at any moment, and this program with it. Nobody is left then to close the window, and a second Chrome
+    that stays open gets links that were meant for yours, and loses them (Dec 31). So a small process waits for this one to end."""
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), "after", str(os.getpid())], stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def after(pid):
+    end = time.time() + 1800
+    while time.time() < end:
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            break
+        time.sleep(1)
+    with open(LOCK, "w") as lf:
+        try:
+            fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return 0                      # the next one is at it, and clears up by itself
+        close_leftovers()
+    return 0
+
+
 def open_browser(url):
     """Open Chrome on the site, wait for the real page (a click if needed), save the pass."""
     from seleniumbase import SB
     close_leftovers()
+    close_when_gone()
     ok = False
     with SB(uc=True, headless=False, user_data_dir=PROFILE) as sb:
         sb.uc_open_with_reconnect(url, 3)
@@ -161,6 +186,8 @@ def refresh(url, force=False):
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "after":
+        return after(int(sys.argv[2]))
     if len(sys.argv) < 3 or sys.argv[1] not in ("fetch", "refresh", "post"):
         sys.stderr.write(__doc__)
         return 1
