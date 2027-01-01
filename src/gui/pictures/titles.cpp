@@ -42,6 +42,7 @@
 #include <QSaveFile>
 #include <QThreadPool>
 #include <QTimer>
+#include <QUrl>
 
 #include "base/bittorrent/session.h"
 #include "base/bittorrent/torrent.h"
@@ -339,6 +340,16 @@ QString Titles::nameOf(const Art art)
 Path Titles::artFile(const BitTorrent::TorrentID &id, const Art art) const
 {
     return m_folder / Path(id.toString() + u'-' + nameOf(art) + u".img"_s);
+}
+
+QList<Picture> Titles::asStill(const BitTorrent::TorrentID &id) const
+{
+    for (const Art art : {Art::Backdrop, Art::Poster})
+    {
+        if (const Path file = artFile(id, art); hasArt(id, art) && file.exists())
+            return {Picture {.small = QUrl::fromLocalFile(file.data()).toString(), .big = {}, .via = {}}};
+    }
+    return {};
 }
 
 void Titles::forget(const BitTorrent::TorrentID &id)

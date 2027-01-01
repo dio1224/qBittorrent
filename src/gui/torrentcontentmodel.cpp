@@ -479,6 +479,10 @@ QVariant TorrentContentModel::headerData(int section, Qt::Orientation orientatio
     case Qt::DisplayRole:
         return m_rootItem->displayData(section);
 
+    case Qt::InitialSortOrderRole:
+        return ((section == TorrentContentModelItem::COL_SIZE) || (section == TorrentContentModelItem::COL_PROGRESS) || (section == TorrentContentModelItem::COL_REMAINING))
+            ? QVariant(static_cast<int>(Qt::DescendingOrder)) : QVariant();
+
     case Qt::TextAlignmentRole:
         if ((section == TorrentContentModelItem::COL_SIZE)
             || (section == TorrentContentModelItem::COL_REMAINING))

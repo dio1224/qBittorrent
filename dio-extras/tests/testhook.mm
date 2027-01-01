@@ -448,10 +448,20 @@ QJsonObject TestHook::perform(const QJsonObject &step)
                 for (int i = 0; i < header->count(); ++i) { if (!header->isSectionHidden(i) && (header->orientation() == Qt::Horizontal)) note(w, u"column"_s, header->model()->headerData(i, Qt::Horizontal).toString(), QPoint((header->sectionViewportPosition(i) + (header->sectionSize(i) / 2)), middle.y())); }
             else if (const auto *view = qobject_cast<const QAbstractItemView *>(w))
             {
-                for (int i = 0; i < std::min(view->model() ? view->model()->rowCount(view->rootIndex()) : 0, step[u"rows"_s].toInt(3)); ++i)
+                // the first ones that are there to be seen: the list may be scrolled, and another view can lie on top of it
+                const QRect inside = view->viewport()->rect();
+                const int count = view->model() ? std::min(view->model()->rowCount(view->rootIndex()), 600) : 0;
+                for (int i = 0, seen = 0; (i < count) && (seen < step[u"rows"_s].toInt(3)); ++i)
                 {
                     const QModelIndex index = view->model()->index(i, 0, view->rootIndex());
-                    note(w, u"row"_s, index.data().toString().left(60), (view->viewport()->pos() + view->visualRect(index).center()));
+                    const QPoint at = view->visualRect(index).center();
+                    const QWidget *on = inside.contains(at) ? window->childAt(view->viewport()->mapTo(window, at)) : nullptr;
+                    while (on && !qobject_cast<const QAbstractItemView *>(on))
+                        on = on->parentWidget();
+                    if (on != view)
+                        continue;
+                    ++seen;
+                    note(w, u"row"_s, index.data().toString().left(60), (view->viewport()->pos() + at));
                 }
             }
             else if (const auto *box = qobject_cast<const QComboBox *>(w))
@@ -635,6 +645,19 @@ QJsonObject TestHook::perform(const QJsonObject &step)
                 o[u"text"_s] = label->text();
             if (!w->accessibleName().isEmpty())
                 o[u"says"_s] = w->accessibleName();
+            if (step[u"margins"_s].toBool())
+            {
+                const auto numbers = [](const QMargins &m) { return QJsonArray {m.left(), m.top(), m.right(), m.bottom()}; };
+                o[u"margins"_s] = QJsonArray {numbers(w->contentsMargins()), (w->layout() ? QJsonValue(numbers(w->layout()->contentsMargins())) : QJsonValue()), w->testAttribute(Qt::WA_ContentsMarginsRespectsSafeArea)
+                    , window->windowFlags().testFlag(Qt::ExpandedClientAreaHint)};
+                QJsonArray items;
+                for (int i = 0; w->layout() && (i < w->layout()->count()); ++i)
+                {
+                    const QLayoutItem *item = w->layout()->itemAt(i);
+                    items.append(QJsonArray {toArray(item->geometry()), item->isEmpty(), item->sizeHint().height(), item->minimumSize().height(), item->maximumSize().height(), static_cast<int>(item->alignment()), w->layout()->spacing()});
+                }
+                o[u"items"_s] = items;
+            }
             if (const auto *bar = qobject_cast<const QScrollBar *>(w); bar && step[u"all"_s].toBool())
                 o[u"bar"_s] = QJsonArray {bar->minimum(), bar->maximum(), bar->pageStep(), bar->value(), bar->isVisible()
                     , bar->style()->styleHint(QStyle::SH_ScrollBar_Transient, nullptr, bar), bar->style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, bar), bar->style()->pixelMetric(QStyle::PM_ScrollView_ScrollBarOverlap, nullptr, bar)
@@ -906,15 +929,18 @@ QJsonObject TestHook::perform(const QJsonObject &step)
                 }
             });
         }
-        at_((hold + after), false, ^(NSTimer *)
+        // again and again until it's gone: a menu can take its time to open, and one that nobody closes would hold up everything from then on
+        NSTimer *closes = [[[NSTimer alloc] initWithFireDate:[NSDate dateWithTimeIntervalSinceNow:(hold + after)] interval:0.1 repeats:YES block:^(NSTimer *)
         {
             if (shown)
             {
                 witness->note(u"still open"_s);
                 [shown cancelTrackingWithoutAnimation];
             }
-        });
+        }] autorelease];
+        [NSRunLoop.mainRunLoop addTimer:closes forMode:NSRunLoopCommonModes];
         wait(static_cast<int>((hold + after) * 1000) + 120);
+        [closes invalidate];
         [cover invalidate];
         [center removeObserver:begins];
         [center removeObserver:ends];

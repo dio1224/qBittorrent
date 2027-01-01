@@ -1582,12 +1582,12 @@ void TransferListWidget::openPreviewSelectDialog(const BitTorrent::Torrent *torr
 void TransferListWidget::createPictures()
 {
     const auto torrentOf = [this](const QModelIndex &index) { return m_listModel->torrentHandle(m_sortFilterModel->mapToSource(index)); };
-    m_pictureList = new PictureList(this, TransferListModel::TR_NAME, [torrentOf](const QModelIndex &index) -> PictureList::Entry
+    m_pictureList = new PictureList(this, TransferListModel::TR_NAME, [this, torrentOf](const QModelIndex &index) -> PictureList::Entry
     {
         const BitTorrent::Torrent *torrent = torrentOf(index);
         if (!torrent)
             return {};
-        return {.key = torrent->id().toString(), .pictures = Pictures::instance()->ofTorrent(torrent->id())};
+        return {.key = torrent->id().toString(), .pictures = picturesOrArt(torrent)};
     });
     static_cast<TransferListDelegate *>(itemDelegate())->setPictures(m_pictureList);
     // the first time there's a picture in front of the name
@@ -1600,6 +1600,7 @@ void TransferListWidget::createPictures()
     m_viewer = new PicturePane(PicturePane::Place::Gallery, this);
     m_viewer->hide();
     connectPane(m_viewer);
+    connect(m_viewer, &QWidget::customContextMenuRequested, this, &TransferListWidget::displayListMenu);
     const auto choose = [this, torrentOf](const QModelIndex &index, const int picture) -> bool
     {
         const BitTorrent::Torrent *torrent = torrentOf(index);
@@ -1631,8 +1632,40 @@ void TransferListWidget::createPictures()
         if (const BitTorrent::Torrent *torrent = currentTorrent(); torrent && (torrent->id() == id))
             updateViewer();
     });
+    connect(Titles::instance(), &Titles::artReady, this, [this](const BitTorrent::TorrentID &id)
+    {
+        if (!m_artAsked.contains(id))
+            return;
+        viewport()->update();
+        if (const BitTorrent::Torrent *torrent = currentTorrent(); torrent && (torrent->id() == id))
+            updateViewer();
+    });
     createViews();
     connect(Pictures::instance(), &Pictures::switched, this, &TransferListWidget::updateViewer);
+}
+
+// Its stills, or the artwork of what it is for as long as there are none. Asked for when it's painted, so only what's looked at is looked up
+QList<Picture> TransferListWidget::picturesOrArt(const BitTorrent::Torrent *torrent)
+{
+    const BitTorrent::TorrentID id = torrent->id();
+    if (const QList<Picture> stills = Pictures::instance()->ofTorrent(id); !stills.isEmpty())
+        return stills;
+    if (!m_artAsked.contains(id))
+    {
+        m_artAsked.insert(id);
+        // only when its name says what it is: a film with its year, an episode, an album
+        const ReleaseInfo release = parseRelease(torrent->name());
+        const bool isTold = (release.names.kind == ReleaseInfo::Kind::Video) ? ((release.names.year > 0) || (release.names.season >= 0)) : Titles::idOf(release).isValid();
+        if (isTold)
+        {
+            QTimer::singleShot(0, this, [id]
+            {
+                if (const BitTorrent::Torrent *torrent = BitTorrent::Session::instance()->getTorrent(id))
+                    Titles::instance()->want(torrent, true);
+            });
+        }
+    }
+    return Titles::instance()->asStill(id);
 }
 
 // What the buttons of a large view do
@@ -1817,7 +1850,10 @@ void TransferListWidget::updateViewer()
     const QString doing = torrent ? Pictures::instance()->doing(torrent->id()) : QString();
     if (m_views->isGallery())
     {
-        m_viewer->show(torrent ? subjectOf(torrent) : PicturePane::Subject {.key = {}, .title = {}, .detail = {}, .note = tr("Nothing here"), .pictures = {}});
+        PicturePane::Subject subject = torrent ? subjectOf(torrent) : PicturePane::Subject {.key = {}, .title = {}, .detail = {}, .note = tr("Nothing here"), .pictures = {}};
+        if (torrent && subject.pictures.isEmpty())
+            subject.pictures = picturesOrArt(torrent);
+        m_viewer->show(subject);
         if (!doing.isEmpty())
             m_viewer->setBusy(doing);
     }
@@ -1922,6 +1958,16 @@ bool TransferListWidget::canSendToMediawright() const
 {
     const ToMediawright *moves = ToMediawright::instance();
     return moves && std::ranges::any_of(getSelectedTorrents(), [moves](const BitTorrent::Torrent *torrent) { return moves->isPossible(torrent); });
+}
+
+bool TransferListWidget::canStart() const
+{
+    return std::ranges::any_of(getSelectedTorrents(), [](const BitTorrent::Torrent *torrent) { return torrent->isStopped(); });
+}
+
+bool TransferListWidget::canStop() const
+{
+    return std::ranges::any_of(getSelectedTorrents(), [](const BitTorrent::Torrent *torrent) { return !torrent->isStopped(); });
 }
 
 void TransferListWidget::sendToMediawright()

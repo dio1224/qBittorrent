@@ -134,12 +134,9 @@ StartPage::StartPage(const Parts &parts, QWidget *parent)
     head->addWidget(labelOf(tr("Recent Searches"), Shell::font(12, QFont::DemiBold), 0.55, m_recent));
     head->addStretch();
     recent->addLayout(head);
-    auto *pills = new QWidget(m_recent);
-    QSizePolicy policy {QSizePolicy::Expanding, QSizePolicy::Preferred};
-    policy.setHeightForWidth(true);
-    pills->setSizePolicy(policy);
-    m_recentFlow = new FlowLayout(pills, 0, 6, 6);
-    recent->addWidget(pills);
+    m_pills = new QWidget(m_recent);
+    m_recentFlow = new FlowLayout(m_pills, 0, 6, 6);
+    recent->addWidget(m_pills);
     column->addWidget(m_recent);
     m_recent->hide();
     m_column->setMinimumWidth(620);
@@ -166,7 +163,10 @@ void StartPage::setRecent(const QStringList &recent)
         auto *pill = new Pill(pattern, u"clock.arrow.circlepath"_s, m_recent);
         connect(pill, &QAbstractButton::clicked, this, [this, pattern] { emit picked(pattern); });
         m_recentFlow->addWidget(pill);
+        pill->show();
     }
+    // the column stands in the middle, and then nobody asks how tall it gets with more than one line: the second was cut off
+    m_pills->setFixedHeight(m_recentFlow->heightForWidth(m_column->maximumWidth()));
     m_recent->setVisible(!shown.isEmpty());
 }
 

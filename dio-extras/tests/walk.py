@@ -8,7 +8,7 @@ from scene import call
 OUT = "/private/tmp/walk"
 os.makedirs(OUT, exist_ok=True)
 MAIN = {"class": "MainWindow"}
-NEVER = re.compile(r"^(Quit|Restart the Mac|Shut Down|Put the Mac|Exit)", re.I)
+NEVER = re.compile(r"^(Quit|Restart the Mac|Shut Down|Put the Mac|Exit|Customize Toolbar)", re.I)
 CLOSES = r"“(Check for Updates|OK|Cancel|Send|Resume|Pause|Restart|Done|Close|Save|Add|Apply|Create|Remove|Delete|Not Now|Yes|No|Download|Choose|Open)\b"
 dead = []
 
@@ -244,6 +244,9 @@ def chosen():
             do({"do": "look"}); a = do({"do": "submenu", "title": title, "item": text})[0]; c = do({"do": "wait", "ms": 700}, {"do": "look"})[1]; e = effect({}, c)
             say(f"  {'ok' if e or item.endswith(' *') else '??'} {title} > {item}: {' | '.join(e)[:260] or ('was chosen already' if item.endswith(' *') else 'NOTHING TO BE SEEN')}")
             if c.get("came"): do({"do": "close"})
+            # a switch is put back as it was: without the toolbar or with the status bar nothing else here is where it's looked for
+            was, now = r["items"], do({"do": "submenu", "title": title})[0].get("items", [])
+            if len([1 for x in was if x not in now]) == 1 and item not in now: do({"do": "submenu", "title": title, "item": text}, {"do": "wait", "ms": 500})
 
 
 def switched(page, name, on):

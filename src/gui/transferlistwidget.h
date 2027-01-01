@@ -32,6 +32,7 @@
 #include <functional>
 
 #include <QPointer>
+#include <QSet>
 #include <QtContainerFwd>
 #include <QTreeView>
 
@@ -73,6 +74,9 @@ public:
     // Dio: what the panel under this list wants done
     void setPanel(AboutPanel *panel);
     bool canSendToMediawright() const;
+    // whether there's anything among the selected ones for the buttons to do
+    bool canStart() const;
+    bool canStop() const;
     // As icons, as this list, or as a gallery
     ListViews *views() const;
 
@@ -164,6 +168,7 @@ private:
     QList<BitTorrent::Torrent *> getVisibleTorrents() const;
     int visibleColumnsCount() const;
     void createPictures();
+    QList<Picture> picturesOrArt(const BitTorrent::Torrent *torrent);
     void connectPane(const PicturePane *pane);
     void forCurrent(void (TransferListWidget::*act)(const QList<BitTorrent::TorrentID> &));
     void createViews();
@@ -184,6 +189,7 @@ private:
     TransferListModel *m_listModel = nullptr;
     TransferListSortModel *m_sortFilterModel = nullptr;
     PictureList *m_pictureList = nullptr;
+    QSet<BitTorrent::TorrentID> m_artAsked;
     PicturePane *m_viewer = nullptr;        // over the gallery
     QPointer<PictureWindow> m_window;       // for one picture, or a sample
     QPointer<AboutPanel> m_panel;

@@ -35,6 +35,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
+#include <QContextMenuEvent>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QSpinBox>
@@ -134,6 +135,13 @@ namespace
         SearchSortModel::YEAR, SearchSortModel::ARTIST
     };
     const qsizetype MOST_VALUES = 60;
+
+    // "internetarchive" is the name of its file
+    QString siteName(const QString &engine)
+    {
+        const QString name = SearchPluginManager::instance()->pluginFullName(engine);
+        return name.isEmpty() ? engine : name;
+    }
 
     bool isTextColumn(const int column)
     {
@@ -463,6 +471,13 @@ namespace
     private:
         const PictureList *m_pictures = nullptr;
     };
+
+    // What these have is nobody else's business: no other site and no service is asked about it
+    bool isPrivateSite(const QString &site)
+    {
+        static const QRegularExpression names {u"xxx|porn|adult|hentai|sukebei"_s, QRegularExpression::CaseInsensitiveOption};
+        return names.match(site).hasMatch();
+    }
 }
 
 using Listing::infoHashOf;
@@ -510,6 +525,12 @@ SearchJobWidget::SearchJobWidget(const QString &id, IGUIApplication *app, QWidge
     m_searchListModel->setHeaderData(SearchSortModel::EPISODE, Qt::Horizontal, tr("Episode"));
     m_searchListModel->setHeaderData(SearchSortModel::YEAR, Qt::Horizontal, tr("Year"));
     m_searchListModel->setHeaderData(SearchSortModel::ARTIST, Qt::Horizontal, tr("Artist or Author"));
+    // the first click on one of these brings the most, the newest or the best to the top
+    for (int column = 0; column < SearchSortModel::NB_SEARCH_COLUMNS; ++column)
+    {
+        if (!isTextColumn(column) && (column != SearchSortModel::SEASON) && (column != SearchSortModel::EPISODE))
+            m_searchListModel->setHeaderData(column, Qt::Horizontal, static_cast<int>(Qt::DescendingOrder), Qt::InitialSortOrderRole);
+    }
     m_searchListModel->setHeaderData(SearchSortModel::USER, Qt::Horizontal, tr("The group that released it, and who uploaded it to the site"), Qt::ToolTipRole);
     for (int column = 0; column < SearchSortModel::NB_SEARCH_COLUMNS; ++column)
         m_columnTitles.insert(column, m_searchListModel->headerData(column, Qt::Horizontal, Qt::DisplayRole).toString());
@@ -1705,7 +1726,7 @@ void SearchJobWidget::addResultRow(const SearchResult &result, const QString &no
 
     setModelData(SearchSortModel::NAME, result.fileName, result.fileName);
     setModelData(SearchSortModel::DL_LINK, result.fileUrl, result.fileUrl);
-    setModelData(SearchSortModel::ENGINE_NAME, result.engineName, result.engineName);
+    setModelData(SearchSortModel::ENGINE_NAME, siteName(result.engineName), result.engineName);
     setModelData(SearchSortModel::ENGINE_URL, result.siteUrl, result.siteUrl);
     setModelData(SearchSortModel::DESC_LINK, result.descrLink, result.descrLink);
     setModelData(SearchSortModel::SIZE, Utils::Misc::friendlyUnit(result.fileSize), result.fileSize, (Qt::AlignRight | Qt::AlignVCenter));
@@ -1950,11 +1971,11 @@ void SearchJobWidget::updateSourcesDisplay(const int row)
     const qsizetype otherSites = sites.size() - 1;
     const qsizetype listings = info.sources.size();
 
-    QString display = info.engine;
+    QString display = siteName(info.engine);
     if (otherSites > 0)
-        display = tr("%1 +%2").arg(info.engine).arg(otherSites);
+        display = tr("%1 +%2").arg(display).arg(otherSites);
     else if (listings > 1)
-        display = tr("%1 (%2 uploads)").arg(info.engine).arg(listings);
+        display = tr("%1 (%2 uploads)").arg(display).arg(listings);
 
     m_searchListModel->setData(index, display, Qt::DisplayRole);
     m_searchListModel->setData(index, info.engine, SearchSortModel::UnderlyingDataRole);
@@ -1965,7 +1986,7 @@ void SearchJobWidget::updateSourcesDisplay(const int row)
     {
         QStringList lines {tr("Listed %1 times. Downloads use the one with the most seeders.").arg(listings)};
         for (qsizetype i = 0; i < listings; ++i)
-            lines.append(tr("%1: %2 seeders").arg(info.sources[i]).arg(info.sourceSeeds[i]));
+            lines.append(tr("%1: %2 seeders").arg(siteName(info.sources[i])).arg(info.sourceSeeds[i]));
         tooltip = lines.join(u'\n');
     }
     m_searchListModel->setData(index, tooltip, Qt::ToolTipRole);
@@ -2352,6 +2373,11 @@ void SearchJobWidget::checkSameNameSizes(const int row)
     RowInfo &info = m_rowInfo[row];
     if ((info.size <= 0) || (info.normName.size() < MIN_MERGE_NAME_LENGTH))
         return;
+    // ... which a plain "Big Buck Bunny" isn't: it can be anything, of any size
+    const ReleaseInfo &release = info.release;
+    const bool saysWhichOne = (release.resolution > 0) || (release.source >= 0) || !release.codec.isEmpty();
+    if ((release.names.kind == ReleaseInfo::Kind::Other) || ((release.names.kind == ReleaseInfo::Kind::Video) && !saysWhichOne))
+        return;
     for (const int other : m_rowsByNameKey.value(info.normName.left(NAME_KEY_LENGTH)))
     {
         if (other == row)
@@ -2359,17 +2385,18 @@ void SearchJobWidget::checkSameNameSizes(const int row)
         RowInfo &otherInfo = m_rowInfo[other];
         if ((otherInfo.normName != info.normName) || (otherInfo.size <= 0) || sizesClose(otherInfo.size, info.size, 0.08))
             continue;
-        const QString warning = tr("Another listing with this exact name is a very different size (%1 vs %2)")
-            .arg(Utils::Misc::friendlyUnit(info.size), Utils::Misc::friendlyUnit(otherInfo.size));
-        const QString otherWarning = tr("Another listing with this exact name is a very different size (%1 vs %2)")
-            .arg(Utils::Misc::friendlyUnit(otherInfo.size), Utils::Misc::friendlyUnit(info.size));
-        if (!info.extraWarnings.contains(warning))
-            info.extraWarnings.append(warning);
-        if (!otherInfo.extraWarnings.contains(otherWarning))
+        // once is enough, however many of them there are
+        const auto warn = [](RowInfo &one, const RowInfo &another)
         {
-            otherInfo.extraWarnings.append(otherWarning);
+            if (!one.extraWarnings.isEmpty())
+                return false;
+            one.extraWarnings.append(tr("Same name, very different size (this one %1, another %2)")
+                .arg(Utils::Misc::friendlyUnit(one.size), Utils::Misc::friendlyUnit(another.size)));
+            return true;
+        };
+        warn(info, otherInfo);
+        if (warn(otherInfo, info))
             updateWarningColumn(other);
-        }
     }
 }
 
@@ -2965,6 +2992,11 @@ void SearchJobWidget::createPictures()
     m_viewer = new PicturePane(PicturePane::Place::Gallery, this);
     m_viewer->hide();
     connectPane(m_viewer);
+    connect(m_viewer, &QWidget::customContextMenuRequested, this, [this](const QPoint &at)
+    {
+        QContextMenuEvent event {QContextMenuEvent::Mouse, at, m_viewer->mapToGlobal(at)};
+        contextMenuEvent(&event);
+    });
 
     m_splitter = new QSplitter(Qt::Vertical, this);
     m_splitter->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -3065,7 +3097,7 @@ void SearchJobWidget::createPictures()
     m_titleTimer->setInterval(250ms);
     connect(m_titleTimer, &QTimer::timeout, this, [this]
     {
-        if (const int row = currentRow(); (row >= 0) && isVisible() && m_panel->isOpen())
+        if (const int row = currentRow(); (row >= 0) && isVisible() && m_panel->isOpen() && !isPrivateSite(m_rowInfo.at(row).engine))
             Titles::instance()->wantResult(m_searchListModel->index(row, SearchSortModel::NAME).data().toString(), m_rowInfo.at(row).release);
     });
     connect(Titles::instance(), &Titles::changed, this, [this](const BitTorrent::TorrentID &id)
@@ -3176,7 +3208,7 @@ void SearchJobWidget::createViews()
     m_views->setSortColumns({SearchSortModel::NAME, SearchSortModel::SIZE, SearchSortModel::SEEDS, SearchSortModel::LEECHES, SearchSortModel::PUB_DATE
         , SearchSortModel::RESOLUTION, SearchSortModel::ENGINE_NAME});
     m_views->setGroupings({
-        {u"site"_s, tr("Site"), [cell](const QModelIndex &index) { return PictureGrid::Place {0, cell(index, SearchSortModel::ENGINE_NAME)}; }},
+        {u"site"_s, tr("Site"), [value](const QModelIndex &index) { return PictureGrid::Place {0, siteName(value(index, SearchSortModel::ENGINE_NAME).toString())}; }},
         {u"resolution"_s, tr("Resolution"), [cell](const QModelIndex &index)
         {
             const QString text = cell(index, SearchSortModel::RESOLUTION);
@@ -3287,33 +3319,28 @@ QList<Picture> SearchJobWidget::picturesOrArt(const int row) const
     QList<Picture> pictures = picturesOf(row);
     if (!pictures.isEmpty() || (row < 0) || (row >= m_rowInfo.size()))
         return pictures;
-    const auto *titles = Titles::instance();
     const BitTorrent::TorrentID id = m_rowInfo.at(row).art;
-    if (!id.isValid())
-        return {};
-    // a wide one fills the place of a still
-    for (const Titles::Art art : {Titles::Art::Backdrop, Titles::Art::Poster})
-    {
-        if (const Path file = titles->artFile(id, art); titles->hasArt(id, art) && file.exists())
-            return {Picture {.small = QUrl::fromLocalFile(file.data()).toString(), .big = {}, .via = {}}};
-    }
-    return {};
+    return id.isValid() ? Titles::instance()->asStill(id) : QList<Picture>();
 }
 
 // Only for what's looked at, and only films and shows: their names say what they are
 void SearchJobWidget::wantArt(const int row)
 {
     const auto isFilm = [](const ReleaseInfo &release) { return (release.names.kind == ReleaseInfo::Kind::Video) && (release.names.season < 0) && (release.names.year > 0); };
-    if (m_rowInfo.at(row).art.isValid() || (m_rowInfo.at(row).release.names.kind != ReleaseInfo::Kind::Video) || !picturesOf(row).isEmpty())
+    using Kind = ReleaseInfo::Kind;
+    const Kind kind = m_rowInfo.at(row).release.names.kind;
+    // one that's called "Big Buck Bunny" and nothing else doesn't even say that it's a film. Small ones are books and music
+    const bool isPlain = (kind == Kind::Other) && (m_rowInfo.at(row).size > (40 * 1024 * 1024));
+    if (m_rowInfo.at(row).art.isValid() || ((kind != Kind::Video) && !isPlain) || isPrivateSite(m_rowInfo.at(row).engine) || !picturesOf(row).isEmpty())
         return;
     int like = row;
     if (const ReleaseInfo &release = m_rowInfo.at(row).release; (release.names.season < 0) && (release.names.year <= 0))
     {
         // "Big Buck Bunny 1080p Surround": another one says which year that was
-        const QString &title = release.names.title;
+        const QString title = normalizedName(release.names.title.isEmpty() ? m_searchListModel->index(row, SearchSortModel::NAME).data().toString() : release.names.title);
         const auto other = title.isEmpty() ? m_rowInfo.cend() : std::ranges::find_if(asConst(m_rowInfo), [&isFilm, &title](const RowInfo &info)
         {
-            return isFilm(info.release) && (info.release.names.title.compare(title, Qt::CaseInsensitive) == 0);
+            return isFilm(info.release) && (normalizedName(info.release.names.title) == title);
         });
         if (other == m_rowInfo.cend())
             return;
@@ -3570,7 +3597,7 @@ void SearchJobWidget::readPages()
             const QString page = pageToRead(row);
             if (!page.isEmpty())
                 pages.append(page);
-            if (page.isEmpty() || isList || pictures->isAsking(page))
+            if ((page.isEmpty() || isList || pictures->isAsking(page)) && !isPrivateSite(m_rowInfo.at(row).engine))
                 twins.append(twinWish(row));
         }
         else if (stills->isOver(wish.page))
@@ -3800,9 +3827,15 @@ void SearchJobWidget::fillAbout(const int row)
         add(u"seeds"_s, tr("Seeders"), QLocale().toString(seeds) + ((leechers > 0) ? tr(", and %1 still downloading").arg(QLocale().toString(leechers)) : QString()));
     }
     add(u"owned"_s, tr("In Your Library"), cell(SearchSortModel::IN_PLEX));
-    add(u"warning"_s, tr("Be Careful"), cell(SearchSortModel::WARNING), {}, 3);
+    add(u"warning"_s, tr("Be Careful"), cell(SearchSortModel::WARNING), {}, 5);
     const QString page = cell(SearchSortModel::DESC_LINK);
-    add(u"site"_s, ((info.sources.size() > 1) ? tr("Sites") : tr("Site")), ((info.sources.size() > 1) ? info.sources.join(u", "_s) : cell(SearchSortModel::ENGINE_NAME)), (isWebPage(page) ? page : QString()));
+    QStringList sites;
+    for (const QString &source : info.sources)
+    {
+        if (const QString name = siteName(source); !sites.contains(name))
+            sites.append(name);
+    }
+    add(u"site"_s, ((sites.size() > 1) ? tr("Sites") : tr("Site")), sites.join(u", "_s), (isWebPage(page) ? page : QString()));
     if (const QDateTime date = m_searchListModel->index(row, SearchSortModel::PUB_DATE).data(SearchSortModel::UnderlyingDataRole).toDateTime(); date.isValid())
         add(u"date"_s, tr("Added There"), QLocale().toString(date.toLocalTime().date(), u"MMM d, yyyy"_s));
     add(u"user"_s, tr("From"), cell(SearchSortModel::USER), u"user:"_s);

@@ -73,6 +73,7 @@ namespace PictureRow
     QRect pictureRect(const QRect &cell, const QSize &box);
     void paint(QPainter *painter, const QStyleOptionViewItem &option, const Content &content);
     void paintProgress(QPainter *painter, const QStyleOptionViewItem &option, double progress, const QString &text);
+    void paintBar(QPainter *painter, const QStyleOptionViewItem &option, double progress, const QString &text);     // in rows of one line
     void paintKind(QPainter *painter, const QRect &rect, Kind kind, const QColor &color);
     Kind kindOf(const QString &name);
 }

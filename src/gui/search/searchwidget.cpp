@@ -492,6 +492,12 @@ SearchWidget::SearchWidget(IGUIApplication *app, QWidget *parent)
     m_startPage = new StartPage({.field = m_ui->lineEditSearchPattern, .button = searchButton, .categories = m_ui->comboCategory, .sites = m_ui->selectPlugin
         , .filters = m_filterBuilder, .below = {sitesButton, extrasButton}}, this);
     m_ui->stackedPages->addWidget(m_startPage);
+    // the rows above and below the pages have nothing left in them that shows, yet each still took its 12 points
+    for (QLayout *row : std::initializer_list<QLayout *> {m_ui->searchBarLayout, m_ui->layout2})
+    {
+        m_ui->verticalLayout_3->removeItem(row);
+        delete row;
+    }
     connect(m_startPage, &StartPage::picked, this, &SearchWidget::search);
     connect(Forget::instance(), &Forget::forgotten, this, &SearchWidget::forgetAll);
 

@@ -71,6 +71,7 @@ private:
     QWidget *m_column = nullptr;
     QWidget *m_art = nullptr;
     QWidget *m_recent = nullptr;
+    QWidget *m_pills = nullptr;
     FlowLayout *m_recentFlow = nullptr;
     QStringList m_shown;
 };

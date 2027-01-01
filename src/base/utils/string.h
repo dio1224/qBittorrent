@@ -44,6 +44,10 @@
 
 namespace Utils::String
 {
+    // Text that was read as if it were in a Western encoding, the way some sites hand it out: "Ð¡Ð¸Ð½Ñ‚ÐµÐ»" is "Синтел".
+    // Everything else stays as it is
+    QString repairEncoding(const QString &text);
+
     QString wildcardToRegexPattern(const QString &pattern);
 
     template <typename T>

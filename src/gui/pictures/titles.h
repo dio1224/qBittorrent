@@ -31,6 +31,7 @@
 #include <QHash>
 #include <QImage>
 #include <QJsonObject>
+#include <QList>
 #include <QObject>
 #include <QSet>
 #include <QString>
@@ -45,6 +46,7 @@ namespace BitTorrent
     class Torrent;
 }
 
+struct Picture;
 struct ReleaseInfo;
 
 // Dio: what a download is: the film or the show with its cast, the album with its tracks, the book, the game. It's looked up
@@ -82,6 +84,8 @@ public:
     bool hasArt(const BitTorrent::TorrentID &id, Art art) const;
     // Where it's kept once it's here
     Path artFile(const BitTorrent::TorrentID &id, Art art) const;
+    // It in the place of a still, for as long as there is none: the wide one when there is one. Empty when it isn't here
+    QList<Picture> asStill(const BitTorrent::TorrentID &id) const;
     static QString nameOf(Art art);         // "poster"
     void forgetResults();                   // what was only looked up for searches
 

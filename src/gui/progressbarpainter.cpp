@@ -34,17 +34,19 @@
 #include <QStyleOptionProgressBar>
 #include <QStyleOptionViewItem>
 
-#if (defined(Q_OS_WIN) || defined(Q_OS_MACOS))
+#ifdef Q_OS_WIN
 #include <QProxyStyle>
 #endif
 
 #include "base/global.h"
+#include "gui/pictures/picturerow.h"
 #include "gui/uithememanager.h"
 
 ProgressBarPainter::ProgressBarPainter(QObject *parent)
     : QObject(parent)
 {
-#if (defined(Q_OS_WIN) || defined(Q_OS_MACOS))
+    // (on the Mac it's drawn here, in the same way as everywhere else)
+#ifdef Q_OS_WIN
     auto *fusionStyle = new QProxyStyle(u"fusion"_s);
     fusionStyle->setParent(&m_dummyProgressBar);
     m_dummyProgressBar.setStyle(fusionStyle);
@@ -56,6 +58,11 @@ ProgressBarPainter::ProgressBarPainter(QObject *parent)
 
 void ProgressBarPainter::paint(QPainter *painter, const QStyleOptionViewItem &option, const QString &text, const int progress, const QColor &color) const
 {
+#ifdef Q_OS_MACOS
+    Q_UNUSED(color)
+    PictureRow::paintBar(painter, option, (progress / 100.0), text);
+    return;
+#endif
     QStyleOptionProgressBar styleOption;
     styleOption.initFrom(&m_dummyProgressBar);
     // QStyleOptionProgressBar fields

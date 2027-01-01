@@ -336,34 +336,66 @@ void PictureRow::paint(QPainter *painter, const QStyleOptionViewItem &option, co
     painter->restore();
 }
 
+namespace
+{
+    // The row behind it, and how dark what's written on it is. One that's paused is quieter, but can still be read
+    QColor beginProgress(QPainter *painter, const QStyleOptionViewItem &option)
+    {
+        QStyleOptionViewItem plain {option};
+        plain.text.clear();
+        plain.features &= ~QStyleOptionViewItem::HasDisplay;
+        const QStyle *style = option.widget ? option.widget->style() : QApplication::style();
+        style->drawControl(QStyle::CE_ItemViewItem, &plain, painter, option.widget);
+        painter->setClipRect(option.rect);
+        painter->setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
+        QStyleOptionViewItem lively {option};
+        lively.state |= QStyle::State_Enabled;
+        return textColor(lively);
+    }
+
+    void paintTrack(QPainter *painter, const QStyleOptionViewItem &option, const QRectF &track, const double progress, const QColor &ink)
+    {
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(withAlpha(ink, 0.13));
+        painter->drawRoundedRect(track, 2.5, 2.5);
+        if (progress <= 0)
+            return;
+        painter->setBrush(option.state.testFlag(QStyle::State_Enabled) ? barColor(option) : withAlpha(ink, 0.45));
+        painter->drawRoundedRect(QRectF(track.left(), track.top(), std::max(5.0, (track.width() * std::min(1.0, progress))), track.height()), 2.5, 2.5);
+    }
+
+    QColor inkOf(const QStyleOptionViewItem &option, const QColor &ink)
+    {
+        return option.state.testFlag(QStyle::State_Enabled) ? ink : withAlpha(ink, 0.62);
+    }
+}
+
 void PictureRow::paintProgress(QPainter *painter, const QStyleOptionViewItem &option, const double progress, const QString &text)
 {
-    QStyleOptionViewItem plain {option};
-    plain.text.clear();
-    plain.features &= ~QStyleOptionViewItem::HasDisplay;
-    const QStyle *style = option.widget ? option.widget->style() : QApplication::style();
-    style->drawControl(QStyle::CE_ItemViewItem, &plain, painter, option.widget);
-
     painter->save();
-    painter->setClipRect(option.rect);
-    painter->setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
-    const QColor ink = textColor(option);
+    const QColor ink = beginProgress(painter, option);
     const QFontMetrics metrics {option.font};
     const int whole = metrics.height() + 3 + 5;
     const QRect inner = option.rect.adjusted(6, 0, -6, 0);
     const int y = inner.top() + ((inner.height() - whole) / 2);
-    painter->setPen(ink);
+    painter->setPen(inkOf(option, ink));
     painter->setFont(option.font);
     painter->drawText(QRect(inner.left(), y, inner.width(), metrics.height()), (Qt::AlignLeft | Qt::AlignVCenter), text);
-    const QRectF track {static_cast<qreal>(inner.left()), static_cast<qreal>(y + metrics.height() + 3), static_cast<qreal>(inner.width()), 5};
-    painter->setPen(Qt::NoPen);
-    painter->setBrush(withAlpha(ink, 0.13));
-    painter->drawRoundedRect(track, 2.5, 2.5);
-    if (progress > 0)
-    {
-        painter->setBrush(barColor(option));
-        painter->drawRoundedRect(QRectF(track.left(), track.top(), std::max(5.0, (track.width() * std::min(1.0, progress))), track.height()), 2.5, 2.5);
-    }
+    paintTrack(painter, option, QRectF(inner.left(), (y + metrics.height() + 3), inner.width(), 5), progress, ink);
+    painter->restore();
+}
+
+void PictureRow::paintBar(QPainter *painter, const QStyleOptionViewItem &option, const double progress, const QString &text)
+{
+    painter->save();
+    const QColor ink = beginProgress(painter, option);
+    const QRect inner = option.rect.adjusted(6, 0, -6, 0);
+    const int wide = text.isEmpty() ? 0 : (QFontMetrics(option.font).horizontalAdvance(u"100.0%"_s) + 8);
+    painter->setPen(inkOf(option, ink));
+    painter->setFont(option.font);
+    painter->drawText(inner, (Qt::AlignRight | Qt::AlignVCenter), text);
+    if (inner.width() > (wide + 12))
+        paintTrack(painter, option, QRectF(inner.left(), (inner.top() + ((inner.height() - 5) / 2.0)), (inner.width() - wide), 5), progress, ink);
     painter->restore();
 }
 

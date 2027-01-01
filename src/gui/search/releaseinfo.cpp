@@ -87,7 +87,7 @@ namespace
     const QRegularExpression &videoWords()
     {
         static const QRegularExpression pattern {u"\\b(?:2160p|1440p|1080[pi]|720p|576[pi]|480[pi]|4k|uhd|blu-?ray|bdrip|brrip|bdremux|remux|web-?dl|web-?rip|web|hdtv|dvd-?rip|dvd[59]?|hdrip|hdcam|telesync|"
-            u"x ?26[45]|h ?26[45]|hevc|avc|xvid|divx|av1|10-?bit|8-?bit|hdr(?:10)?|dv|dovi|imax|open matte|bd25|bd50|bd66|bd100)\\b"_s, QRegularExpression::CaseInsensitiveOption};
+            u"x ?26[45]|h ?26[45]|hevc|avc|xvid|divx|av1|10-?bit|8-?bit|hdr(?:10)?|dv|dovi|imax|open matte|bd25|bd50|bd66|bd100|(?<=\\w )trailers?(?=\\s*$))\\b"_s, QRegularExpression::CaseInsensitiveOption};
         return pattern;
     }
 
@@ -384,7 +384,7 @@ namespace
     {
         const auto option = QRegularExpression::CaseInsensitiveOption;
         static const QRegularExpression video {u"(?:2160|1440|1080|720|576|480)[pi]\\b|\\b(?:4k|uhd|blu-?ray|bdrip|brrip|remux|web-?dl|web-?rip|hdtv|dvd-?rip|hdrip|hdcam|x ?26[45]|h ?26[45]|hevc|xvid|divx|av1|s\\d{1,2} ?(?:e\\d{1,3})?|"
-            u"seasons? \\d+|complete series|all (?:\\d+ )?(?:seasons|episodes)|mkv|avi|mp4)\\b"_s, option};
+            u"seasons? \\d+|complete series|all (?:\\d+ )?(?:seasons|episodes)|(?<=\\w )trailers?(?=\\s*$)|mkv|avi|mp4)\\b"_s, option};
         static const QRegularExpression audiobook {u"\\b(?:audio ?books?|unabridged|abridged|narrated by|read by|m4b|audible|h\u00F6rbuch|audiolibro)\\b"_s, option};
         static const QRegularExpression music {u"\\b(?:flac|mp3|alac|aac|\\d{2,3} ?kbps|vbr|lossless|discography|vinyl|cd-?rip|sacd|dsd\\d*|ost|soundtrack|24[- ]?bit|16[- ]?bit|24[- ](?:44|48|88|96|176|192))\\b"_s, option};
         static const QRegularExpression book {u"\\b(?:e-?pub|mobi|azw3?|pdf|djvu|cbr|cbz|e-?books?|comics?|manga|magazine)\\b"_s, option};

@@ -157,6 +157,36 @@ QVariant TransferListModel::headerData(const int section, const Qt::Orientation 
 {
     if (orientation == Qt::Horizontal)
     {
+        // the first click on one of these brings the most, the newest or the fastest to the top
+        if (role == Qt::InitialSortOrderRole)
+        {
+            switch (section)
+            {
+            case TR_SIZE:
+            case TR_TOTAL_SIZE:
+            case TR_PROGRESS:
+            case TR_SEEDS:
+            case TR_PEERS:
+            case TR_DLSPEED:
+            case TR_UPSPEED:
+            case TR_RATIO:
+            case TR_POPULARITY:
+            case TR_ADD_DATE:
+            case TR_SEED_DATE:
+            case TR_AMOUNT_DOWNLOADED:
+            case TR_AMOUNT_UPLOADED:
+            case TR_AMOUNT_DOWNLOADED_SESSION:
+            case TR_AMOUNT_UPLOADED_SESSION:
+            case TR_AMOUNT_LEFT:
+            case TR_TIME_ELAPSED:
+            case TR_COMPLETED:
+            case TR_LAST_ACTIVITY:
+            case TR_AVAILABILITY:
+                return static_cast<int>(Qt::DescendingOrder);
+            default:
+                return {};
+            }
+        }
         if (role == Qt::DisplayRole)
         {
             switch (section)

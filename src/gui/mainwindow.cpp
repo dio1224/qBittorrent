@@ -399,6 +399,21 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
         update();
     }
     connect(m_ui->actionDelete, &QAction::triggered, m_transferListWidget, &TransferListWidget::softDeleteSelectedTorrents);
+    // A button that wouldn't do anything can't be pressed
+    const auto updateButtons = [this]
+    {
+        const bool isAny = m_transferListWidget->selectionModel()->hasSelection();
+        m_ui->actionStart->setEnabled(isAny && m_transferListWidget->canStart());
+        m_ui->actionStop->setEnabled(isAny && m_transferListWidget->canStop());
+        m_ui->actionDelete->setEnabled(isAny);
+        m_ui->actionOpenDestinationFolder->setEnabled(isAny);
+    };
+    connect(m_transferListWidget->selectionModel(), &QItemSelectionModel::selectionChanged, this, updateButtons);
+    connect(m_transferListWidget->model(), &QAbstractItemModel::rowsRemoved, this, updateButtons);
+    connect(BitTorrent::Session::instance(), &BitTorrent::Session::torrentStarted, this, updateButtons);
+    connect(BitTorrent::Session::instance(), &BitTorrent::Session::torrentStopped, this, updateButtons);
+    connect(BitTorrent::Session::instance(), &BitTorrent::Session::torrentsUpdated, this, updateButtons);
+    updateButtons();
     connect(m_ui->actionTopQueuePos, &QAction::triggered, m_transferListWidget, &TransferListWidget::topQueuePosSelectedTorrents);
     connect(m_ui->actionIncreaseQueuePos, &QAction::triggered, m_transferListWidget, &TransferListWidget::increaseQueuePosSelectedTorrents);
     connect(m_ui->actionDecreaseQueuePos, &QAction::triggered, m_transferListWidget, &TransferListWidget::decreaseQueuePosSelectedTorrents);

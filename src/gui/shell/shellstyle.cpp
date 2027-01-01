@@ -759,6 +759,27 @@ void ShellStyle::drawControl(const ControlElement element, const QStyleOption *o
         if (isSwitch(widget))
             return drawSwitch(*option, painter, widget);
         break;
+    case CE_Header:
+        // left to the system's style, the words and the arrow go where that one puts them, not where subElementRect() says:
+        // the arrow stood too high, and a narrow column that's sorted had no room left for its name
+        if (const auto *header = qstyleoption_cast<const QStyleOptionHeaderV2 *>(option))
+        {
+            painter->save();
+            painter->setClipRect(option->rect, Qt::IntersectClip);
+            drawControl(CE_HeaderSection, header, painter, widget);
+            QStyleOptionHeaderV2 part = *header;
+            part.rect = subElementRect(SE_HeaderLabel, header, widget);
+            if (part.rect.isValid())
+                drawControl(CE_HeaderLabel, &part, painter, widget);
+            if (header->sortIndicator != QStyleOptionHeader::None)
+            {
+                part.rect = subElementRect(SE_HeaderArrow, header, widget);
+                drawPrimitive(PE_IndicatorHeaderArrow, &part, painter, widget);
+            }
+            painter->restore();
+            return;
+        }
+        break;
     case CE_HeaderSection:
         if (const auto *header = qstyleoption_cast<const QStyleOptionHeader *>(option))
         {
@@ -787,7 +808,12 @@ void ShellStyle::drawControl(const ControlElement element, const QStyleOption *o
             QRect rect = header->rect;
             if (isSorted)
                 rect.setRight(rect.right() - 14);
-            painter->drawText(rect, (header->textAlignment | Qt::AlignVCenter), QFontMetrics(font).elidedText(Wording::titleOfOurs(header->text), Qt::ElideRight, rect.width()));
+            // a narrow one gives up the air around it before it gives up its name
+            const QString text = Wording::titleOfOurs(header->text);
+            const QFontMetrics metrics {font};
+            if (metrics.horizontalAdvance(text) > rect.width())
+                rect.adjust(-5, 0, 4, 0);
+            painter->drawText(rect, (header->textAlignment | Qt::AlignVCenter), metrics.elidedText(text, Qt::ElideRight, rect.width()));
             painter->restore();
             return;
         }

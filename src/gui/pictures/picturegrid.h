@@ -150,7 +150,7 @@ private:
     int headlineAt(const QPoint &pos) const;            // on screen
     int blockAt(int y) const;
     void paintTile(QPainter *painter, int row, const QRect &rect) const;
-    void paintHeadline(QPainter *painter, const Block &block, int y, bool isFloating) const;
+    void paintHeadline(QPainter *painter, const Block &block, int y) const;
     void hover(int row, int picture);
     PictureSwipe::On under(const QPoint &pos) const;
     int shownOf(int row, const PictureList::Entry &entry) const;

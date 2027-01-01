@@ -958,13 +958,13 @@ void PictureGrid::paintEvent(QPaintEvent *event)
     if (m_placeOf)
     {
         for (int i = std::max(0, blockAt(offset.y())); (i < m_blocks.size()) && ((m_blocks[i].top - offset.y()) < viewport()->height()); ++i)
-            paintHeadline(&painter, m_blocks[i], (m_blocks[i].top - offset.y()), false);
+            paintHeadline(&painter, m_blocks[i], (m_blocks[i].top - offset.y()));
         // the headline of the group that's on top stays, until the next one pushes it away
         if (const int first = blockAt(offset.y()); first >= 0)
         {
             const Block &block = m_blocks[first];
             if (block.top < offset.y())
-                paintHeadline(&painter, block, std::min(0, (block.bottom - offset.y() - HEADLINE)), true);
+                paintHeadline(&painter, block, std::min(0, (block.bottom - offset.y() - HEADLINE)));
         }
     }
 
@@ -977,14 +977,11 @@ void PictureGrid::paintEvent(QPaintEvent *event)
     }
 }
 
-void PictureGrid::paintHeadline(QPainter *painter, const Block &block, const int y, const bool isFloating) const
+void PictureGrid::paintHeadline(QPainter *painter, const Block &block, const int y) const
 {
     const QRect rect {0, y, viewport()->width(), HEADLINE};
     const QColor ink = palette().color(QPalette::Text);
-    QColor back = palette().color(QPalette::Base);
-    if (isFloating)
-        back.setAlphaF(0.95f);
-    painter->fillRect(rect, back);
+    painter->fillRect(rect, palette().color(QPalette::Base));       // what goes by under it would show through its words
     painter->setPen(QPen(withAlpha(ink, 0.14), 1));
     painter->drawLine(QPointF(EDGE, (rect.bottom() + 0.5)), QPointF((rect.right() - EDGE), (rect.bottom() + 0.5)));
 

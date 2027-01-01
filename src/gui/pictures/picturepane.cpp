@@ -499,7 +499,8 @@ PicturePane::PicturePane(const Place place, QWidget *parent)
     , m_timer {new QTimer(this)}
 {
     setFocusPolicy(Qt::StrongFocus);
-    setContextMenuPolicy(Qt::PreventContextMenu);
+    // in the gallery it's the one that's selected, and has that one's menu
+    setContextMenuPolicy((place == Place::Gallery) ? Qt::CustomContextMenu : Qt::PreventContextMenu);
 
     QFont bold = font();
     bold.setWeight(QFont::DemiBold);

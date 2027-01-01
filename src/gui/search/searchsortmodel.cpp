@@ -33,7 +33,23 @@
 #include <cmath>
 
 #include "base/global.h"
+#include "base/search/searchpluginmanager.h"
 #include "searchsynonyms.h"
+
+namespace
+{
+    // What the sites are called. Their plugins' files have other names
+    QStringList siteNames(const QStringList &engines)
+    {
+        QStringList names;
+        for (const QString &engine : engines)
+        {
+            const QString name = SearchPluginManager::instance() ? SearchPluginManager::instance()->pluginFullName(engine) : QString();
+            names.append(name.isEmpty() ? engine : name);
+        }
+        return names;
+    }
+}
 
 SearchSortModel::SearchSortModel(QObject *parent)
     : base(parent)
@@ -521,7 +537,9 @@ bool SearchSortModel::ruleMatches(const int sourceRow, const QModelIndex &source
             {
                 // merged rows carry every site that listed them
                 const QVariant sources = model->data(model->index(sourceRow, ENGINE_NAME, sourceParent), SourcesRole);
-                subject = sources.isValid() ? sources.toStringList().join(u'\n') : value(ENGINE_NAME).toString();
+                const QStringList sites = sources.isValid() ? sources.toStringList() : QStringList {value(ENGINE_NAME).toString()};
+                // "Internet Archive" finds it, and so does "internetarchive", which is what older filters say
+                subject = (sites + siteNames(sites)).join(u'\n');
             }
             bool found = false;
             if (c.rule.field == Field::Engine)
@@ -644,7 +662,7 @@ QStringList SearchSortModel::filterValues(const QAbstractItemModel *model, const
     if ((column == ENGINE_NAME) || (column == USER))
     {
         if (const QStringList values = model->data(model->index(sourceRow, column, parent), SourcesRole).toStringList(); !values.isEmpty())
-            return values;
+            return (column == ENGINE_NAME) ? siteNames(values) : values;
     }
     return {filterValue(model, sourceRow, column, parent)};
 }
@@ -653,7 +671,7 @@ QString SearchSortModel::filterValue(const QAbstractItemModel *model, const int 
 {
     const QModelIndex index = model->index(sourceRow, column, parent);
     if (column == ENGINE_NAME)
-        return model->data(index, UnderlyingDataRole).toString();
+        return siteNames({model->data(index, UnderlyingDataRole).toString()}).first();
     if (const QVariant value = model->data(index, FilterValueRole); value.isValid())
         return value.toString();
     QString text = model->data(index, Qt::DisplayRole).toString();
@@ -675,7 +693,14 @@ bool SearchSortModel::filterAcceptsRow(const int sourceRow, const QModelIndex &s
         if (it.key() == m_ignoredValueColumn)
             continue;
         // a merged row passes when any site that listed it is allowed
-        const QStringList values = filterValues(sourceModel, sourceRow, it.key(), sourceParent);
+        QStringList values = filterValues(sourceModel, sourceRow, it.key(), sourceParent);
+        // a filter from before has the names of the plugins' files
+        if (it.key() == ENGINE_NAME)
+        {
+            const QModelIndex site = sourceModel->index(sourceRow, ENGINE_NAME, sourceParent);
+            values.append(site.data(UnderlyingDataRole).toString());
+            values.append(site.data(SourcesRole).toStringList());
+        }
         if (std::ranges::none_of(values, [&it](const QString &value) { return it.value().contains(value); }))
             return false;
     }
