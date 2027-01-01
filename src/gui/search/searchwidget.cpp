@@ -79,6 +79,7 @@
 #include "base/utils/io.h"
 #include "gui/desktopintegration.h"
 #include "gui/interfaces/iguiapplication.h"
+#include "gui/pictures/chromereader.h"
 #include "gui/pictures/pictures.h"
 #include "gui/properties/phoneabout.h"
 #include "gui/uithememanager.h"
@@ -547,6 +548,7 @@ SearchWidget::SearchWidget(IGUIApplication *app, QWidget *parent)
     restoreSession();
 
     PhoneControl::setSearchHandler([this](const QJsonObject &request) { return answerPhone(request); });
+    SearchPluginManager::browserDoor = [] { return ChromeReader::instance()->door(); };
 }
 
 bool SearchWidget::eventFilter(QObject *object, QEvent *event)

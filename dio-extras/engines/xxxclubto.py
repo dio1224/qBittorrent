@@ -1,4 +1,4 @@
-# VERSION: 2.02
+# VERSION: 2.03
 # AUTHORS: BurningMop (original), rewritten for Dio's Mac (built with Claude)
 #
 # XXXClub search for qBittorrent. Rewritten in Nov 2026 for the site's current layout:
@@ -47,7 +47,16 @@ def get(url):
                 return p.stdout.decode("utf-8", "replace")
         except Exception as e:
             sys.stderr.write("XXXClub: helper failed: %r\n" % (e,))
-    return ""
+    return browser_get(url)
+
+
+def browser_get(url):
+    """The second way, when the helper can't: your own browser opens the page."""
+    try:
+        from helpers import browser_fetch   # comes with this app
+    except ImportError:
+        return ""
+    return browser_fetch(url) or ""
 
 
 def to_bytes(text):

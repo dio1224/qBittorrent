@@ -72,4 +72,5 @@ namespace MacUtils
     void launchQuietly(const QString &bundleID);
     // Without bringing it to the front
     void openQuietly(const QString &address, const QString &bundleID);
+    void openInFront(const QString &address, const QString &bundleID);
 }

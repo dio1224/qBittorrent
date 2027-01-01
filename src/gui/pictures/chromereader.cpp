@@ -29,6 +29,7 @@
 #include "chromereader.h"
 
 #include <chrono>
+#include <memory>
 
 #include <QCoreApplication>
 #include <QDir>
@@ -46,6 +47,7 @@
 
 #include "base/global.h"
 #include "base/logger.h"
+#include "base/phonecontrol.h"
 
 #ifdef Q_OS_MACOS
 #include "gui/macutilities.h"
@@ -90,15 +92,20 @@ namespace
     void openInChrome(const QString &address)
     {
 #ifdef Q_OS_MACOS
-        // a test stands in for the browser
-        if (const QString file = qEnvironmentVariable("SHAREWRIGHT_TEST_CHROME"); !file.isEmpty())
+        const auto fromOutside = [address]
         {
-            QFile out {file};
-            if (out.open(QIODevice::WriteOnly))
-                out.write(address.toUtf8());
-            return;
-        }
-        MacUtils::openQuietly(address, CHROME);
+            // a test stands in for the browser
+            if (const QString file = qEnvironmentVariable("SHAREWRIGHT_TEST_CHROME"); !file.isEmpty())
+            {
+                if (QFile out {file}; out.open(QIODevice::WriteOnly))
+                    out.write(address.toUtf8());
+                return;
+            }
+            MacUtils::openQuietly(address, CHROME);
+        };
+        // The extension opens it itself when it's on the line. Opened from outside, it can land in another Chrome that happens to run
+        if (auto *control = PhoneControl::instance(); !control || !control->openInBrowser(address, fromOutside))
+            fromOutside();
 #else
         Q_UNUSED(address);
 #endif
@@ -115,6 +122,7 @@ ChromeReader::ChromeReader()
     : QObject(qApp)
     , m_server {new QTcpServer(this)}
     , m_key {word()}
+    , m_doorKey {word()}
     , m_watch {new QTimer(this)}
     , m_hold {new QTimer(this)}
 {
@@ -184,8 +192,78 @@ void ChromeReader::setWanted(const QStringList &pages)
         open();
 }
 
+void ChromeReader::fetch(const QString &page, Done done)
+{
+    const QString site = QUrl(page).host();
+    if (!canRead(site))
+        return done({}, m_asking.contains(site));
+    m_urgent.append({page, std::move(done)});
+    if (m_waiting)
+        answer();
+    else if (!m_isOpen)
+        open();
+}
+
+void ChromeReader::show(const QString &page)
+{
+#ifdef Q_OS_MACOS
+    MacUtils::openInFront(page, CHROME);
+#else
+    Q_UNUSED(page);
+#endif
+}
+
+QString ChromeReader::door()
+{
+    if (!isChromeOpen() || pairWord().isEmpty() || (!m_server->isListening() && !m_server->listen(QHostAddress::LocalHost)))
+        return {};
+    return u"http://127.0.0.1:%1/%2/page?u="_s.arg(QString::number(m_server->serverPort()), m_doorKey);
+}
+
+// A plugin waits on its end of the line until the page is there
+void ChromeReader::fetchFor(QTcpSocket *plugin, const QString &page)
+{
+    const auto isOver = std::make_shared<bool>(false);
+    const auto reply = [plugin = QPointer<QTcpSocket>(plugin), isOver](const int status, const QByteArray &body)
+    {
+        if (std::exchange(*isOver, true) || !plugin)
+            return;
+        plugin->write("HTTP/1.1 " + QByteArray::number(status) + " Done\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: "
+            + QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
+        plugin->disconnectFromHost();
+    };
+    if (!page.startsWith(u"http"))
+        return reply(400, {});
+    fetch(page, [reply](const QString &html, const bool isAsking) { reply((isAsking ? 403 : html.isEmpty() ? 502 : 200), html.toUtf8()); });
+    QTimer::singleShot(100s, this, [reply] { reply(504, {}); });
+}
+
+// What came of a page goes to whoever wanted it
+void ChromeReader::finish(const QString &page, const QString &html, const bool isAsking)
+{
+    if (const Done done = std::exchange(m_done, {}))
+        return done(html, isAsking);
+    if (isAsking)
+        emit siteAsks(QUrl(page).host());
+    else if (html.isEmpty())
+        emit pageFailed(page);
+    else
+        emit pageRead(page, html);
+}
+
 QString ChromeReader::nextPage()
 {
+    while (!m_urgent.isEmpty())
+    {
+        Urgent next = m_urgent.takeFirst();
+        if (m_asking.contains(QUrl(next.page).host()))
+        {
+            next.done({}, true);
+            continue;
+        }
+        m_done = std::move(next.done);
+        return next.page;
+    }
     while (!m_wanted.isEmpty())
     {
         const QString page = m_wanted.takeFirst();
@@ -208,7 +286,7 @@ void ChromeReader::open()
     m_token = word();
     QUrl address {u"http://127.0.0.1:%1/%2/read"_s.arg(QString::number(m_server->serverPort()), m_key)};
     const auto encoded = [](const QString &text) { return QString::fromLatin1(QUrl::toPercentEncoding(text)); };
-    openInChrome(address.toString() + u"?s="_s + m_pair + u"&t="_s + m_token + u"&k=html&u="_s + encoded(m_page));
+    openInChrome(address.toString() + u"?s="_s + m_pair + u"&t="_s + m_token + u"&k=html"_s + (m_done ? u"&r=1"_s : QString()) + u"&u="_s + encoded(m_page));
     m_watch->start(LONGEST);
 }
 
@@ -219,9 +297,17 @@ void ChromeReader::over()
     m_hold->stop();
     m_idle = 0;
     if (!m_page.isEmpty())
+        finish(std::exchange(m_page, {}), {}, false);
+    // a search may be waiting for more
+    if (m_urgent.isEmpty())
+        return;
+    if (m_deaf < 2)
     {
-        emit pageFailed(std::exchange(m_page, {}));
+        QTimer::singleShot(0, this, [this] { if (!m_isOpen) open(); });
+        return;
     }
+    for (const Urgent &left : std::exchange(m_urgent, {}))
+        left.done({}, false);
 }
 
 void ChromeReader::read(QTcpSocket *socket)
@@ -235,8 +321,14 @@ void ChromeReader::read(QTcpSocket *socket)
         return;
 
     static const QRegularExpression first {u"^(GET|POST|OPTIONS) /(\\w+)(/read\\?\\S*)? HTTP"_s};
+    static const QRegularExpression wanted {u"^GET /(\\w+)/page\\?u=(\\S+) HTTP"_s};
     static const QRegularExpression length {u"\\r\\nContent-Length: *(\\d+)"_s, QRegularExpression::CaseInsensitiveOption};
     const QString head = QString::fromLatin1(asked.left(headEnd + 2));
+    if (const QRegularExpressionMatch plugin = wanted.match(head); plugin.hasMatch() && (plugin.captured(1) == m_doorKey))
+    {
+        socket->setProperty("answered", true);
+        return fetchFor(socket, QUrl::fromPercentEncoding(plugin.captured(2).toLatin1()));
+    }
     const QRegularExpressionMatch match = first.match(head);
     if (!match.hasMatch() || (match.captured(2) != m_key))
     {
@@ -276,14 +368,19 @@ void ChromeReader::take(const QByteArray &data)
             if (++m_old >= 3)
             {
                 LogMsg(tr("The Mediawright extension in Chrome is an older one, so pages of sites that check for a robot weren't read"), Log::INFO);
-                emit pageFailed(page);
+                finish(page, {}, false);
+                for (const Urgent &left : std::exchange(m_urgent, {}))
+                    left.done({}, false);
                 return;
             }
-            m_wanted.prepend(page);
+            if (m_done)
+                m_urgent.prepend({page, std::exchange(m_done, {})});
+            else
+                m_wanted.prepend(page);
             m_rest.setRemainingTime(7s);
             QTimer::singleShot(7500ms, this, [this]
             {
-                if (!m_isOpen && !m_wanted.isEmpty())
+                if (!m_isOpen && !(m_wanted.isEmpty() && m_urgent.isEmpty()))
                     open();
             });
             return;
@@ -291,16 +388,12 @@ void ChromeReader::take(const QByteArray &data)
         if (o[u"person"_s].toBool())
         {
             m_asking.insert(QUrl(page).host());
-            LogMsg(tr("%1 wants to see a person first, so its pages aren't read for pictures by themselves").arg(QUrl(page).host()), Log::INFO);
-            emit siteAsks(QUrl(page).host());
-        }
-        else if (html.isEmpty())
-        {
-            emit pageFailed(page);
+            LogMsg(tr("%1 wants to see a person first, so its pages aren't read by themselves").arg(QUrl(page).host()), Log::INFO);
+            finish(page, {}, true);
         }
         else
         {
-            emit pageRead(page, html);
+            finish(page, html, false);
         }
     }
     answer();
@@ -332,6 +425,9 @@ void ChromeReader::answer()
     m_token = word();
     m_idle = 0;
     m_hold->stop();
-    say({{u"next"_s, QJsonObject {{u"u"_s, m_page}, {u"t"_s, m_token}}}});
+    QJsonObject next {{u"u"_s, m_page}, {u"t"_s, m_token}};
+    if (m_done)
+        next[u"r"_s] = true;        // the way the site sent it: a search plugin reads it
+    say({{u"next"_s, next}});
     m_watch->start(LONGEST);
 }

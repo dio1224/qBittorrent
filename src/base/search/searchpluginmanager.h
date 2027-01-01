@@ -29,6 +29,8 @@
 
 #pragma once
 
+#include <functional>
+
 #include <QHash>
 #include <QObject>
 #include <QProcessEnvironment>
@@ -92,6 +94,8 @@ public:
     SearchDownloadHandler *downloadTorrent(const QString &pluginName, const QString &url);
 
     QProcessEnvironment proxyEnvironment() const;
+    // Dio: where a plugin gets a page through your own browser, for a site that neither answers it nor the Cloudflare helper
+    static inline std::function<QString ()> browserDoor;
 
     static SearchPluginVersion getPluginVersion(const Path &filePath);
     static QString categoryFullName(const QString &categoryName);

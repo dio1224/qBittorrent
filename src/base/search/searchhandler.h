@@ -60,7 +60,7 @@ struct SearchEngineStatus
     QString plugin;     // plugin module name, e.g. "leetx"
     QString name;       // display name, e.g. "1337x"
     int results = 0;
-    QString state;      // ok, empty, blocked, down, error
+    QString state;      // ok, empty, asks (it wants to see a person first), blocked, down, error
     QString message;
 };
 

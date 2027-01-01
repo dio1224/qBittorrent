@@ -1,4 +1,4 @@
-# VERSION: 3.01
+# VERSION: 3.02
 # AUTHORS: nbusseneau (original parsing, https://github.com/nbusseneau/qBittorrent-RuTracker-plugin); network layer rewritten for Dio's Mac (built with Claude)
 #
 # RuTracker search for qBittorrent. RuTracker sits behind Cloudflare, which blocks plain requests
@@ -38,11 +38,20 @@ def cf_get(url):
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=240)
     except Exception as e:
         sys.stderr.write("RuTracker: could not run helper: %r\n" % (e,))
-        return ""
+        return browser_get(url)
     if p.returncode != 0:
         sys.stderr.write("RuTracker: helper failed (%d) on %s: %s\n" % (p.returncode, url, p.stderr.decode("utf-8", "replace")[-300:]))
-        return ""
+        return browser_get(url)
     return p.stdout.decode("utf-8", "replace")
+
+
+def browser_get(url):
+    """The second way, when the helper can't: your own browser opens the page."""
+    try:
+        from helpers import browser_fetch   # comes with this app
+    except ImportError:
+        return ""
+    return browser_fetch(url) or ""
 
 
 def cf_post_form(url, body, referer):

@@ -1,4 +1,4 @@
-# VERSION: 1.04
+# VERSION: 1.05
 # AUTHORS: Dio (built with Claude)
 # LICENSING INFORMATION: personal use
 #
@@ -43,12 +43,21 @@ def cf_get(url):
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=240)
     except Exception as e:
         sys.stderr.write("EXT: could not run helper: %r\n" % (e,))
-        return ""
+        return browser_get(url)
     if p.returncode != 0:
         dlog("helper failed %d on %s: %s" % (p.returncode, url, p.stderr.decode("utf-8", "replace")[-300:]))
         sys.stderr.write("EXT: helper failed (%d) on %s: %s\n" % (p.returncode, url, p.stderr.decode("utf-8", "replace")[-300:]))
-        return ""
+        return browser_get(url)
     return p.stdout.decode("utf-8", "replace")
+
+
+def browser_get(url):
+    """The second way, when the helper can't: your own browser opens the page."""
+    try:
+        from helpers import browser_fetch   # comes with this app
+    except ImportError:
+        return ""
+    return browser_fetch(url) or ""
 
 
 def cf_post(url, body, referer):

@@ -1,4 +1,4 @@
-# VERSION: 1.56
+# VERSION: 1.57
 
 # Author:
 #  Fabien Devaux <fab AT gnux DOT info>
@@ -385,6 +385,7 @@ _DOWN_HINTS = ('timed out', 'timeout', 'gateway', '502', '503', '504', 'bad gate
 def _report_status(engine_class, count: int, errors: str, success: bool) -> None:
     lines = [line.strip() for line in errors.splitlines()
              if line.strip() and not line.startswith('Got past Cloudflare')]
+    through_browser = any(line.endswith('through your browser') for line in lines)
     if not success and lines:
         message = lines[-1]  # the exception itself
     else:
@@ -396,6 +397,11 @@ def _report_status(engine_class, count: int, errors: str, success: bool) -> None
         state = 'error'
     elif not lines:
         state = 'empty'
+    elif 'wants to see a person first' in lowered:
+        state = 'asks'
+        message = next(line for line in lines if 'wants to see a person first' in line)
+    elif through_browser:
+        state = 'empty'  # what went wrong before that doesn't matter: the page came
     elif any(hint in lowered for hint in _BLOCKED_HINTS):
         state = 'blocked'
     elif any(hint in lowered for hint in _DOWN_HINTS):

@@ -50,6 +50,8 @@ SearchDownloadHandler::SearchDownloadHandler(const QString &pluginName, const QS
 {
     QProcessEnvironment environment = m_manager->proxyEnvironment();
     environment.insert(u"DIO_PICTURES"_s, u"1"_s);  // see picturesFound()
+    if (const QString door = SearchPluginManager::browserDoor ? SearchPluginManager::browserDoor() : QString(); !door.isEmpty())
+        environment.insert(u"DIO_BROWSER"_s, door);
     m_downloadProcess->setProcessEnvironment(environment);
 #ifdef Q_OS_UNIX
     m_downloadProcess->setUnixProcessParameters(QProcess::UnixProcessFlag::CloseFileDescriptors);

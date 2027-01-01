@@ -30,6 +30,7 @@
 #include <functional>
 
 #include <QDateTime>
+#include <QElapsedTimer>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -52,6 +53,7 @@ namespace BitTorrent
 
 namespace Http
 {
+    class ResponseWriter;
     class Server;
 }
 
@@ -118,6 +120,10 @@ public:
     static bool hasTailscale();
     QString address() const;
 
+    // Your browser's extension waits on a line for what it's to open, out of sight. False when nobody is on it; unheard() is called when it
+    // took the address and nothing came of that
+    bool openInBrowser(const QString &address, std::function<void ()> unheard);
+
 signals:
     void changed();
 
@@ -134,6 +140,8 @@ private:
     QByteArray actForMediawright(const QString &what, const QString &hash);
     QString addFromPage(const QJsonObject &body);
     QString act(const QString &what, const QString &hash, const QString &text);
+    void holdLine(const Http::Request &request, Http::ResponseWriter &writer);
+    void answerLine();
 
     static PhoneControl *m_instance;
     static SearchHandler m_searchHandler;
@@ -156,4 +164,17 @@ private:
     SettingValue<bool> m_storeEnabled;
     SettingValue<QString> m_storeDevices;
     SettingValue<QString> m_storeDoor;  // the print of the browser's key
+
+    struct Order
+    {
+        int number = 0;
+        QString address;
+    };
+    QPointer<Http::ResponseWriter> m_onLine;
+    QTimer *m_lineTimer = nullptr;
+    QElapsedTimer m_lineSeen;
+    QString m_lineName;                 // numbers count from one each time the app starts
+    QList<Order> m_orders;
+    int m_lastOrder = 0;
+    int m_heard = 0;
 };

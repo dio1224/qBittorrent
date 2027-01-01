@@ -332,6 +332,7 @@ private:
     QLabel *m_siteStatusLabel = nullptr;
     Pill *m_retrySitesButton = nullptr;
     Pill *m_cloudflareButton = nullptr;
+    Pill *m_askButton = nullptr;
     Pill *m_turnOffButton = nullptr;
     QStringList m_turnOffCandidates;
     QHash<int, QString> m_columnTitles;

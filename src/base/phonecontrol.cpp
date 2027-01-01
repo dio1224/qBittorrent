@@ -191,8 +191,12 @@ PhoneControl::PhoneControl(AddTorrentManager *addTorrentManager, QObject *parent
     , m_storeEnabled {u"Dio/PhoneControl"_s}
     , m_storeDevices {u"Dio/PhoneDevices"_s}
     , m_storeDoor {u"Dio/BrowserDoor"_s}
+    , m_lineTimer {new QTimer(this)}
+    , m_lineName {randomKey().left(12)}
 {
     m_instance = this;
+    m_lineTimer->setSingleShot(true);
+    connect(m_lineTimer, &QTimer::timeout, this, &PhoneControl::answerLine);
 
     const QJsonArray stored = QJsonDocument::fromJson(m_storeDevices.get().toUtf8()).array();
     for (const QJsonValue &value : stored)
@@ -570,6 +574,54 @@ QString PhoneControl::addFromPage(const QJsonObject &body)
     return m_addTorrentManager->addTorrent(source) ? QString() : tr("That torrent couldn't be added");
 }
 
+// The extension asks over and over, and each time waits up to twenty seconds for an address
+void PhoneControl::holdLine(const Http::Request &request, Http::ResponseWriter &writer)
+{
+    if (QString::fromUtf8(request.query.value(u"of"_s)) == m_lineName)
+    {
+        m_heard = std::max(m_heard, request.query.value(u"had"_s).toInt());
+        m_orders.removeIf([this](const Order &order) { return order.number <= m_heard; });
+    }
+    answerLine();       // whoever waited before lets go
+    m_onLine = &writer;
+    m_lineSeen.start();
+    if (m_orders.isEmpty())
+        m_lineTimer->start(20s);
+    else
+        answerLine();
+}
+
+void PhoneControl::answerLine()
+{
+    m_lineTimer->stop();
+    const QPointer<Http::ResponseWriter> writer = std::exchange(m_onLine, nullptr);
+    if (!writer || writer->isFinished())
+        return;
+    m_lineSeen.start();
+    QJsonObject order;
+    if (!m_orders.isEmpty())
+        order = {{u"n"_s, m_orders.first().number}, {u"of"_s, m_lineName}, {u"open"_s, m_orders.first().address}, {u"front"_s, false}};
+    writer->setResponse({.status = {200, {}}, .headers = {{Http::HEADER_CONTENT_TYPE, Http::CONTENT_TYPE_JSON}, {Http::HEADER_CACHE_CONTROL, u"no-store"_s}}, .content = toJson(order)});
+}
+
+bool PhoneControl::openInBrowser(const QString &address, std::function<void ()> unheard)
+{
+    if (!m_onLine && (!m_lineSeen.isValid() || m_lineSeen.hasExpired(3000)))
+        return false;
+    const int number = ++m_lastOrder;
+    m_orders.append({number, address});
+    if (m_onLine)
+        answerLine();
+    QTimer::singleShot(7s, this, [this, number, unheard = std::move(unheard)]
+    {
+        if (m_heard >= number)
+            return;
+        m_orders.removeIf([number](const Order &order) { return order.number == number; });
+        unheard();
+    });
+    return true;
+}
+
 void PhoneControl::processRequest(const Http::Request &request, const Http::Environment &env, Http::ResponseWriter &responseWriter)
 {
     const auto answer = [&responseWriter](const int status, const QByteArray &content, const QString &type = Http::CONTENT_TYPE_JSON
@@ -640,8 +692,12 @@ void PhoneControl::processRequest(const Http::Request &request, const Http::Envi
         if (const QString pair = cookie.trimmed(); pair.startsWith(u"sw="))
             key = pair.sliced(3);
     }
-    if (!isBrowser(request.headers.value(u"x-mediawright-door"_s), env.clientAddress) && !knows(key, env.clientAddress))
+    const bool isFromBrowser = isBrowser(request.headers.value(u"x-mediawright-door"_s), env.clientAddress);
+    if (!isFromBrowser && !knows(key, env.clientAddress))
         return answer(401, refusal(u"pair"_s));
+
+    if (!isPost && isFromBrowser && (request.path == u"/api/line"))
+        return holdLine(request, responseWriter);
 
     if (request.path == u"/api/torrents")
     {

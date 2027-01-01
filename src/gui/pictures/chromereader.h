@@ -28,6 +28,8 @@
 
 #pragma once
 
+#include <functional>
+
 #include <QDeadlineTimer>
 #include <QObject>
 #include <QPointer>
@@ -56,6 +58,14 @@ public:
     void setWanted(const QStringList &pages);
     // A new search: you may have answered a site's check, or opened Chrome, since the last one
     void startAfresh();
+    // What a search needs and couldn't get by itself, before any page for pictures. done() gets the page the way the site sent it, or
+    // nothing, and whether the site wants to see a person first. It's called once, now or later
+    using Done = std::function<void (const QString &html, bool isAsking)>;
+    void fetch(const QString &page, Done done);
+    // Where a search plugin asks for a page (see helpers.py). Empty when Chrome or its extension isn't there
+    QString door();
+    // In front of you, for a check that's yours to answer
+    static void show(const QString &page);
 
 signals:
     void pageRead(const QString &page, const QString &html);
@@ -72,9 +82,19 @@ private:
     void say(const QJsonObject &o);
     void over();
     QString nextPage();
+    void finish(const QString &page, const QString &html, bool isAsking);
+    void fetchFor(QTcpSocket *plugin, const QString &page);
 
     QTcpServer *m_server = nullptr;
     QString m_key;
+    QString m_doorKey;
+    struct Urgent
+    {
+        QString page;
+        Done done;
+    };
+    QList<Urgent> m_urgent;
+    Done m_done;                    // who waits for the page that's being read, when it's for a search
     QString m_pair;                 // the word the extension knows this Mac's apps by
     QStringList m_wanted;
     QSet<QString> m_asking;         // sites that showed their check

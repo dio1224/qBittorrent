@@ -100,6 +100,8 @@ SearchHandler::SearchHandler(const QString &pattern, const QString &category, co
     QProcessEnvironment environment = m_manager->proxyEnvironment();
     if (isPlain)
         environment.insert(u"DIO_NO_HELPER"_s, u"1"_s);
+    else if (const QString door = SearchPluginManager::browserDoor ? SearchPluginManager::browserDoor() : QString(); !door.isEmpty())
+        environment.insert(u"DIO_BROWSER"_s, door);
     m_searchProcess->setProcessEnvironment(environment);
     m_searchProcess->setProgram(Utils::ForeignApps::pythonInfo().executablePath.data());
 #ifdef Q_OS_UNIX

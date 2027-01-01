@@ -85,6 +85,7 @@
 #include "gui/desktopintegration.h"
 #include "gui/interfaces/iguiapplication.h"
 #include "gui/lineedit.h"
+#include "gui/pictures/chromereader.h"
 #include "gui/pictures/phonepictures.h"
 #include "gui/pictures/listviews.h"
 #include "gui/pictures/picturelist.h"
@@ -642,6 +643,19 @@ SearchJobWidget::SearchJobWidget(const QString &id, IGUIApplication *app, QWidge
             retryFailedSites();
     });
     statusLayout->addWidget(m_cloudflareButton);
+    // a site that shows your own browser its check as well: that one is for you to answer
+    m_askButton = new Pill(tr("Open in Chrome"), {}, m_siteStatusBar);
+    connect(m_askButton, &QAbstractButton::clicked, this, [this]()
+    {
+        for (const SearchEngineStatus &status : asConst(m_siteStatus))
+        {
+            if (status.state != u"asks")
+                continue;
+            if (const SearchPluginInfo *info = SearchPluginManager::instance()->pluginInfo(status.plugin); info && !info->url.isEmpty())
+                ChromeReader::show(info->url);
+        }
+    });
+    statusLayout->addWidget(m_askButton);
     m_turnOffButton = new Pill({}, {}, m_siteStatusBar);
     connect(m_turnOffButton, &QAbstractButton::clicked, this, [this]()
     {
@@ -2391,7 +2405,7 @@ void SearchJobWidget::placeNameColumns()
 
 void SearchJobWidget::onEngineStatuses(const QList<SearchEngineStatus> &statuses)
 {
-    const auto rank = [](const QString &state) { return (state == u"ok") ? 3 : ((state == u"empty") ? 2 : 1); };
+    const auto rank = [](const QString &state) { return (state == u"ok") ? 4 : (state == u"empty") ? 3 : (state == u"asks") ? 2 : 1; };
     for (const SearchEngineStatus &status : statuses)
     {
         const auto it = m_siteStatus.find(status.plugin);
@@ -2407,6 +2421,7 @@ void SearchJobWidget::updateSiteStatus(const bool searchFinished)
     QStringList failedNames;
     QStringList details;
     QStringList newlyFailed;
+    QStringList asking;
     bool anyBlocked = false;
 
     // how many searches in a row each site has failed, to suggest turning off dead ones
@@ -2423,6 +2438,12 @@ void SearchJobWidget::updateSiteStatus(const bool searchFinished)
             streaks[status.plugin] = failed ? (streaks.value(status.plugin).toInt() + 1) : 0;
         if (!failed)
             continue;
+        if (status.state == u"asks")
+        {
+            asking.append(status.name);
+            details.append(tr("%1 (wants to see a person first)").arg(status.name));
+            continue;
+        }
 
         QString reason;
         if (status.state == u"blocked")
@@ -2456,18 +2477,24 @@ void SearchJobWidget::updateSiteStatus(const bool searchFinished)
         m_siteStatusCounted = true;
     }
 
-    if (failedNames.isEmpty())
+    m_askButton->setVisible(!asking.isEmpty());
+    if (failedNames.isEmpty() && asking.isEmpty())
     {
         m_siteStatusBar->hide();
         return;
     }
 
-    QString text = (failedNames.size() == 1) ? tr("%1 didn\u2019t answer.").arg(failedNames.first())
+    QString text = failedNames.isEmpty() ? QString() : (failedNames.size() == 1) ? tr("%1 didn\u2019t answer.").arg(failedNames.first())
         : tr("%1 sites didn\u2019t answer: %2.").arg(failedNames.size()).arg(failedNames.join(u", "_s));
-    if (turnOffNames.size() == failedNames.size())
+    if (!turnOffNames.isEmpty() && (turnOffNames.size() == failedNames.size()))
         text = tr("%1 hasn\u2019t answered for a while.").arg(turnOffNames.join(u", "_s));
     else if (!turnOffNames.isEmpty())
         text += u' ' + tr("%1 hasn\u2019t for a while.").arg(turnOffNames.join(u", "_s));
+    if (!asking.isEmpty())
+    {
+        text += (text.isEmpty() ? QString() : u" "_s) + ((asking.size() == 1) ? tr("%1 wants to see a person first. Open it in Chrome once, then try again.").arg(asking.first())
+            : tr("%1 want to see a person first. Open them in Chrome once, then try again.").arg(asking.join(u", "_s)));
+    }
     m_siteStatusLabel->setText(text);
     m_siteStatusBar->setToolTip(details.join(u'\n'));
     m_retrySitesButton->setVisible(!m_retrying);

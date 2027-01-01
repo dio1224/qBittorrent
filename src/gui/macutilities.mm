@@ -398,7 +398,7 @@ namespace MacUtils
         }
     }
 
-    void openQuietly(const QString &address, const QString &bundleID)
+    static void openWith(const QString &address, const QString &bundleID, const bool isInFront)
     {
         @autoreleasepool
         {
@@ -407,8 +407,18 @@ namespace MacUtils
             if (!app || !url)
                 return;
             NSWorkspaceOpenConfiguration *how = [NSWorkspaceOpenConfiguration configuration];
-            how.activates = NO;
+            how.activates = isInFront;
             [NSWorkspace.sharedWorkspace openURLs:@[url] withApplicationAtURL:app configuration:how completionHandler:nil];
         }
+    }
+
+    void openQuietly(const QString &address, const QString &bundleID)
+    {
+        openWith(address, bundleID, false);
+    }
+
+    void openInFront(const QString &address, const QString &bundleID)
+    {
+        openWith(address, bundleID, true);
     }
 }

@@ -1,4 +1,4 @@
-# VERSION: 1.62
+# VERSION: 1.63
 
 # Author:
 #  Christophe DUMEZ (chris@qbittorrent.org)
@@ -117,6 +117,37 @@ def _cloudflare_fetch(url: str, request_data: Optional[Any] = None) -> Optional[
     return result.stdout.decode("utf-8", "replace")
 
 
+def browser_fetch(url: str) -> Optional[str]:
+    """
+    The second way to a page of a site that turns this app away: your own browser opens it, out of sight, and hands over what
+    the site sent. It comes after the Cloudflare helper. None when there's no browser to ask, or the site wants to see a person first
+    """
+    door = os.environ.get("DIO_BROWSER", "")
+    if not door or os.environ.get("DIO_NO_HELPER") == "1":
+        return None
+    where, host = urllib.parse.urlsplit(door), urllib.parse.urlparse(url).hostname or url
+    try:
+        # past any proxy: it's this computer itself
+        with _original_socket(socket.AF_INET, socket.SOCK_STREAM) as line:
+            line.settimeout(110)
+            line.connect((where.hostname, where.port))
+            line.sendall(f"GET {where.path}?{where.query}{urllib.parse.quote(url, safe='')} HTTP/1.1\r\nHost: {where.netloc}\r\nConnection: close\r\n\r\n".encode())
+            data = b""
+            while chunk := line.recv(1 << 16):
+                data += chunk
+    except OSError as e:
+        print(f"Your browser could not be asked for {host}: {e!r}", file=sys.stderr)
+        return None
+    head, _, body = data.partition(b"\r\n\r\n")
+    status = head.split(b" ", 2)[1:2]
+    if status == [b"200"] and body:
+        print(f"Got {host} through your browser", file=sys.stderr)
+        return body.decode("utf-8", "replace")
+    print(f"{host} wants to see a person first. Open it in Chrome once, then search again" if status == [b"403"]
+          else f"{host} did not open in your browser either", file=sys.stderr)
+    return None
+
+
 def retrieve_url(url: str, custom_headers: Mapping[str, str] = {}, request_data: Optional[Any] = None, ssl_context: Optional[ssl.SSLContext] = None, unescape_html_entities: bool = True) -> str:
     """
     Return the content of the url page as a string
@@ -134,6 +165,8 @@ def retrieve_url(url: str, custom_headers: Mapping[str, str] = {}, request_data:
         # helper is set up, get the page through it (it may open Chrome once to pass the check).
         if getattr(errno, 'code', None) in (403, 429, 503):
             page = _cloudflare_fetch(url, request_data)
+            if page is None and request_data is None:
+                page = browser_fetch(url)
             if page is not None:
                 return html.unescape(page) if unescape_html_entities else page
         print(f"Connection error: {errno.reason}", file=sys.stderr)
