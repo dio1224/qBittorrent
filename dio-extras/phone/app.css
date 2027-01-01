@@ -262,3 +262,10 @@ html:active-view-transition-type(tab)::view-transition-old(root) { animation: go
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: .01s !important; transition-duration: .01s !important; } .spin { animation-duration: 1.6s !important; } .dot.wait { animation: none; } }
 @media (orientation: landscape) and (max-height: 520px) { .stage { height: calc(100vh - 30px); max-height: none; } .tabs > div { max-width: 340px; height: 52px; } .tabs .round { width: 52px; height: 52px; } .tabs span { display: none; } main { padding-bottom: 84px; } }
 @media (min-width: 740px) { .sheet { border-radius: 38px; bottom: 24px; top: calc(var(--up) + 34px); } .rooms { max-width: 520px; } }
+
+/* iOS zooms in on a field with text under 16 px, and doesn't zoom out again */
+input:not([type=checkbox], [type=radio], [type=range]), select, textarea { font-size: max(16px, 1em); } .rule input:not(.pick) { font-size: 1rem; }
+/* what you changed yourself, among a video's details */
+.cell.mine input { color: var(--blue); } .cell.mine > div::after { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); margin-left: 6px; vertical-align: 2px; }
+/* a name in the middle of a text is hit as easily as a button */
+button[data-act="find"] { position: relative; } button[data-act="find"]::after { content: ""; position: absolute; inset: -12px -6px; }

@@ -39,15 +39,31 @@ const keep = (k, v) => { try { v === undefined ? 0 : localStorage.setItem(k, v);
 // Beside a page in Chrome it's the same again, with the torrents of that page in front (extension/panel.js).
 const ONLY = root.dataset.only === "torrents", IN = root.dataset.in === "chrome", WHOLE = !!root.dataset.whole, ICON = IN ? chrome.runtime.getURL("icon128.png") : "/icon.png", APP = ONLY ? "Sharewright" : "Mediawright", MAC = IN ? APP + " didn't answer" : "Your Mac didn't answer";
 let S = ONLY ? { downloads: [], lookups: [], items: [] } : null, T = null, H = null, L = null;          // the Mac, its torrents, what has finished, the look-up that's open
+const ME = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 let tab = IN && !WHOLE ? "page" : ONLY ? "torrents" : "downloads", open = null, panel = null, menu = null, anchor = null, scope = keep("scope") || "web";
 let lost = 0, paired = true, hash = "", lookHash = "", bad = {}, filter = "", nasFind = "", nasShow = "all", pastFind = "", pastShow = "all", sound = false, to = keep("to") || "", steps = false, typing = {}, KINDS = {};
 if (ONLY) scope = "torrents";
 if (!("switch" in HTMLInputElement.prototype)) root.classList.add("old");
 try { history.scrollRestoration = "manual"; } catch {}
 
+// An answer can get lost: the app restarts, the phone sleeps, you look at something else for a moment. A question is given up after a few seconds and asked again; before
+// that the whole page stood still for a minute or two (Jan 1). What you do carries a number, so the Mac does it once, however often it's sent.
+const LIMIT = { state: 5000, lookup: 5000, torrents: 9000, history: 9000 }, limit = (ms) => AbortSignal.timeout?.(ms);
+let wire = new AbortController(), sent = 0;
+async function once(path, body) {
+  const ms = body ? 12000 : LIMIT[path.split("?")[0]] || 20000, slow = /^(search|folders)/.test(path) ? 40000 : ms, ends = limit(slow);
+  const how = body ? { method: "POST", headers: { "Content-Type": ONLY ? "application/x-www-form-urlencoded" : "application/json", "X-Mediawright": "1" }, body: ONLY ? "j=" + encodeURIComponent(JSON.stringify(body)) : JSON.stringify(body), signal: ends }
+    : { signal: AbortSignal.any && ends ? AbortSignal.any([wire.signal, ends]) : ends };
+  const r = await fetch("/api/" + path, how);
+  return [r, await r.json()];
+}
 async function api(path, body, again) {
-  const r = await fetch("/api/" + path, body ? { method: "POST", headers: { "Content-Type": ONLY ? "application/x-www-form-urlencoded" : "application/json", "X-Mediawright": "1" }, body: ONLY ? "j=" + encodeURIComponent(JSON.stringify(body)) : JSON.stringify(body) } : {});
-  const d = await r.json();
+  const safe = body && !ONLY;
+  if (safe) body = { ...body, n: `${ME}.${++sent}` };
+  let r, d;
+  for (let i = 0; ; i++) {
+    try { [r, d] = await once(path, body); break; } catch (e) { if (!safe || i > 2) throw e; await new Promise((k) => setTimeout(k, 700 + 900 * i)); }
+  }
   if (r.status === 401 && d.why === "pair") { if (IN && !again && await knock()) return api(path, body, true); paired = false; draw(); }
   return d;
 }
@@ -133,7 +149,7 @@ function glide(change) {
   moving?.finished.catch(() => {}).finally(() => { for (const e of $$(".list > [data-key]")) e.style.viewTransitionName = ""; });
 }
 // The phone's own way back closes what's on top: as many steps in its history as things that are open
-let depth = 0, away = {};
+let depth = history.state?.depth || 0, away = {};
 const layers = () => (menu ? 0 : 0) + (F && tab === "search" ? 1 : 0) + (open ? 1 : 0) + (V ? 1 : 0) + (panel ? 1 : 0) + (W ? 1 : 0);
 function remember() {
   const n = paired && S ? layers() : 0;
@@ -174,7 +190,7 @@ const cell = (t, v, o = {}) => `<${o.act ? "button" : "div"} class="cell ${o.cls
 const choose = (t, a, l, on, id = "", icon = "") => `<label class="cell">${icon ? svg(icon) : ""}<div>${t}</div><span class="v"><span>${esc(said(l, on))}</span>${svg("chev")}</span><select class="pick" data-act="${a}" data-id="${esc(id)}" aria-label="${esc(t)}">${opts(l, on)}</select></label>`;
 const flip = (t, a, on, sub = "") => `<label class="cell"><div>${t}${sub ? `<p>${sub}</p>` : ""}</div><input type="checkbox" switch data-act="${a}" ${on ? "checked" : ""}></label>`;
 const nothing = (t, s, more = "") => `<div class="none">${GLIDER}<h2>${t}</h2><p>${s}</p>${more}</div>`, waiting = (t) => `<div class="none">${SPIN}<p>${t}</p></div>`;
-const field = (a, name, value, hint, o = {}) => `<form class="field" data-act="${a}" ${o.style ? `style="${o.style}"` : ""}>${svg(o.icon || "look")}<input type="${o.type || "search"}" name="${name}" ${o.live ? `data-act="${o.live}"` : ""} value="${esc(value)}" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="${o.key || "search"}" placeholder="${esc(hint)}" aria-label="${esc(o.label || hint)}">${o.wipe ? `<button type="button" class="round wipe" data-act="wipe" data-id="${o.live}" aria-label="Clear">${svg("nope")}</button>` : `<button class="round go" aria-label="${o.go || "Search"}">${svg("go")}</button>`}</form>`;
+const field = (a, name, value, hint, o = {}) => `<form class="field" ${o.id ? `id="${o.id}"` : ""} data-act="${a}" ${o.style ? `style="${o.style}"` : ""}>${svg(o.icon || "look")}<input type="${o.type || "search"}" name="${name}" ${o.live ? `data-act="${o.live}"` : ""} value="${esc(value)}" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="${o.key || "search"}" placeholder="${esc(hint)}" aria-label="${esc(o.label || hint)}">${o.wipe ? `<button type="button" class="round wipe" data-act="wipe" data-id="${o.live}" aria-label="Clear">${svg("nope")}</button>` : `<button class="round go" aria-label="${o.go || "Search"}">${svg("go")}</button>`}</form>`;
 const line = (t, tone = "", icon = "") => t ? `<p class="d ${tone}">${icon}${esc(t)}</p>` : "";
 const ring = (p, a, id, label, glyph, rest) => `<${a ? "button" : "span"} class="ring ${rest ? "rest" : ""}" ${a ? `data-act="${a}" data-id="${esc(id)}"` : 'role="img"'} aria-label="${label}${p > 0 ? `, ${Math.round(part(p) * 100)}%` : ""}"><svg class="r" viewBox="0 0 31 31"><circle cx="15.500" cy="15.500" r="13.600"/><circle cx="15.500" cy="15.500" r="13.600" stroke-dasharray="85.500" stroke-dashoffset="${(85.5 * (1 - part(p))).toFixed(1)}" ${p > 0 ? "" : 'stroke-opacity="0"'}/></svg>${glyph ? svg(glyph) : "<i></i>"}</${a ? "button" : "span"}>`;
 const meter = (p) => `<span class="meter"><i style="transform:scaleX(${part(p).toFixed(3)})"></i></span>`;
@@ -237,7 +253,10 @@ const pairing = () => IN ? `<div class="pairing" data-key="pairing"><img src="${
 // ---- Downloads
 
 const linkField = (style = "") => field("add", "text", "", "Paste a link or type a title", { icon: "link", type: "text", key: "go", go: "Find", label: "A link, or a title to look for", style });
-const lookups = () => group(S.lookups.map((w) => row({ key: "w" + w.id, id: w.id, tap: "look", name: w.title, P: /^(https?:|\/api\/)/.test(w.picture) && !bad[w.picture] ? [w.picture] : [], busy: w.busy, lines: [line(w.phase === "ready" && !w.busy ? "Ready. Tap to choose and download" : w.line || "Looking…", w.phase === "failed" ? "bad" : w.phase === "ready" && !w.busy ? "good" : "", w.busy ? SPIN : "")], ends: `<span class="ic dim">${svg("next")}</span>` })), "list").replace("<div", '<div style="--w:96px"');
+const posted = () => sending() ? [row({ key: "post", id: "", tap: post.bad ? "postAgain" : "", name: post.text, busy: !post.bad, lines: [line(post.bad ? "Your Mac didn't answer. Tap to try again" : "Sending it to your Mac…", post.bad ? "bad" : "", post.bad ? svg("alert") : SPIN)], ends: post.bad ? ic("nope", "Forget it", "postEnd", "", "dim") : " " })] : [];
+const lookups = () => group([...posted(), ...S.lookups.map((w) => row({ key: "w" + w.id, id: w.id, tap: "look", name: w.title, P: /^(https?:|\/api\/)/.test(w.picture) && !bad[w.picture] ? [w.picture] : [], busy: w.busy, lines: [line(w.phase === "ready" && !w.busy ? "Ready. Tap to choose and download" : w.line || "Looking…", w.phase === "failed" ? "bad" : w.phase === "ready" && !w.busy ? "good" : "", w.busy ? SPIN : "")], ends: `<span class="ic dim">${svg("next")}</span>` }))], "list").replace("<div", '<div style="--w:96px"');
+const sending = () => !!post && !S.lookups.some((w) => w.asked === post.n);
+const looking = () => S.lookups.length || S.many || sending() ? section("Looking Up", S.lookups.length || sending() ? lookups() : "", S.many ? link("Drop the Rest", "web.dropMany") : S.lookups.some((w) => !w.busy) ? link("Clear", "clearLooks") : "", S.many ? `${count(S.many, "more video")} ${S.many === 1 ? "waits for its" : "wait for their"} turn.` : "") : "";
 // What's new on the pages you follow, the newest page first
 const newOnes = (l = S.follows || []) => l.flatMap((p) => p.new.map((v) => ({ ...v, of: p })));
 const newOne = (v) => row({ key: "f" + v.key, id: v.of.id + " " + v.key, tap: "followGet", name: v.title, P: v.pic && !bad[v.pic] ? [v.pic] : [], menu: "followMenu", lines: [line([v.seconds ? clock(v.seconds) : "", v.of.title].filter(Boolean).join(" \u00b7 "))], ends: ic("down", "Download", "followGet", v.of.id + " " + v.key) });
@@ -245,11 +264,11 @@ function downloads() {
   const news = newOnes(), D = S.downloads, now = D.filter((d) => d.phase !== "done"), done = D.filter((d) => d.phase === "done");
   return { title: "Downloads", right: pair(D.length && viewIcon("web"), ["more", "More", "webMenu"]), body: `${stand()}${linkField("margin-top:10px")}
     ${S.resting.length ? `<p class="foot">${esc(S.resting.join(" and "))} won't take more searches for now, so another search site is used.</p>` : ""}
-    ${S.lookups.length || S.many ? section("Looking Up", S.lookups.length ? lookups() : "", S.many ? link("Drop the Rest", "web.dropMany") : "", S.many ? `${count(S.many, "more video")} ${S.many === 1 ? "waits for its" : "wait for their"} turn.` : "") : ""}
+    ${looking()}
     ${news.length ? section("New on Your Pages", `<div ${listOf("web")}>${news.slice(0, 6).map(newOne).join("")}</div>`, link(news.length > 6 ? `Show All ${news.length}` : "Show Pages", "panel", "follows")) : ""}
-    ${now.length ? section(S.lookups.length || done.length || news.length ? "Downloading" : "", `<div ${listOf("web")}>${now.map(download).join("")}</div>`) : ""}
+    ${now.length ? section(S.lookups.length || sending() || done.length || news.length ? "Downloading" : "", `<div ${listOf("web")}>${now.map(download).join("")}</div>`) : ""}
     ${done.length ? section("Done", `<div ${listOf("web")}>${done.map(download).join("")}</div>`, link("Clear", "web.clearFinished")) : ""}
-    ${D.length || S.lookups.length || news.length ? "" : nothing("No Downloads", "Paste the address of a page with a video, or type a title. It downloads on your Mac.")}` };
+    ${D.length || S.lookups.length || sending() || news.length ? "" : nothing("No Downloads", "Paste the address of a page with a video, or type a title. It downloads on your Mac.")}` };
 }
 const jobAct = (d) => d.live && d.phase === "working" ? ["Stop and Save", "job.stop", "stop"] : !d.live && (d.phase === "working" || d.phase === "waiting") ? ["Pause", "job.pause", "pause"] : d.phase === "paused" || d.phase === "failed" ? ["Resume", "job.resume", d.phase === "failed" ? "again" : "play"] : null;
 function download(d) {
@@ -413,6 +432,11 @@ async function readAbout() {
 // ---- Searching for a torrent, on Sharewright's own search. A search made here is a tab there, with the same filters.
 
 let Q = null, F = null, R = null, D = { text: "", category: "all", sites: null, send: true }, more = 50, rules = [], anyRule = false, beat = 0, ruleN = 0, fresh = 0, picsN = 0;
+// What you know about a video before it's searched for (the same details a look-up has). It counts as certain
+const KNOW = [["Actors", "Separated by commas"], ["Studio", ""], ["Date or year", "2026-03-19 or 2026"], ["Full length", "29:49"], ["Tags", "Separated by commas"]], MORE = [["Movie title", ""], ["TV show", ""], ["Season", ""], ["Episode", ""], ["Director", ""]];
+let know = { on: false, more: [], v: {} }, post = null;
+const facts = () => know.on ? Object.fromEntries(Object.entries(know.v).map(([k, v]) => [k, v.trim()]).filter((x) => x[1])) : {};
+const knowBox = () => `<section style="margin-top:14px" data-key="know">${group([flip("Add Details", "knowOn", know.on, know.on ? "" : "Actors, studio, length and more, if you know them"), ...(know.on ? [...[...KNOW, ...MORE.filter(([k]) => know.more.includes(k))].map(([k, h]) => `<label class="cell" data-key="know-${esc(k)}"><div>${esc(k)}</div><input type="text" form="find" data-act="know" data-id="${esc(k)}" value="${esc(know.v[k] || "")}" placeholder="${esc(h || "None")}" aria-label="${esc(k)}" autocapitalize="${/Date|length|Season|Episode/.test(k) ? "off" : "words"}" autocorrect="off" spellcheck="false" autocomplete="off" enterkeyhint="search">${know.v[k] ? ic("nope", "Clear " + k, "unknow", k) : ""}</label>`), know.more.length < MORE.length && '<button class="cell act" data-act="knowMore">Add Another Detail</button>'] : [])])}${know.on ? `<p class="foot">What you fill in counts as certain. A video with other people in it, or of another length, is left out.</p>` : ""}</section>`;
 const ask = async (what, body = {}) => { try { const r = await api("search", { do: what, ...body }); if (!r.ok && !r.gone) say(r.why || "That didn't work"); return r; } catch { say(MAC); return {}; } };
 // a rule is "field|condition|size unit|value", as Sharewright keeps it
 const ruleOf = (t) => { const p = t.split("|"); return { n: ++ruleN, f: +p[0], o: +p[1], u: +p[2], v: p.slice(3).join("|") }; };
@@ -427,11 +451,24 @@ function search() {
   const web = scope === "web" && !ONLY, tabs = (Q?.tabs || []).map((t) => row({ key: "q" + t.id, id: t.id, tap: "openFind", name: t.pattern, lines: [line(count(t.shown, "result"), "", t.busy ? SPIN : "")], ends: ic("nope", "Close this search", "closeFind", t.id, "dim") }));
   const torr = !T ? waiting("Asking Sharewright…") : !T.on ? nothing("Sharewright Isn't Answering", "Open it on your Mac to search for torrents from here.") : !T.search ? nothing("Search Is Off", "Turn it on in Sharewright on your Mac.") : !Q ? waiting("Loading…") : `<section style="margin-top:16px">${group([choose("Category", "category", Q.categories, D.category), cell("Sites", `${sitesOn().length} of ${Q.sites.length}`, { act: "panel", id: "sites", next: true }), cell("Filters", rules.length ? count(texts(rules).length, "filter") : "None", { act: "panel", id: "filters", next: true })])}</section>
     ${tabs.length ? section("Your Searches", group(tabs, "list")) : ""}`;
-  return { title: "Search", body: `${field("find", "text", D.text, web ? "Link or title" : "Movie, show or anything else", { style: "margin-top:12px", live: "findText" })}
+  return { title: "Search", body: `${field("find", "text", D.text, web ? "Link or title" : "Movie, show or anything else", { style: "margin-top:12px", live: "findText", id: "find" })}
     ${ONLY ? "" : `<div class="seg" role="group" aria-label="Where to search" style="margin-top:12px;--n:2;--at:${web ? 0 : 1}"><button data-act="scope" data-id="web" aria-pressed="${web}">${svg("globe")}Videos</button><button data-act="scope" data-id="torrents" aria-pressed="${!web}">${svg("t_mag")}Torrents</button></div>`}
-    ${web ? S.lookups.length ? section("Looking Up", lookups()) : nothing("Find a Video", "Paste the address of a page, or type what you're looking for. The best version is searched for on your Mac.") : torr}` };
+    ${web ? knowBox() : ""}
+    ${web ? looking() || nothing("Find a Video", "Paste the address of a page, or type what you're looking for. The best version is searched for on your Mac.") : torr}` };
 }
 
+// "You only want names that contain “2160p”."
+function wanted_() {
+  const l = rules.filter((x) => String(x.v).trim()), say_ = (x) => `${said(Q.words.fields, x.f)} ${said(Q.words[kind(x)], x.o)} “${x.v}”`;
+  return l.length ? `Your ${l.length === 1 ? "filter is" : "filters are"}: ${l.map(say_).join(anyRule ? " or " : ", ")}.` : "The values you chose under Filters leave nothing over.";
+}
+// Sites that want to check for a person, and nobody is at the Mac: you learn what the search goes without, and why
+function missing() {
+  const M = R.missing || [], asks = M.filter((x) => x[1] === "asks").map((x) => x[0]), rest = M.filter((x) => x[1] !== "asks").map((x) => x[0]), and = (l) => l.length < 2 ? l.join("") : l.slice(0, -1).join(", ") + " and " + l.at(-1);
+  if (!R.missing) return R.trouble ? `<div class="card" style="margin-top:8px"><p>${esc(R.trouble)}</p>${R.busy ? "" : '<button class="plain small" data-act="findRetry">Retry These Sites</button>'}</div>` : "";
+  if (!M.length) return "";
+  return `<div class="card" data-key="missing" style="margin-top:8px"><p class="ink">${esc(`Without ${and([...asks, ...rest])}`)}</p>${asks.length ? `<p>${esc(`${and(asks)} ${asks.length > 1 ? "want" : "wants"} to check that you're a person first. That only works on your Mac: open ${asks.length > 1 ? "them" : "it"} there once, then try again.`)}</p>` : ""}${rest.length ? `<p>${esc(`${and(rest)} didn't answer.`)}</p>` : ""}${R.busy ? "" : '<button class="plain small" data-act="findRetry">Try Them Again</button>'}</div>`;
+}
 const limited = () => R.columns.reduce((n, c) => n + c.values.some((v) => v[2]), 0) + texts(rules).length;
 const sortWays = () => R.sortColumns.flatMap(([k, t, text]) => text ? [[k + ":0", t + ", A to Z"], [k + ":1", t + ", Z to A"]] : [[k + ":1", t + ", Highest First"], [k + ":0", t + ", Lowest First"]]), sortAt = (k) => k ? k[0] + ":" + +k[1] : "";
 // Several at once: always on a page's list, and in a search after Select
@@ -456,9 +493,9 @@ function results() {
   const all = R.rows.filter(canPick), every = all.length > 0 && all.every((t) => picked.has(t.row));
   return { title: P ? P.title : R.pattern, left: back, right: pair(viewIcon("res"), ["more", "More", P ? "hereMenu" : "resMenu"]), bar: bar(), body: `<p class="status" style="cursor:default">${R.busy || P?.reading ? SPIN : ""}${R.busy ? "Searching. " : ""}${R.shown === R.total ? count(R.total, P ? "torrent" : "result") : `${R.shown} of ${R.total} fit your filters`}${P ? esc(` on ${P.site}`) + (P.reading ? `, ${P.read} of ${P.read + P.reading} read` : "") : ""}</p>
     ${P?.stuck ? `<div class="card" style="margin-top:8px"><p>${esc(P.stuck)}</p><button class="plain small" data-act="hereOn">Go On</button></div>` : ""}
-    ${R.trouble ? `<div class="card" style="margin-top:8px"><p>${esc(R.trouble)}</p>${R.busy ? "" : '<button class="plain small" data-act="findRetry">Retry These Sites</button>'}</div>` : ""}
+    ${missing()}
     <div class="pills">${(P || choosing) && all.length ? `<button class="pill" data-act="pickAll" aria-pressed="${every}">${svg("check")}${every ? "All Selected" : "Select All"}</button>` : ""}<button class="pill" data-act="panel" data-id="filters" aria-pressed="${!!n}">${svg("sliders")}Filters${n ? `<i>${n}</i>` : ""}</button><label class="pill">${svg("sort")}<span>${S1 ? esc(sortWays().find((w) => w[0] === sortAt(S1))?.[1] || "Sort") : "Sort"}</span>${svg("chev")}<select class="pick" data-act="sort1" aria-label="Sort by">${S1 ? "" : '<option value="" selected>Sort by</option>'}${opts(sortWays(), sortAt(S1))}</select></label>${on.map(([c, v]) => `<button class="pill" data-act="unvalue" data-id="${c}:${esc(v)}" aria-label="Remove ${esc(v || "Blank")}">${esc(v || "Blank")}${svg("x")}</button>`).join("")}</div>
-    ${R.rows.length ? `<section style="margin-top:14px"><div ${listOf("res")}>${R.rows.map(result).join("")}</div></section>` : `<div class="none"><p>${R.busy ? "Results show up here as the sites answer." : R.total ? "Nothing fits your filters." : "Nothing was found."}</p></div>`}
+    ${R.rows.length ? `<section style="margin-top:14px"><div ${listOf("res")}>${R.rows.map(result).join("")}</div></section>` : R.total ? `<div class="none"><h2>${R.total === 1 ? "The Only Result Doesn't Fit" : `None of the ${R.total} Results Fit`}</h2><p>${esc(wanted_())}${R.busy ? " The search is still going." : ""}</p><button class="plain" data-act="showAll">Show ${R.total === 1 ? "It" : `All ${R.total}`}</button></div>` : `<div class="none"><p>${R.busy ? "Results show up here as the sites answer." : "Nothing was found."}</p></div>`}
     ${R.shown > R.rows.length ? '<button class="plain wide" style="margin-top:16px" data-act="moreFind">Show More</button>' : P?.next ? `<button class="plain wide" style="margin-top:16px" data-act="hereNext" ${P.nexting ? "disabled" : ""}>${P.nexting ? SPIN : ""}Load the Next Page</button>` : ""}` };
 }
 const tickBox = (t) => canPick(t) ? `<button class="tick" data-act="pick" data-id="${t.row}" role="checkbox" aria-checked="${picked.has(t.row)}" aria-label="Select ${esc(t.name)}">${svg("check")}</button>` : '<span class="tick blank"></span>';
@@ -466,17 +503,40 @@ const result = (t) => row({ key: "s" + t.row, id: String(t.row), lead: tab === "
   lines: [line(good(t).join(" · "), "ink"), line([t.size, `${t.seeds < 0 ? "?" : t.seeds} seeder${t.seeds === 1 ? "" : "s"}`, tab === "page" ? "" : t.site, t.user, ago(t.date)].filter(Boolean).join(" · ")), line(t.have, "good", svg("ok")), t.mine && !t.have && !t.added ? line("In your torrents", "good", svg("ok")) : "", line(t.warning?.replace(/\n/g, ". "), "warn", svg("alert")), t.added && !/^add(ed|ing)$/.test(t.added) ? line(t.added, "bad") : !t.added && oops.has(F + ":" + t.row) ? line(oops.get(F + ":" + t.row), "bad", svg("alert")) : ""],
   ends: t.mine && !t.added ? " " : t.added === "added" ? `<span class="ic good" role="img" aria-label="Added">${svg("ok")}</span>` : t.added === "adding" ? `<span class="ic">${SPIN}</span>` : ic("down", "Download " + t.name, "fetch", t.row) });
 
-async function sendRules() { if (F) { await ask("filter", { id: F, rows: texts(rules), all: !anyRule }); tick(true); } }
+// The filters on the form are Sharewright's own as well, so a change goes there, or the next visit would bring the old ones back. In a search's results the filters are
+// that search's. One that came from the form is the same one, though: taken away or changed there, it's gone or changed here too (Jan 1)
+let tellForm = 0;
+const same_ = (x, y) => x.f === y.f && x.o === y.o && x.u === y.u && String(x.v).trim() === String(y.v).trim();
+function pairRules() {
+  const left = [...D.home[0]];
+  for (const x of rules) { const i = left.findIndex((y) => same_(x, y)); if (i >= 0) x.twin = left.splice(i, 1)[0]; }
+  D.tied = D.home[0].filter((y) => rules.some((x) => x.twin === y));
+}
+async function sendRules(form) {
+  const in_ = F && D.home;
+  if (in_ && !form) {
+    for (const x of rules) if (x.twin) Object.assign(x.twin, { f: x.f, o: x.o, u: x.u, v: x.v });
+    D.home[0] = D.home[0].filter((y) => !D.tied?.includes(y) || rules.some((x) => x.twin === y));
+  }
+  const [l, any] = in_ ? D.home : [rules, anyRule], now = texts(l);
+  clearTimeout(tellForm);
+  tellForm = setTimeout(async () => { const r = await api("search", { do: "rules", rows: now, all: !any, send: D.send }).catch(() => ({})); if (r.ok && Q) { Q.rows = now; Q.all = !any; Q.send = D.send; } }, 350);
+  if (F && !form) { await ask("filter", { id: F, rows: texts(rules), all: !anyRule }); tick(true); }
+}
 async function sortBy(a, b) { await ask("sort", { id: F, keys: [a, b].filter(Boolean).map((k) => { const [c, d] = k.split(":"); return [+c, d === "1"]; }) }); tick(true); }
 async function readSearch(now) {
   if (!Q || !F && (now || ++beat % 4 === 0)) {
     const q = await api("search", { do: "home" });
-    if (q.ok) { if (!Q) { D.send = q.send; rules = q.rows.map(ruleOf); anyRule = !q.all; } Q = q; }
+    if (q.ok) {
+      const new_ = !Q || String(q.rows) !== String(Q.rows) || q.all !== Q.all || q.send !== Q.send;      // also when they were changed on the Mac meanwhile
+      if (new_ && !F && !D.home && panel !== "filters") { D.send = q.send; rules = q.rows.map(ruleOf); anyRule = !q.all; }
+      Q = q;
+    }
   }
   if (F && (now || !R || R.busy || Date.now() - fresh < 9000 || R.wants?.length || R.rows.some((x) => x.added === "adding" || x.looking || x.making) || ++beat % 4 === 0)) {
     const id = F, t = await api("search", { do: "tab", id, limit: more });
     if (id !== F) return;
-    if (t.ok) { if (!R) { D.home ||= [rules, anyRule]; rules = t.filters.map(ruleOf); anyRule = !t.all; } R = t; const n = t.rows.reduce((n, x) => n + (x.pics?.length || 0), t.busy ? -1 : 0); if (n !== picsN) { picsN = n; fresh = Date.now(); } if (IN) feed(); } else if (t.gone) tab === "page" ? does.hereAgain() : does.findBack();
+    if (t.ok) { if (!R) { D.home ||= [rules, anyRule]; rules = t.filters.map(ruleOf); anyRule = !t.all; pairRules(); } R = t; const n = t.rows.reduce((n, x) => n + (x.pics?.length || 0), t.busy ? -1 : 0); if (n !== picsN) { picsN = n; fresh = Date.now(); } if (IN) feed(); } else if (t.gone) tab === "page" ? does.hereAgain() : does.findBack();
   }
 }
 
@@ -498,9 +558,9 @@ const version = (v) => v.choices.length > 1 ? choose("Version", "version", v.cho
 function sheet() {
   const head = (cls, b, foot = "") => `<section class="sheet ${cls}" data-key="look${open}" role="dialog" aria-modal="true" aria-label="Look-up"><header>${round("x", "Close", "back")}<b></b><div>${round("bin", "Remove This Look-Up", "look.close")}</div></header>${b}${foot}</section>`;
   if (!L) return head("", `<div class="body">${waiting("Loading…")}</div>`);
-  if (L.phase === "failed") return head("", `<div class="body"><div class="none">${svg("alert")}<h2>That Didn't Work</h2><p>${esc(L.message)}</p><p class="d">${esc(L.address)}</p><button class="main" data-act="look.again">Try Again</button></div></div>`);
+  if (L.phase === "failed") return head("", `<div class="body"><div class="none">${svg("alert")}<h2>That Didn't Work</h2><p>${esc(L.message)}</p><p class="d">${esc(L.address)}</p><button class="main" data-act="look.again">Try Again</button>${/^https?:/.test(L.address) ? "" : '<button class="plain" data-act="withDetails">Search With Details</button>'}</div></div>`);
   // it isn't clear which one is meant, or none of its pages would open: what there is, never one of them as if it had been found
-  if (L.phase === "which") return head("", `<div class="body"><h2 class="big-title">${esc(L.wanted)}</h2><section><div class="card"><p class="ink">${esc(L.message)}</p><div class="pack even"><button class="plain small" data-act="look.again">Search Again</button>${L.answer ? '<button class="plain small" data-act="look.answer">Answer Pages in Chrome</button>' : ""}</div>${L.answer ? `<p>${esc(L.answer)}</p>` : ""}</div></section>${liveBox()}${stepsBox()}</div>`);
+  if (L.phase === "which") return head("", `<div class="body"><h2 class="big-title">${esc(L.wanted)}</h2><section><div class="card"><p class="ink">${esc(L.message)}</p><div class="pack even"><button class="plain small" data-act="look.again">Search Again</button><button class="plain small" data-act="withDetails">Add Details</button>${L.answer ? '<button class="plain small" data-act="look.answer">Answer Pages in Chrome</button>' : ""}</div>${L.answer ? `<p>${esc(L.answer)}</p>` : ""}</div></section>${liveBox()}${stepsBox()}</div>`);
   if (L.phase !== "ready") return head("", `<div class="body"><h2 class="big-title">${esc(L.wanted || "Looking for the Video")}</h2><p class="d">${esc(L.wanted ? "" : L.address)}</p><section><div class="card"><div class="notes" style="margin:0"><p>${SPIN}<span>${esc(L.message || "Searching…")}</span></p></div>${L.wanted ? '<button class="plain small" data-act="look.enough">Stop Here</button>' : ""}</div></section>${stepsBox()}${liveBox()}</div>`);
   const l = S.places, dest = l.some((p) => p.k === to) ? to : "downloads", v = L.all[0], k = reel(), P = k ? [...new Set([v.picture, ...(L.shots || [])])].filter((p) => /^(https?:|\/api\/)/.test(p) && !bad[p]) : [], wait = k && L.drawing;
   if (k) keepPlace(k, P);
@@ -526,7 +586,7 @@ function one(v) {
   ${P && P.show ? `<section data-key="studio"><div class="group"><div class="cell"><div>${esc(P.line)}</div></div>${P.facts.map(([k, t]) => `<div class="cell"><div>${esc(k)}</div><span class="v"><span>${esc(t)}</span></span></div>`).join("")}${P.answer ? `<div class="cell"><div><p>${esc(P.answer)}</p></div></div>` : ""}<button class="cell act" data-act="page" data-id="${esc(P.url)}">Open Studio Page</button><button class="cell act" data-act="look.studio" ${P.asking || !P.login ? "disabled" : ""}>${P.asking ? SPIN : ""}<div>${P.asking ? "Asking…" : "Get It With My Login"}</div></button></div></section>` : ""}
   ${liveBox()}
   <section data-key="again">${group([L.names.length && '<button class="cell act" data-act="which">Which One Is It?</button>', '<button class="cell act" data-act="look.search">Search the Web</button>', L.hasNames && `<button class="cell act" data-act="look.names">${L.studio ? "Search by Studio and Actors" : "Search by Actors"}</button>`])}${L.next ? `<p class="foot">${esc(L.next)}</p>` : ""}</section>
-  ${section("Details", group([...L.fields.map((f) => `<label class="cell" data-key="${esc(f.k)}"><div>${esc(f.k)}</div><input type="text" data-act="field" data-id="${esc(f.k)}" value="${esc(typing[f.k] ?? f.v)}" placeholder="${esc(f.hint || "None")}" aria-label="${esc(f.k)}">${ic("nope", "Remove " + f.k, "unfield", f.k)}</label>`), L.more.length && '<button class="cell act" data-act="addField">Add Detail</button>']), "", "Searches, the file's name and its labels go by what stands here.")}`;
+  ${section("Details", group([...L.fields.map((f) => `<label class="cell ${f.mine || typing[f.k] !== undefined ? "mine" : ""}" data-key="${esc(f.k)}"><div>${esc(f.k)}</div><input type="text" data-act="field" data-id="${esc(f.k)}" value="${esc(typing[f.k] ?? f.v)}" placeholder="${esc(f.hint || "None")}" aria-label="${esc(f.k)}">${ic("nope", "Remove " + f.k, "unfield", f.k)}</label>`), L.more.length && '<button class="cell act" data-act="addField">Add Detail</button>', '<button class="cell act" data-act="anew">Search Again With These Details</button>']), "", "Searches, the file's name and its labels go by what stands here. Searching again starts a new search, and this one stays in your list. What you changed yourself counts as certain in it.")}`;
 }
 function stepsBox() {
   if (!L.steps.length) return "";
@@ -642,12 +702,17 @@ const does = {
     go(() => { tab = id; if (id === "history") H = null; draw(); scrollTo(0, SC[place_()] || 0); }, "tab"); tick(true);
   },
   panel(id) { menu = null; go(() => { panel = id; draw(); $(".sheet.last")?.scrollTo(0, 0); }, "rise"); if (id === "sites" || id === "filters") tick(true); },
-  panelEnd() { go(() => { panel = null; draw(); }, "fall"); },
+  panelEnd() { document.activeElement?.blur(); go(() => { panel = null; draw(); }, "fall"); },
   wipe(a) { if (a === "nasFind") nasFind = ""; if (a === "pastFind") pastFind = ""; if (a === "filter") filter = ""; draw(); const e = $(`input[data-act="${a}"]`); if (e) { e.value = ""; e.focus(); } },
   views(k) { show(pick("", [viewPart(k), ...(k === "tor" ? [LINE, "<h3>Sort By</h3>", ...Object.entries(ORDER).map(([o, v]) => [v[0], "sortTor", o, { on: LK.tor.sort === o }])] : [])])); },
   way(id) { const [k, w] = id.split(":"); if (LK[k].way === w) return; glide(() => { LK[k].way = w; keepLooks(); if (menu) menu = pick("", [viewPart(k)]); draw(); if (menu) menu = null; }); setTimeout(() => { if (!menu) draw(); }, 420); },
   sortTor(o) { glide(() => { menu = null; LK.tor.sort = o; keepLooks(); draw(); }); },
   scope(s) { scope = s; keep("scope", s); draw(); tick(true); },
+  unknow(k) { delete know.v[k]; draw(); const e = $(`[data-act=know][data-id="${CSS.escape(k)}"]`); if (e) { e.value = ""; e.focus(); } },
+  knowMore() { show(pick("Add a detail", MORE.filter(([k]) => !know.more.includes(k)).map(([k]) => [k, "knowNew", k]))); },
+  knowNew(k) { menu = null; know.more.push(k); draw(); $(`[data-act=know][data-id="${CSS.escape(k)}"]`)?.focus(); },
+  clearLooks() { const n = S.lookups.filter((w) => !w.busy).length; show(pick(`Clear ${n === 1 ? "the finished search" : `${n} finished searches`}? What was found is gone then.`, [["Clear", "web.clearLooks", "", icon("bin"), { bad: true }]])); },
+  postAgain() { const p = post; if (p) send_(p.body.text, p.body.known); }, postEnd() { post = null; draw(); },
   nasShow(k) { glide(() => { nasShow = k; draw(); }); }, pastShow(k) { glide(() => { pastShow = k; draw(); }); },
   // everything in a list at once
   webMenu() { const D = S.downloads; show(pick("", [S.canPause && ["Pause All", "web.pauseAll", "", icon("pause")], S.canResume && ["Resume All", "web.resumeAll", "", icon("play")], D.some((d) => d.phase === "done") && ["Clear Done", "web.clearFinished", "", icon("check")], (S.canPause || S.canResume || D.some((d) => d.phase === "done")) && LINE, ["Pages You Follow", "panel", "follows", icon("eye")]])); },
@@ -677,6 +742,7 @@ const does = {
   async closeFind(id) { glide(() => { Q.tabs = Q.tabs.filter((t) => t.id !== id); draw(); }); await ask("close", { id }); },
   async closeThis() { const id = F; menu = null; if (Q) Q.tabs = Q.tabs.filter((t) => t.id !== id); does.findBack(); await ask("close", { id }); },
   async findStop() { menu = null; draw(); await ask("stop", { id: F }); tick(true); },
+  async showAll() { rules = []; anyRule = false; if (D.home) D.tied = []; draw(); await ask("clear", { id: F }); tick(true); },
   async findRetry() { await ask("retry", { id: F }); tick(true); },
   async findAgain() { menu = null; draw(); await ask("again", { id: F, send: D.send }); tick(true); },
   moreFind() { more += 100; tick(true); },
@@ -736,6 +802,8 @@ const does = {
   others() { const l = otherOnes(), here = siteOf(L.address); show(pick(l.length ? l.every((v) => siteOf(v.page) === here) ? "Other videos on this page" : "Others that were found" : "", [...l.map((v) => [v.title, "swap", v.id, { sub: aboutIt(v) }]), l.length && L.canMore && LINE, L.canMore && ["Look for More on This Page", "look.more", "", icon("look")]])); },
   swap(v) { menu = null; act("look.swap", { id: open, video: v }); }, take(v) { act("look.take", { id: open, video: v }); },
   which() { show(pick("Which one is it?", L.names.map((n) => [n, "really", n]))); }, really(n) { menu = null; act("look.really", { id: open, text: n }); },
+  withDetails() { const t = L.wanted || L.typed || L.address; go(() => { open = null; L = null; tab = "search"; scope = "web"; D.text = t; know.on = true; draw(); scrollTo(0, 0); }, "fall"); $("[data-act=know]")?.focus(); },
+  async anew() { await flush(); const id = open; if (await act("look.anew", { id }, "Searching again. This one stays in your list")) does.back(); },
   addField() { show(pick("Add a detail", L.more.map((k) => [k, "newField", k]))); }, newField(k) { menu = null; act("look.field", { id: open, field: k, text: "" }); }, unfield(k) { delete typing[k]; act("look.unfield", { id: open, field: k }); },
   all(on) { const l = L.all.filter((v) => fits(v.title + " " + v.by, filter)).map((v) => v.id); L.chosen = on ? [...new Set([...L.chosen, ...l])] : L.chosen.filter((x) => !l.includes(x)); draw(); act("look.choose", { id: open, videos: l, on: !!on }); },
   async get() { const id = open, dest = S.places.some((p) => p.k === to) ? to : "downloads"; await flush(); if (await act("look.download", { id, to: dest, sound, part: pieceOf() }, "Downloading on your Mac")) go(() => { open = null; sound = false; draw(); }, "fall"); },
@@ -760,6 +828,15 @@ let pendingField = null;
 function piecesOf(l) { const [a, b] = l?.part || []; if (a || b) piece = { on: true, from: a ? clock(a) : "", to: b ? clock(b) : "" }; }
 async function flush() { if (pendingField) { const [k, v] = pendingField; pendingField = null; await act("look.field", { id: open, field: k, text: v }); } }
 
+// To the Mac with it. Until it has it, it stands in the list as being sent, and if the Mac can't be reached it stays there to be tried again
+async function send_(text, known = {}) {
+  const mine = post = { n: ME + "-" + Date.now(), text: text || Object.values(known).join(", "), body: { text, known }, bad: false };
+  draw();
+  const r = await api("do", { do: "web.open", asked: mine.n, ...mine.body }).catch(() => null);
+  if (!r) { if (post === mine) post.bad = true; return draw(); }
+  if (!r.ok) { if (post === mine) post = null; say(r.why || "That didn't work"); }
+  await tick(true); if (post === mine) setTimeout(() => { if (post === mine) { post = null; draw(); } }, 2500);      // the list has it by then
+}
 const SAID = { "tor.nas": "On its way to the NAS", "tor.tonas": "On its way to the NAS", "tor.stills": "Your Mac is getting stills", "tor.lookup": "Your Mac is looking for its page", "job.remove": "Removed", "item.remove": "Removed from the list", "history.again": "Added to Downloads", "follow.get": "Getting them", "follow.remove": "You don't follow it any more", "follow.all": "Looking at all of them", "item.download": "Added to Downloads" };
 async function run(a, id) {
   if (does[a]) return does[a](id);
@@ -834,7 +911,7 @@ document.addEventListener("submit", async (e) => {
   if (a === "pair") return pairWith(text);
   if (a === "followAt" && text) { menu = null; draw(); if (await act("follow.add", { text }, "You follow this page now")) tick(true); return; }
   if (a === "folderName" && text) { menu = null; return browse(W.r.at, text); }
-  if (!text) return box.focus();
+  if (!text && !(a === "find" && scope === "web" && !ONLY && Object.keys(facts()).length)) return box.focus();
   if (a === "name") { menu = null; draw(); return act("item.name", { id, text }, "Trying that name"); }
   // a magnet link or a torrent file goes to Sharewright, whichever field it was put in
   const isTorrent = /^magnet:/i.test(text) || /^https?:\S+\.torrent(\?\S*)?$/i.test(text), isLink = /^https?:\/\/\S+/i.test(text);
@@ -843,13 +920,14 @@ document.addEventListener("submit", async (e) => {
     if (r.ok) { if (a !== "port") { box.value = D.text = ""; menu = null; say("Added to Sharewright"); } } else say(r.why || "That didn't work");
     draw(); return tick(true);
   }
-  if (a === "find" && (isLink || scope === "web" && !ONLY) || a === "add") { box.blur(); if (await act("web.open", { text })) { box.value = ""; if (a === "find") D.text = ""; } return; }
+  if (a === "find" && (isLink || scope === "web" && !ONLY) || a === "add") { document.activeElement?.blur(); box.value = ""; const f = a === "find" ? facts() : {}; if (a === "find") { D.text = ""; know.v = {}; know.more = []; } return send_(text, f); }
   if (a === "find") { box.blur(); if (!Q) return; const r = await ask("start", { text, category: D.category, sites: D.sites || [], rows: texts(rules), all: !anyRule, send: D.send }); if (r.ok) does.openFind(r.id); }
 });
 document.addEventListener("input", (e) => {
   const b = e.target, a = b.dataset?.act;
   if (a === "filter") { filter = b.value; draw(); } if (a === "nasFind") { nasFind = b.value; draw(); } if (a === "pastFind") { pastFind = b.value; draw(); }
   if (a === "findText") D.text = b.value;
+  if (a === "know") { const had = !!know.v[b.dataset.id]; know.v[b.dataset.id] = b.value; if (had !== !!b.value) draw(); }
   if (a === "ruleV") { const x = rules.find((x) => x.n === +b.dataset.id); if (x) x.v = kind(x) === "number" || inDays(x) && kind(x) === "date" ? b.value.replace(",", ".").replace(/[^0-9.]/g, "") : b.value; }
   if (b.type === "range") b.style.setProperty("--p", 100 * (b.value - b.min) / Math.max(1, b.max - b.min) + "%");
   if (a === "wide") { const l = LK[b.dataset.id]; l[l.way === "grid" ? "grid" : "list"] = +b.value; keepLooks(); draw(); }
@@ -870,7 +948,8 @@ document.addEventListener("change", (e) => {
     if (a === "ruleU") x.u = +b.value;
     draw(); sendRules();
   }
-  if (a === "category") { D.category = b.value; draw(); } if (a === "send") D.send = b.checked;
+  if (a === "category") { D.category = b.value; draw(); } if (a === "send") { D.send = b.checked; sendRules(true); }
+  if (a === "knowOn") { know.on = b.checked; draw(); if (know.on) $("[data-act=know]")?.focus(); }
   if (a === "site") { const on = new Set(sitesOn()); b.checked ? on.add(b.dataset.id) : on.delete(b.dataset.id); D.sites = on.size ? [...on] : null; draw(); }
   if (a === "names") ask("names", { id: F, on: b.checked }).then(() => tick(true));
   if (a === "value") { const c = R.columns.find((c) => c.id === +b.dataset.id), v = c.values.find((v) => v[0] === b.dataset.v); v[2] = b.checked; draw(); ask("values", { id: F, column: c.id, values: c.values.filter((v) => v[2]).map((v) => v[0]) }).then(() => tick(true)); }
@@ -935,7 +1014,22 @@ async function pairWith(code) {
 
 // ---- Asking the Mac what's new, again and again while this is on screen
 
-let going = false, again = false, timer, build = "";
+// Where you are, for an hour: a phone puts pages away when it needs the room, and the page starts anew when the app was updated
+function keepHere() { if (!IN) try { sessionStorage.setItem("here", JSON.stringify({ t: Date.now(), tab, scope, text: D.text, know, F: tab === "search" ? F : null, open, y: scrollY })); } catch {} }
+function comeBack() {
+  if (IN) return;
+  try {
+    const p = JSON.parse(sessionStorage.getItem("here") || "null");
+    if (!p || Date.now() - p.t > 36e5 || !["downloads", "nas", "torrents", "history", "search"].includes(p.tab) || ONLY && !["torrents", "search"].includes(p.tab)) return;
+    tab = p.tab; D.text = p.text || ""; if (p.know?.v) know = p.know; if (p.F) F = p.F; if (!ONLY) { open = p.open || null; scope = p.scope || scope; }
+    setTimeout(() => scrollTo(0, p.y || 0), 900);
+  } catch {}
+}
+let going = false, again = false, timer, build = "", renewing = 0;
+function renewed() {                      // the app was updated: so is this page. It waits while you're typing or something is on its way, and isn't stuck when that doesn't work
+  if ($("input:focus, textarea:focus") || post || Date.now() - renewing < 20000) return false;
+  renewing = Date.now(); keepHere(); location.reload(); return true;
+}
 async function tick(now) {
   clearTimeout(timer);
   if (going) { again ||= now; return; }
@@ -944,7 +1038,7 @@ async function tick(now) {
     try {
       if (!ONLY) {
         const r = await api("state?h=" + (S ? hash : ""));
-        if (r.d) { S = r.d; hash = r.h; for (const i of S.items) if (arrived(i)) came[i.id] ||= Date.now(); if (build && S.build !== build && !$("input:focus")) return location.reload(); build ||= S.build; }      // the app was updated: so is this page
+        if (r.d) { S = r.d; hash = r.h; for (const i of S.items) if (arrived(i)) came[i.id] ||= Date.now(); build ||= S.build; if (S.build !== build) renewed(); }
       }
       if (open && paired) {
         const id = open, l = await api(`lookup?id=${id}&h=${L ? lookHash : ""}`);
@@ -962,6 +1056,12 @@ async function tick(now) {
   }
   timer = setTimeout(() => tick(), again ? (again = false, 60) : V?.sample?.state === "loading" ? 700 : open ? 1000 : lost ? 3000 : 1600);
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(true); });
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) return keepHere();
+  wire.abort(); wire = new AbortController();      // what was on its way when the phone went to sleep doesn't come any more
+  tick(true);
+});
+addEventListener("pagehide", keepHere); addEventListener("pageshow", (e) => { if (e.persisted) tick(true); });
+comeBack();
 const code = location.hash.slice(1);
 if (/^\d{6}$/.test(code)) { history.replaceState(null, "", "/"); pairWith(code); } else { draw(); tick(true); }
