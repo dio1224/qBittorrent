@@ -54,7 +54,6 @@
 #include "gui/shell/shellstyle.h"
 #include "gui/shell/symbols.h"
 #include "gui/uithememanager.h"
-#include "filetree.h"
 #include "picturerow.h"
 #include "pictureswipe.h"
 #include "sampleview.h"
@@ -70,12 +69,6 @@ namespace
         const QString rest = u"%1:%2"_s.arg(((all / 60) % 60), ((all >= 3600) ? 2 : 1), 10, u'0').arg((all % 60), 2, 10, u'0');
         return (all >= 3600) ? (QString::number(all / 3600) + u':' + rest) : rest;
     }
-
-    // Release names have no spaces: they may break after a dot
-    QString breakable(QString text)
-    {
-        return text.replace(u'.', u".\u200B"_s).replace(u'_', u"_\u200B"_s);
-    }
 }
 
 // A small drawn button that only shows its edge when the mouse is on it
@@ -84,7 +77,6 @@ class GlyphButton final : public QAbstractButton
 public:
     enum class Glyph
     {
-        Close,
         Play,
         Pause,
         Sound
@@ -119,9 +111,9 @@ protected:
             painter.setBrush(isDown() ? Shell::faded(ink, 0.18) : Shell::fill(palette()));
             painter.drawEllipse(rect().adjusted(1, 1, -1, -1));
         }
-        const QString symbol = (m_glyph == Glyph::Close) ? u"xmark"_s : (m_glyph == Glyph::Play) ? u"play.fill"_s : (m_glyph == Glyph::Pause) ? u"pause.fill"_s
+        const QString symbol = (m_glyph == Glyph::Play) ? u"play.fill"_s : (m_glyph == Glyph::Pause) ? u"pause.fill"_s
             : isChecked() ? u"speaker.slash.fill"_s : u"speaker.wave.2.fill"_s;
-        Symbols::paint(&painter, rect(), symbol, ((m_glyph == Glyph::Close) ? 12 : 14), ((m_glyph == Glyph::Close) ? Shell::quiet(palette()) : ink), 600);
+        Symbols::paint(&painter, rect(), symbol, 14, ink, 600);
     }
 
 private:
@@ -132,9 +124,10 @@ private:
 class PictureStage final : public QWidget
 {
 public:
-    explicit PictureStage(PicturePane *pane)
+    PictureStage(PicturePane *pane, const bool isDark)
         : QWidget(pane)
         , m_pane {pane}
+        , m_isDark {isDark}
         , m_view {SampleView::create(this)}
         , m_swipe {new PictureSwipe(this)}
     {
@@ -142,9 +135,8 @@ public:
         connect(m_swipe, &PictureSwipe::moved, this, qOverload<>(&QWidget::update));
         connect(m_swipe, &PictureSwipe::settled, this, [this](const QString &, const int index) { m_pane->setCurrent(index); });
         setMouseTracking(true);
-        QSizePolicy policy {QSizePolicy::Expanding, QSizePolicy::Fixed};
-        policy.setHeightForWidth(true);
-        setSizePolicy(policy);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        setMinimumSize(160, 90);
         connect(Pictures::instance(), &Pictures::bigReady, this, [this](const QString &small)
         {
             if (small == m_picture.small)
@@ -159,26 +151,7 @@ public:
 
     SampleView *view() const { return m_view; }
 
-    void setFilling(const bool filling)
-    {
-        m_isFilling = filling;
-        QSizePolicy policy {QSizePolicy::Expanding, (filling ? QSizePolicy::Expanding : QSizePolicy::Fixed)};
-        policy.setHeightForWidth(!filling);
-        setSizePolicy(policy);
-        updateGeometry();
-    }
-
-    bool hasHeightForWidth() const override { return !m_isFilling; }
-    int heightForWidth(const int width) const override { return std::clamp(static_cast<int>(width * m_shape), 60, 1400); }
-    QSize sizeHint() const override { return {360, heightForWidth(360)}; }
-
-    void setShape(const double shape)
-    {
-        if (std::abs(shape - m_shape) < 0.01)
-            return;
-        m_shape = shape;
-        updateGeometry();
-    }
+    QSize sizeHint() const override { return {640, 360}; }
 
     void setPicture(const QList<Picture> &pictures, const int index, const PictureRow::Kind kind)
     {
@@ -228,9 +201,10 @@ protected:
     {
         QPainter painter {this};
         painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
-        const QColor ink = palette().color(QPalette::WindowText);
-        QColor back = ink;
-        back.setAlphaF(0.06f);
+        const QColor ink = m_isDark ? QColor(245, 245, 247) : palette().color(QPalette::WindowText);
+        QColor back = m_isDark ? QColor(10, 10, 12) : ink;
+        if (!m_isDark)
+            back.setAlphaF(0.06f);
         QPainterPath frame;
         frame.addRoundedRect(QRectF(rect()), 9, 9);
         painter.fillPath(frame, back);
@@ -405,12 +379,11 @@ private:
     QPixmap m_big;
     QString m_text;
     PictureRow::Kind m_kind = PictureRow::Kind::Other;
-    double m_shape = 0.5625;
     int m_index = 0;
     int m_count = 0;
     int m_hover = 0;
     int m_turn = 0;
-    bool m_isFilling = false;
+    bool m_isDark = false;          // like a screen in a dark room
 };
 
 // All of them, small. The one that's open stays in the middle
@@ -507,12 +480,12 @@ private:
     int m_wheel = 0;
 };
 
-PicturePane::PicturePane(QWidget *parent)
+PicturePane::PicturePane(const Place place, QWidget *parent)
     : QFrame(parent)
-    , m_closeButton {new GlyphButton(GlyphButton::Glyph::Close, this)}
+    , m_place {place}
     , m_title {new QLabel(this)}
     , m_detail {new QLabel(this)}
-    , m_stage {new PictureStage(this)}
+    , m_stage {new PictureStage(this, (place == Place::Window))}
     , m_strip {new PictureStrip(this)}
     , m_playBar {new QWidget(this)}
     , m_playButton {new GlyphButton(GlyphButton::Glyph::Play, m_playBar)}
@@ -523,26 +496,18 @@ PicturePane::PicturePane(QWidget *parent)
     , m_sampleButton {new Pill(tr("Play a Sample"), u"play.fill"_s, this)}
     , m_downloadButton {new Pill(tr("Download"), u"arrow.down"_s, this)}
     , m_moreButton {new Pill({}, u"ellipsis"_s, this)}
-    , m_tree {new FileTree(this)}
     , m_timer {new QTimer(this)}
 {
-    setMinimumWidth(260);
     setFocusPolicy(Qt::StrongFocus);
     setContextMenuPolicy(Qt::PreventContextMenu);
 
     QFont bold = font();
     bold.setWeight(QFont::DemiBold);
     m_title->setFont(bold);
-    m_title->setWordWrap(true);
-    m_title->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Minimum);
-    m_title->setMaximumHeight(fontMetrics().height() * 4);
-    m_detail->setWordWrap(true);
-    m_detail->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Minimum);
+    m_title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    m_title->setVisible(place == Place::Gallery);
+    m_detail->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     m_detail->setForegroundRole(QPalette::PlaceholderText);
-
-    m_closeButton->setToolTip(tr("Close"));
-    connect(m_closeButton, &QAbstractButton::clicked, this, &PicturePane::closeRequested);
 
     m_muteButton->setCheckable(true);
     m_muteButton->setToolTip(tr("Sound"));
@@ -556,7 +521,8 @@ PicturePane::PicturePane(QWidget *parent)
     bar->addWidget(m_time);
     bar->addWidget(m_muteButton);
     m_playBar->hide();
-    m_files->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    m_files->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_files->setMinimumContentsLength(18);
     m_files->hide();
 
     m_moreButton->setToolTip(tr("More"));
@@ -578,7 +544,25 @@ PicturePane::PicturePane(QWidget *parent)
                 menu->addAction(tr("Open This Picture"), this, [file] { QDesktopServices::openUrl(QUrl::fromLocalFile(file.data())); });
         }
     });
-    arrange();
+
+    auto *words = new QVBoxLayout;
+    words->setSpacing(1);
+    words->addWidget(m_title);
+    words->addWidget(m_detail);
+    auto *row = new QHBoxLayout;
+    row->setSpacing(8);
+    row->addLayout(words, 1);
+    row->addWidget(m_files);
+    row->addWidget(m_sampleButton);
+    row->addWidget(m_downloadButton);
+    row->addWidget(m_moreButton);
+    auto *all = new QVBoxLayout(this);
+    all->setContentsMargins(16, 14, 16, 10);
+    all->setSpacing(8);
+    all->addWidget(m_stage, 1);
+    all->addWidget(m_playBar);
+    all->addWidget(m_strip);
+    all->addLayout(row);
 
     connect(m_sampleButton, &QAbstractButton::clicked, this, [this]
     {
@@ -612,78 +596,12 @@ PicturePane::PicturePane(QWidget *parent)
         updateSample();
     });
     connect(m_timer, &QTimer::timeout, this, &PicturePane::updateSample);
-    connect(m_tree, &FileTree::askRequested, this, &PicturePane::filesRequested);
-    connect(m_tree, &FileTree::playRequested, this, &PicturePane::fileRequested);
-    m_tree->hide();
     updateButtons();
 }
 
 PicturePane::~PicturePane()
 {
     delete m_sample.data();
-}
-
-void PicturePane::setLarge(const bool large)
-{
-    if (large == m_isLarge)
-        return;
-    m_isLarge = large;
-    arrange();
-}
-
-void PicturePane::arrange()
-{
-    // the widgets stay, only their places change
-    delete layout();
-    m_closeButton->setVisible(!m_isLarge);
-    m_stage->setFilling(m_isLarge);
-    auto *head = new QHBoxLayout;
-    head->addWidget(m_title, 1);
-    if (!m_isLarge)
-        head->addWidget(m_closeButton, 0, Qt::AlignTop);
-    auto *buttons = new QHBoxLayout;
-    buttons->addWidget(m_sampleButton);
-    buttons->addWidget(m_downloadButton);
-    buttons->addStretch();
-    buttons->addWidget(m_moreButton);
-
-    if (!m_isLarge)
-    {
-        auto *all = new QVBoxLayout(this);
-        all->setContentsMargins(12, 10, 12, 12);
-        all->setSpacing(8);
-        all->addLayout(head);
-        all->addWidget(m_detail);
-        all->addWidget(m_stage);
-        all->addWidget(m_playBar);
-        all->addWidget(m_files);
-        all->addWidget(m_strip);
-        all->addLayout(buttons);
-        all->addWidget(m_tree, 1);
-        all->addStretch(0);
-        return;
-    }
-
-    auto *side = new QVBoxLayout;
-    side->setSpacing(8);
-    side->addLayout(head);
-    side->addWidget(m_detail);
-    side->addWidget(m_files);
-    side->addSpacing(6);
-    side->addLayout(buttons);
-    side->addWidget(m_tree, 1);
-    side->addStretch(0);
-    side->addStrut(290);
-    auto *main = new QVBoxLayout;
-    main->setSpacing(8);
-    main->addWidget(m_stage, 1);
-    main->addWidget(m_playBar);
-    main->addWidget(m_strip);
-    auto *all = new QHBoxLayout(this);
-    all->setContentsMargins(16, 14, 16, 10);
-    all->setSpacing(18);
-    all->addLayout(main, 1);
-    all->addLayout(side);
 }
 
 QString PicturePane::key() const
@@ -694,6 +612,11 @@ QString PicturePane::key() const
 int PicturePane::current() const
 {
     return m_current;
+}
+
+bool PicturePane::isArtwork() const
+{
+    return m_subject.isArtwork;
 }
 
 bool PicturePane::isSampling() const
@@ -711,17 +634,29 @@ void PicturePane::show(const Subject &subject)
     }
     m_subject = subject;
     m_current = std::clamp(m_current, 0, std::max(0, (static_cast<int>(subject.pictures.size()) - 1)));
-    m_title->setText(breakable(subject.title));
     m_title->setToolTip(subject.title);
-    m_detail->setText(subject.detail);
-    m_detail->setVisible(!subject.detail.isEmpty());
+    updateWords();
     updatePicture();
     updateButtons();
-    if (subject.hasFiles)
-        m_tree->show(subject.key, subject.filesState, subject.filesNote, subject.files);
-    else
-        m_tree->hide();
     QFrame::show();
+}
+
+// On one line each, as far as there's room
+void PicturePane::updateWords()
+{
+    for (const auto &[label, text] : {std::pair(m_title, m_subject.title), std::pair(m_detail, m_subject.detail)})
+    {
+        label->setText(label->fontMetrics().elidedText(text, Qt::ElideRight, std::max(40, label->width())));
+        label->setAccessibleName(text);
+    }
+    m_detail->setVisible(!m_subject.detail.isEmpty());
+}
+
+void PicturePane::resizeEvent(QResizeEvent *event)
+{
+    QFrame::resizeEvent(event);
+    // the labels have their new width when the layout is through
+    QMetaObject::invokeMethod(this, &PicturePane::updateWords, Qt::QueuedConnection);
 }
 
 void PicturePane::setCurrent(const int index)
@@ -753,7 +688,6 @@ void PicturePane::updatePicture()
 {
     const QList<Picture> &pictures = m_subject.pictures;
     const PictureRow::Kind kind = m_subject.isMusic ? PictureRow::Kind::Music : PictureRow::kindOf(m_subject.title);
-    m_stage->setShape(m_subject.isMusic ? 1.0 : 0.5625);
     m_stage->setPicture(pictures, m_current, kind);
     m_strip->setPictures(pictures, m_current);
     if (!m_sample)
@@ -925,10 +859,14 @@ bool PicturePane::handleKey(const QKeyEvent *event)
         step(1);
         return true;
     case Qt::Key_Space:
-        togglePlaying();
+        // a picture that was opened with it goes with it, like in the Finder
+        if ((m_place == Place::Window) && !m_sample)
+            emit closeRequested();
+        else
+            togglePlaying();
         return true;
     case Qt::Key_Escape:
-        if (m_sample)
+        if (m_sample && (m_place == Place::Gallery))
             stopSample();
         else
             emit closeRequested();

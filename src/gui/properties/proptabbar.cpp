@@ -85,8 +85,7 @@ PropTabBar::PropTabBar(QWidget *parent)
     addStretch();
     addWidget(m_button);
     connect(m_bar, &SegmentedBar::clicked, this, [this](const int index) { setCurrentIndex(tabs()[index].tab); });
-    // away with it, and back to what was there
-    connect(m_button, &QAbstractButton::clicked, this, [this] { setCurrentIndex((m_currentIndex >= 0) ? -1 : m_lastIndex); });
+    connect(m_button, &QAbstractButton::clicked, this, &PropTabBar::toggle);
     for (const Tab &tab : tabs())
     {
         auto *shortcut = new QShortcut(tab.key, m_bar);
@@ -98,6 +97,11 @@ PropTabBar::~PropTabBar()
 {
     delete m_bar;
     delete m_button;
+}
+
+void PropTabBar::toggle()
+{
+    setCurrentIndex((m_currentIndex >= 0) ? -1 : m_lastIndex);
 }
 
 int PropTabBar::currentIndex() const

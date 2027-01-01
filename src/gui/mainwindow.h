@@ -119,7 +119,9 @@ private slots:
     void saveSettings() const;
     void loadSettings();
     void saveSplitterSettings() const;
-    void createPictureViewer();
+    void createPictureActions();
+    void createDetailsAction();
+    void updateDetailsAction();
     void updateViewBar();
     void tabChanged(int newTab);
     bool defineUILockPassword();
@@ -238,6 +240,7 @@ private:
     // GUI related
     ViewBar *m_viewBar = nullptr;
     QAction *m_viewBarAction = nullptr;
+    QAction *m_detailsAction = nullptr;
     WindowShell *m_shell = nullptr;
     QPointer<QTabWidget> m_tabs;
     QPointer<StatusBar> m_statusBar;

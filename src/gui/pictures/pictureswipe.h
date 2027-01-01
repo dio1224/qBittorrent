@@ -58,6 +58,8 @@ public:
     double position() const;            // of the one that's moving: 2.3 is a little past the third picture
     QString key() const;                // the one that was moved last, until the mouse leaves it
     void leave();
+    void turn(const On &on, int index);     // by itself, to one beside it
+    void stop();
 
     // True when it's theirs, and nothing else should happen
     bool wheel(const QWheelEvent *event, const On &on);

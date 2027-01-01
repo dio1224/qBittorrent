@@ -255,9 +255,17 @@ bool PictureList::eventFilter(QObject *watched, QEvent *event)
         }
         break;
     case QEvent::MouseButtonDblClick:
-        // two clicks on a picture aren't "download this"
-        if (pictureUnder(static_cast<QMouseEvent *>(event)->position().toPoint(), box).isValid())
+        // two clicks on a picture aren't "download this", they're "let me see"
+        if (const QModelIndex index = pictureUnder(static_cast<QMouseEvent *>(event)->position().toPoint(), box); index.isValid())
+        {
+            m_isPressed = false;
+            QMetaObject::invokeMethod(this, [this, index = QPersistentModelIndex(index), picture = shownOf(index, m_source(index))]
+            {
+                if (index.isValid())
+                    emit enlarged(index, picture);
+            }, Qt::QueuedConnection);
             return true;
+        }
         break;
     case QEvent::MouseButtonRelease:
         if (m_swipe->release())

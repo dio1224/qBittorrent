@@ -78,6 +78,7 @@
 #include <QTextEdit>
 #include <QTimer>
 #include <QToolTip>
+#include <QTreeView>
 #include <QWheelEvent>
 #include <QWidget>
 
@@ -766,6 +767,12 @@ QJsonObject TestHook::perform(const QJsonObject &step)
         }
         return {{u"ok"_s, true}, {u"list"_s, list}, {u"movable"_s, static_cast<bool>(window.movable)}, {u"byBackground"_s, static_cast<bool>(window.movableByWindowBackground)}};
     }
+    if (what == u"held")
+    {
+        // the keys that count as held down right now, and the ones that are
+        return {{u"ok"_s, true}, {u"known"_s, static_cast<int>(QGuiApplication::keyboardModifiers())}, {u"real"_s, static_cast<int>(QGuiApplication::queryKeyboardModifiers())}
+            , {u"system"_s, static_cast<double>(NSEvent.modifierFlags)}};
+    }
     if (what == u"menus")
     {
         // the system's own menus, as outside of the tests
@@ -818,11 +825,13 @@ QJsonObject TestHook::perform(const QJsonObject &step)
         pointer = [window convertPointToScreen:point];
         isPointing = true;
         const bool isRight = step[u"right"_s].toBool();
+        static NSPoint place;           // blocks and the function below both use it
+        place = point;
         const auto send = [&](const NSEventType type)
         {
-            held = (type == NSEventTypeLeftMouseDown) ? 1 : (type == NSEventTypeRightMouseDown) ? 2 : 0;
-            [NSApp postEvent:[NSEvent mouseEventWithType:type location:point modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
-                eventNumber:0 clickCount:1 pressure:((type == NSEventTypeLeftMouseDown) ? 1 : 0)] atStart:NO];
+            held = ((type == NSEventTypeLeftMouseDown) || (type == NSEventTypeLeftMouseDragged)) ? 1 : (type == NSEventTypeRightMouseDown) ? 2 : 0;
+            [NSApp postEvent:[NSEvent mouseEventWithType:type location:place modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
+                eventNumber:0 clickCount:1 pressure:(((type == NSEventTypeLeftMouseDown) || (type == NSEventTypeLeftMouseDragged)) ? 1 : 0)] atStart:NO];
         };
         // a menu of the system's own runs by itself until it's closed, so everything that follows has to come from a timer that runs meanwhile.
         // Nobody has to see it either
@@ -841,7 +850,11 @@ QJsonObject TestHook::perform(const QJsonObject &step)
             [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
             return timer;
         };
-        const double hold = step[u"hold"_s].toInt(90) / 1000.0;
+        // with "to" it's dragged there, in small steps, as a hand does it
+        const bool isDrag = step.contains(u"to"_s);
+        const int parts = step[u"parts"_s].toInt(30);
+        const double pause = step[u"pause"_s].toDouble(16) / 1000.0;
+        const double hold = isDrag ? (0.06 + (parts * pause) + 0.05) : (step[u"hold"_s].toInt(90) / 1000.0);
         const double after = step[u"after"_s].toInt(400) / 1000.0;
         NSTimer *cover = at_(0.004, true, ^(NSTimer *)
         {
@@ -852,6 +865,23 @@ QJsonObject TestHook::perform(const QJsonObject &step)
             }
         });
         send(isRight ? NSEventTypeRightMouseDown : NSEventTypeLeftMouseDown);
+        if (isDrag)
+        {
+            const QPoint far = widget->mapTo(widget->window(), QPoint(step[u"to"_s].toArray()[0].toInt(), step[u"to"_s].toArray()[1].toInt()));
+            const NSPoint end = NSMakePoint(far.x(), (NSHeight(window.contentView.frame) - far.y()));
+            for (int i = 1; i <= parts; ++i)
+            {
+                const double part = static_cast<double>(i) / parts;
+                at_((0.06 + (i * pause)), false, ^(NSTimer *)
+                {
+                    place = NSMakePoint((point.x + ((end.x - point.x) * part)), (point.y + ((end.y - point.y) * part)));
+                    pointer = [window convertPointToScreen:place];
+                    send(NSEventTypeLeftMouseDragged);
+                    if (i == parts)
+                        witness->note(u"dragged there"_s);
+                });
+            }
+        }
         if (!step[u"noup"_s].toBool())
             at_(hold, false, ^(NSTimer *) { witness->note(u"let go"_s); send(isRight ? NSEventTypeRightMouseUp : NSEventTypeLeftMouseUp); });
         else        // let go as well, but nobody tells the app
@@ -992,7 +1022,11 @@ QJsonObject TestHook::perform(const QJsonObject &step)
         auto *view = qobject_cast<QAbstractItemView *>(widget);
         if (!view)
             return no(u"no list"_s);
-        view->setCurrentIndex(view->model()->index(step[u"row"_s].toInt(), 0));
+        // in a column that's there to be seen, or the list doesn't scroll to it
+        int column = 0;
+        for (const auto *tree = qobject_cast<const QTreeView *>(view); tree && tree->isColumnHidden(column) && ((column + 1) < tree->model()->columnCount());)
+            ++column;
+        view->setCurrentIndex(view->model()->index(step[u"row"_s].toInt(), column));
         return {{u"ok"_s, true}, {u"text"_s, view->currentIndex().data().toString()}};
     }
     if (what == u"scroll")

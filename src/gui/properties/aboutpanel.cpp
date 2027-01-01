@@ -37,10 +37,12 @@
 #include <QAbstractButton>
 #include <QAbstractScrollArea>
 #include <QApplication>
+#include <QClipboard>
 #include <QContextMenuEvent>
 #include <QDesktopServices>
 #include <QFontDatabase>
 #include <QFrame>
+#include <QGuiApplication>
 #include <QHelpEvent>
 #include <QImageReader>
 #include <QLabel>
@@ -60,8 +62,11 @@
 #include "base/bittorrent/session.h"
 #include "base/bittorrent/torrent.h"
 #include "base/global.h"
+#include "gui/pictures/artstage.h"
 #include "gui/pictures/pictures.h"
+#include "gui/pictures/sample.h"
 #include "gui/pictures/titles.h"
+#include "gui/shell/motion.h"
 #include "gui/tomediawright.h"
 #include "aboutchoice.h"
 
@@ -418,6 +423,11 @@ namespace
         return logo;
     }
 
+    bool canSample(const BitTorrent::Torrent *torrent)
+    {
+        return Sample::isPossible() && torrent->hasMetadata() && Pictures::hasMedia(torrent);
+    }
+
     QImage readImage(const QString &file)
     {
         QImageReader reader {file};
@@ -644,12 +654,30 @@ AboutPanel::AboutPanel(QWidget *parent)
     , m_groundTimer {new QTimer(this)}
     , m_factsView {new PanelScroller([this](QPainter &painter, const int width) { paintFacts(painter, width); }, this)}
     , m_partsView {new PanelScroller([this](QPainter &painter, const int width) { paintParts(painter, width); }, this)}
+    , m_stage {new ArtStage(this)}
     , m_playButton {new PanelButton(u"play.fill"_s, true, this)}
-    , m_folderButton {new PanelButton(u"folder"_s, false, this)}
+    , m_downloadButton {new PanelButton(u"arrow.down"_s, true, this)}
+    , m_sampleButton {new PanelButton(u"play.rectangle"_s, false, this)}
     , m_sendButton {new PanelButton(u"externaldrive.badge.plus"_s, false, this)}
+    , m_folderButton {new PanelButton(u"folder"_s, false, this)}
+    , m_moreButton {new PanelButton(u"ellipsis"_s, false, this)}
 {
     setMouseTracking(true);
     setMinimumHeight(120);
+    m_emptyText = tr("Select a Download to See What It Is");
+    m_stage->hide();
+    // a still is wide where a poster is high: everything beside it moves over
+    m_stage->setReshape([this](const std::function<void ()> &change)
+    {
+        Motion::crossFade(this, [this, change]
+        {
+            change();
+            arrange();
+        }, 220);
+    });
+    connect(m_stage, &ArtStage::reshaped, this, &AboutPanel::arrange);
+    connect(m_stage, &ArtStage::turned, this, [this] { emit pictureTurned(picture()); });
+    connect(m_stage, &ArtStage::pressed, this, [this] { emit pictureRequested(picture()); });
     m_factsView->viewport()->installEventFilter(this);
     m_partsView->viewport()->installEventFilter(this);
 
@@ -658,6 +686,19 @@ AboutPanel::AboutPanel(QWidget *parent)
     m_folderButton->setAccessibleName(tr("Show in Finder"));
     connect(m_playButton, &QAbstractButton::clicked, this, [this] { emit playRequested(m_id); });
     connect(m_folderButton, &QAbstractButton::clicked, this, [this] { emit folderRequested(m_id); });
+    m_downloadButton->setText(tr("Download"));
+    m_sampleButton->setText(tr("Play a Sample"));
+    m_moreButton->setToolTip(tr("More"));
+    m_moreButton->setAccessibleName(tr("More"));
+    connect(m_downloadButton, &QAbstractButton::clicked, this, &AboutPanel::downloadRequested);
+    connect(m_sampleButton, &QAbstractButton::clicked, this, &AboutPanel::sampleRequested);
+    connect(m_moreButton, &QAbstractButton::clicked, this, [this]
+    {
+        auto *menu = new QMenu(this);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        fillMore(menu);
+        menu->popup(m_moreButton->mapToGlobal(QPoint(0, (m_moreButton->height() + 5))));
+    });
     m_sendButton->setText(tr("Send to Mediawright"));
     m_sendButton->setToolTip(tr("Send to Mediawright"));
     if (ToMediawright *moves = ToMediawright::instance())
@@ -696,7 +737,7 @@ AboutPanel::AboutPanel(QWidget *parent)
         });
         connect(titles, &Titles::artReady, this, [this](const BitTorrent::TorrentID &id)
         {
-            if (id == m_id)
+            if (id == artID())
                 readPictures();
         });
     }
@@ -712,6 +753,9 @@ AboutPanel::AboutPanel(QWidget *parent)
     {
         if (std::ranges::any_of(m_facts, [&address](const AboutFacts::Fact &fact) { return fact.faces.contains(address); }))
             m_factsView->viewport()->update();
+        // behind a result there's its first picture
+        if (!m_result.key.isEmpty() && !m_result.pictures.isEmpty() && (m_result.pictures.first().small == address))
+            makeGround();
     });
     arrange();
 }
@@ -723,27 +767,84 @@ BitTorrent::Torrent *AboutPanel::torrent() const
     return m_id.isValid() ? BitTorrent::Session::instance()->getTorrent(m_id) : nullptr;
 }
 
+// A result has the artwork of the film it's a version of
+BitTorrent::TorrentID AboutPanel::artID() const
+{
+    return m_id.isValid() ? m_id : m_result.title;
+}
+
+bool AboutPanel::isThere() const
+{
+    return m_id.isValid() || !m_result.key.isEmpty();
+}
+
+QString AboutPanel::key() const
+{
+    return m_id.isValid() ? m_id.toString() : m_result.key;
+}
+
+QList<Picture> AboutPanel::pictures() const
+{
+    return !m_id.isValid() ? m_result.pictures : Pictures::instance()->isEnabled() ? Pictures::instance()->ofTorrent(m_id) : QList<Picture>();
+}
+
+int AboutPanel::picture() const
+{
+    const int picture = m_stage->picture();
+    return (picture < 0) ? -1 : (picture + m_firstPicture);
+}
+
+void AboutPanel::showPicture(const int picture)
+{
+    m_stage->setPicture(picture - m_firstPicture);
+}
+
+void AboutPanel::stepPicture(const int by)
+{
+    m_stage->step(by);
+}
+
+void AboutPanel::setEmptyText(const QString &text)
+{
+    m_emptyText = text;
+    update();
+}
+
+void AboutPanel::setResult(const Result &result)
+{
+    const bool isNew = (result.key != m_result.key);
+    m_result = result;
+    if (isNew)
+        startOver();
+    readContent();
+    readPictures();
+}
+
 void AboutPanel::setTorrent(BitTorrent::Torrent *torrent)
 {
     const BitTorrent::TorrentID id = torrent ? torrent->id() : BitTorrent::TorrentID();
     if (id != m_id)
     {
         m_id = id;
-        m_hovered = -1;
-        m_hoveredSpot = -1;
-        m_hoveredPart = -1;
-        m_hoveredPlace = -1;
-        m_poster = {};
-        m_posterPixmap = {};
-        m_logo = {};
-        m_logoKey = 0;
-        m_factsView->verticalScrollBar()->setValue(0);
-        m_partsView->verticalScrollBar()->setValue(0);
+        startOver();
         if (torrent && Titles::instance())
             Titles::instance()->want(torrent, true);
     }
     readContent();
     readPictures();
+}
+
+void AboutPanel::startOver()
+{
+    m_hovered = -1;
+    m_hoveredSpot = -1;
+    m_hoveredPart = -1;
+    m_hoveredPlace = -1;
+    m_poster = {};
+    m_logo = {};
+    m_logoKey = 0;
+    m_factsView->verticalScrollBar()->setValue(0);
+    m_partsView->verticalScrollBar()->setValue(0);
 }
 
 void AboutPanel::refresh()
@@ -758,10 +859,15 @@ void AboutPanel::readContent()
     const BitTorrent::Torrent *torrent = this->torrent();
     if (!torrent)
     {
-        m_head = {};
-        m_facts.clear();
+        const bool arePartsNew = (m_result.head.parts.size() != m_head.parts.size());
+        m_release = m_result.release;
+        m_head = m_result.head;
+        m_facts = m_result.facts;
         updateButtons();
         arrange();
+        say();
+        if (arePartsNew)
+            m_partsView->verticalScrollBar()->setValue(0);
         return;
     }
 
@@ -800,6 +906,20 @@ void AboutPanel::say()
 void AboutPanel::updateButtons()
 {
     const BitTorrent::Torrent *torrent = this->torrent();
+    const bool isResult = !m_result.key.isEmpty();
+    m_downloadButton->setVisible(isResult);
+    m_downloadButton->setText(m_result.isHere ? tr("Downloaded") : tr("Download"));
+    m_downloadButton->setEnabled(!m_result.isHere);
+    if (isResult)
+    {
+        m_playButton->hide();
+        m_folderButton->hide();
+        m_sendButton->hide();
+        m_sampleButton->setVisible(m_result.canSample);
+        m_moreButton->setVisible(m_result.canMakeStills || m_result.canLookUp || m_result.canOpenPage || (picture() >= 0));
+        m_note = m_result.note;
+        return;
+    }
     const bool areShown = torrent && AboutFacts::isShown(u"buttons"_s);
     using Media = ReleaseInfo::Kind;
     const bool isMedia = (m_release.names.kind == Media::Video) || (m_release.names.kind == Media::Music) || (m_release.names.kind == Media::Audiobook)
@@ -810,7 +930,52 @@ void AboutPanel::updateButtons()
     const bool isFit = torrent && moves && moves->isThere() && ToMediawright::isFit(torrent);
     m_sendButton->setVisible(areShown && isFit);
     m_sendButton->setEnabled(isFit && moves->isPossible(torrent));
+    // what's all here is simply played
+    m_sampleButton->setVisible(areShown && !torrent->isFinished() && canSample(torrent));
+    m_moreButton->setVisible(areShown);
     m_note = (torrent && moves) ? moves->line(m_id) : QString();
+    if (m_note.isEmpty() && torrent)
+        m_note = Pictures::instance()->doing(m_id);
+}
+
+QList<PanelButton *> AboutPanel::buttons() const
+{
+    return {m_playButton, m_downloadButton, m_sampleButton, m_sendButton, m_folderButton, m_moreButton};
+}
+
+// What's only wanted now and then
+void AboutPanel::fillMore(QMenu *menu)
+{
+    const BitTorrent::Torrent *torrent = this->torrent();
+    const auto *all = Pictures::instance();
+    const bool isResult = !m_result.key.isEmpty();
+    if (torrent && torrent->isFinished() && canSample(torrent))
+        menu->addAction(tr("Play a Sample"), this, &AboutPanel::sampleRequested);
+    if (isResult ? m_result.canMakeStills : (torrent && all->isEnabled() && Pictures::canMakeStills(torrent)))
+        menu->addAction(tr("Get Stills From the File"), this, &AboutPanel::stillsRequested)->setEnabled(isResult || !all->isMakingStills(m_id));
+    if (isResult ? m_result.canLookUp : (torrent && all->isEnabled()))
+        menu->addAction(tr("Look Up Details"), this, &AboutPanel::lookUpRequested)->setEnabled(isResult || !all->isLookingUp(m_id));
+    if (isResult ? m_result.canOpenPage : (torrent && !all->pageOf(m_id).isEmpty()))
+        menu->addAction(tr("Open Its Page"), this, &AboutPanel::pageRequested);
+    // the one that's there right now
+    Path file;
+    if (const int picture = this->picture(); picture >= 0)
+    {
+        const Picture one = pictures().value(picture);
+        file = all->bigFile(one);
+        if (file.isEmpty())
+            file = all->smallFile(one.small);
+    }
+    else if (Titles *titles = Titles::instance(); titles && artID().isValid() && !m_poster.isNull())
+    {
+        file = titles->artFile(artID(), Titles::Art::Poster);
+    }
+    if (!file.isEmpty())
+    {
+        if (!menu->isEmpty())
+            menu->addSeparator();
+        menu->addAction(tr("Open This Picture"), this, [file] { QDesktopServices::openUrl(QUrl::fromLocalFile(file.data())); });
+    }
 }
 
 bool AboutPanel::isOnPicture() const
@@ -834,13 +999,28 @@ AboutPanel::Ink AboutPanel::ink() const
 
 void AboutPanel::readPictures()
 {
-    const BitTorrent::Torrent *torrent = this->torrent();
+    const BitTorrent::TorrentID id = artID();
     auto *titles = Titles::instance();
-    if (!torrent || !titles)
-        return makeGround();
+    const auto showStage = [this](QList<Picture> pictures, const bool hasCover)
+    {
+        // a cover that came with it isn't there twice
+        m_firstPicture = (!m_poster.isNull() && !m_own.isNull() && (m_poster.cacheKey() == m_own.cacheKey())) ? 1 : 0;
+        if (m_firstPicture > 0)
+            pictures.removeFirst();
+        m_stage->show({.key = key(), .cover = m_poster, .hasCover = hasCover, .isSquare = m_head.isSquare, .symbol = m_head.symbol, .pictures = pictures});
+        updateButtons();
+    };
+    if (!isThere() || !titles)
+    {
+        m_poster = {};
+        showStage(pictures(), false);
+        makeGround();
+        arrange();
+        return;
+    }
 
     // an album's own cover comes before the one that was found for it
-    const QList<Picture> own = Pictures::instance()->ofTorrent(m_id);
+    const QList<Picture> own = pictures();
     QImage poster;
     if (AboutFacts::isShown(u"poster"_s))
     {
@@ -855,19 +1035,16 @@ void AboutPanel::readPictures()
             poster = m_own;
         }
         if (poster.isNull())
-            poster = titles->art(m_id, Titles::Art::Poster);
+            poster = titles->art(id, Titles::Art::Poster);
     }
-    if (poster.cacheKey() != m_poster.cacheKey())
-    {
-        m_poster = poster;
-        m_posterPixmap = {};
-    }
-    const QImage logo = AboutFacts::isShown(u"logo"_s) ? titles->art(m_id, Titles::Art::Logo) : QImage();
+    m_poster = poster;
+    const QImage logo = AboutFacts::isShown(u"logo"_s) ? titles->art(id, Titles::Art::Logo) : QImage();
     if (logo.cacheKey() != m_logoKey)
     {
         m_logoKey = logo.cacheKey();
         m_logo = logo.isNull() ? QImage() : prepareLogo(logo);
     }
+    showStage(own, (!m_poster.isNull() || (AboutFacts::isShown(u"poster"_s) && titles->hasArt(id, Titles::Art::Poster))));
     makeGround();
     arrange();
 }
@@ -876,7 +1053,9 @@ void AboutPanel::makeGround()
 {
     const BitTorrent::Torrent *torrent = this->torrent();
     auto *titles = Titles::instance();
-    if (!torrent || !titles || !AboutFacts::isShown(u"backdrop"_s) || size().isEmpty())
+    const bool isResult = !m_result.key.isEmpty();
+    const BitTorrent::TorrentID id = artID();
+    if (!titles || !(isResult || torrent) || !AboutFacts::isShown(u"backdrop"_s) || size().isEmpty())
     {
         m_groundKey.clear();
         return showGround({}, Ground::Plain);
@@ -888,12 +1067,30 @@ void AboutPanel::makeGround()
     QString what;
     Ground kind = Ground::Plain;
     bool isComing = false;
-    if (titles->hasArt(m_id, Titles::Art::Backdrop))
+    if (titles->hasArt(id, Titles::Art::Backdrop))
     {
-        source = titles->art(m_id, Titles::Art::Backdrop);
+        source = titles->art(id, Titles::Art::Backdrop);
         kind = Ground::Picture;
         what = u"backdrop"_s;
         isComing = source.isNull();
+    }
+    else if (isResult)
+    {
+        // pictures of a page are small, and some have writing on them: out of focus that's no matter
+        if (!m_result.pictures.isEmpty())
+        {
+            what = m_result.pictures.first().small;
+            if (const Path small = Pictures::instance()->smallFile(what); !small.isEmpty())
+            {
+                file = small.data();
+                kind = Ground::Blurred;
+            }
+            else
+            {
+                Pictures::instance()->fetch(what);
+                isComing = true;
+            }
+        }
     }
     else if (!m_head.isSquare && (m_release.names.kind != ReleaseInfo::Kind::Book) && !titles->isLooking(m_id))
     {
@@ -913,7 +1110,7 @@ void AboutPanel::makeGround()
             what = file;
         }
     }
-    if (kind == Ground::Plain)
+    if ((kind == Ground::Plain) && !isComing)
     {
         if (!m_poster.isNull())
         {
@@ -923,7 +1120,7 @@ void AboutPanel::makeGround()
         }
         else
         {
-            isComing = AboutFacts::isShown(u"poster"_s) && titles->hasArt(m_id, Titles::Art::Poster);
+            isComing = AboutFacts::isShown(u"poster"_s) && titles->hasArt(id, Titles::Art::Poster);
         }
     }
 
@@ -932,19 +1129,19 @@ void AboutPanel::makeGround()
         // the one before stays for a moment. After that it would be the wrong one
         if (m_ground == Ground::Plain)
             showGround({}, Ground::Dark);
-        else if (!m_groundKey.startsWith(m_id.toString()) && (m_ground != Ground::Dark))
-            QTimer::singleShot(350ms, this, [this, id = m_id] { if ((id == m_id) && !m_groundKey.startsWith(id.toString())) showGround({}, Ground::Dark); });
+        else if (!m_groundKey.startsWith(key()) && (m_ground != Ground::Dark))
+            QTimer::singleShot(350ms, this, [this, id = key()] { if ((id == key()) && !m_groundKey.startsWith(id)) showGround({}, Ground::Dark); });
         return;
     }
     if (kind == Ground::Plain)
     {
-        m_groundKey = m_id.toString();
+        m_groundKey = key();
         return showGround({}, Ground::Plain);
     }
 
     const qreal ratio = devicePixelRatioF();
     const QSize pixels = size() * ratio;
-    const QString key = u"%1 %2 %3x%4"_s.arg(m_id.toString(), what, QString::number(pixels.width()), QString::number(pixels.height()));
+    const QString key = u"%1 %2 %3x%4"_s.arg(this->key(), what, QString::number(pixels.width()), QString::number(pixels.height()));
     if (key == m_groundKey)
         return;
     m_groundKey = key;
@@ -979,8 +1176,9 @@ void AboutPanel::showGround(const QPixmap &pixmap, const Ground kind)
     const bool isInkNew = (m_ground == Ground::Plain) != (kind == Ground::Plain);
     m_ground = kind;
     m_groundPixmap = pixmap;
-    for (PanelButton *button : {m_playButton, m_folderButton, m_sendButton})
+    for (PanelButton *button : buttons())
         button->setOnPicture(isOnPicture());
+    m_stage->setOnPicture(isOnPicture());
     if (isInkNew)
         arrange();      // the lettering of a title is only for dark places
     if (!isSame && isVisible() && !isMotionReduced())
@@ -1004,13 +1202,16 @@ void AboutPanel::arrange()
     m_partsView->setMark(ink().faint);
     const int margin = (height() >= 220) ? 20 : 12;
     const int high = std::clamp((height() - (2 * margin)), 60, 330);
-    const auto *titles = Titles::instance();
-    const bool isPosterThere = !m_poster.isNull() || (titles && AboutFacts::isShown(u"poster"_s) && titles->hasArt(m_id, Titles::Art::Poster));
-    // a video that nobody knows has its own pictures behind everything
-    const bool hasArt = m_id.isValid() && AboutFacts::isShown(u"poster"_s) && (width() >= 560) && (isPosterThere || (m_ground == Ground::Plain));
-    // a cover is as wide as it's high, which leaves less for the rest
-    const int side = std::min(high, std::max(120, static_cast<int>(width() * 0.25)));
-    m_artRect = !hasArt ? QRect() : m_head.isSquare ? QRect(margin, margin, side, side) : QRect(margin, margin, ((high * 2) / 3), high);
+    // without any picture there's still its sign, unless there's something behind everything
+    const bool hasArt = isThere() && AboutFacts::isShown(u"poster"_s) && (width() >= 560) && ((m_stage->count() > 0) || (m_ground == Ground::Plain));
+    // the wider it is, the less it leaves for the rest
+    const double ratio = m_stage->ratio();
+    const int widest = (ratio > 1.15) ? std::min(static_cast<int>(width() * 0.42), (width() - (2 * margin) - GAP - 280)) : (ratio > 0.9) ? std::max(120, static_cast<int>(width() * 0.25)) : width();
+    const int wide = std::min(widest, qRound(high * ratio));
+    m_artRect = hasArt ? QRect(margin, margin, wide, std::min(high, qRound(wide / ratio))) : QRect();
+    if (hasArt)
+        m_stage->setGeometry(m_artRect);
+    m_stage->setVisible(hasArt);
 
     const int left = hasArt ? (m_artRect.right() + 1 + GAP) : margin;
     int right = width() - margin;
@@ -1021,11 +1222,11 @@ void AboutPanel::arrange()
     m_partsTitleRect = {};
     if (hasParts)
     {
-        const int wide = std::clamp(static_cast<int>((right - left) * 0.28), 236, 380);
-        m_partsTitleRect = QRect((right - wide), margin, wide, 20);
-        m_partsView->setGeometry((right - wide - 8), (margin + 24), (wide + 8 + std::min(8, margin)), (high - 24));
+        const int partsWidth = std::clamp(static_cast<int>((right - left) * 0.28), 236, 380);
+        m_partsTitleRect = QRect((right - partsWidth), margin, partsWidth, 20);
+        m_partsView->setGeometry((right - partsWidth - 8), (margin + 24), (partsWidth + 8 + std::min(8, margin)), (high - 24));
         m_partsView->setContentHeight(static_cast<int>(m_head.parts.size()) * PART_HEIGHT);
-        right -= wide + GAP + 8;
+        right -= partsWidth + GAP + 8;
     }
 
     // the figures take as few columns as they need, and the words get the rest
@@ -1085,18 +1286,26 @@ void AboutPanel::arrange()
     m_factsView->setVisible(!m_columns.isEmpty());
 
     const int textWidth = std::min(620, (room - ((factsWidth > 0) ? (factsWidth + GAP) : 0)));
-    m_textRect = QRect(left, margin, textWidth, ((hasArt && m_head.isSquare && (side >= 150)) ? side : high));
+    // beside a cover the words end where it ends
+    m_textRect = QRect(left, margin, textWidth, ((hasArt && (ratio > 0.9) && (ratio < 1.15) && (m_artRect.height() >= 150)) ? m_artRect.height() : high));
 
-    m_sendButton->setWordless(false);
-    int wanted = -8;
-    for (const PanelButton *button : {m_playButton, m_sendButton, m_folderButton})
+    // where there's no room for all the words, the ones that matter less go first
+    for (PanelButton *button : {m_sendButton, m_sampleButton})
+        button->setWordless(false);
+    for (PanelButton *button : {m_sendButton, m_sampleButton})
     {
-        if (!button->isHidden())
-            wanted += button->sizeHint().width() + 8;
+        int wanted = -8;
+        for (const PanelButton *other : buttons())
+        {
+            if (!other->isHidden())
+                wanted += other->sizeHint().width() + 8;
+        }
+        if (wanted <= textWidth)
+            break;
+        button->setWordless(true);
     }
-    m_sendButton->setWordless(wanted > textWidth);
     int x = left;
-    for (PanelButton *button : {m_playButton, m_sendButton, m_folderButton})
+    for (PanelButton *button : buttons())
     {
         if (button->isHidden())
             continue;
@@ -1110,7 +1319,6 @@ void AboutPanel::arrange()
 void AboutPanel::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
-    m_posterPixmap = {};
     arrange();
     m_groundTimer->start(m_groundPixmap.isNull() ? 0ms : 90ms);
 }
@@ -1129,11 +1337,11 @@ void AboutPanel::paintEvent(QPaintEvent *)
     QPainter painter {this};
     painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     paintGround(painter);
-    if (!m_id.isValid())
+    if (!isThere())
     {
         painter.setFont(fontOf(13));
         painter.setPen(ink().faint);
-        painter.drawText(rect(), Qt::AlignCenter, tr("Select a Download to See What It Is"));
+        painter.drawText(rect(), Qt::AlignCenter, m_emptyText);
         return;
     }
     paintArt(painter);
@@ -1178,48 +1386,18 @@ void AboutPanel::paintGround(QPainter &painter) const
     draw(m_ground, m_groundPixmap, progress);
 }
 
+// Its shadow. The picture itself is a part of its own
 void AboutPanel::paintArt(QPainter &painter) const
 {
-    if (m_artRect.isEmpty())
+    if (m_artRect.isEmpty() || !isOnPicture())
         return;
     const QRectF art = m_artRect;
-    const qreal radius = m_head.isSquare ? 8 : 7;
-    if (isOnPicture())
-    {
-        painter.setBrush(Qt::NoBrush);
-        for (int i = 1; i <= 12; ++i)
-        {
-            painter.setPen(QPen(QColor(0, 0, 0, (26 - (i * 2))), 2));
-            painter.drawRoundedRect(art.adjusted(-i, (-i + 5), i, (i + 5)), (radius + i), (radius + i));
-        }
-    }
-    QPainterPath shape;
-    shape.addRoundedRect(art, radius, radius);
-    if (m_poster.isNull())
-    {
-        painter.fillPath(shape, (isOnPicture() ? QColor(255, 255, 255, 26) : withAlpha(palette().color(QPalette::WindowText), 0.06)));
-        const QPixmap symbol = symbolOf(m_head.symbol, 34, ink().faint, devicePixelRatioF(), 400);
-        const QSizeF size = symbol.isNull() ? QSizeF() : symbol.deviceIndependentSize();
-        painter.drawPixmap(QPointF((art.center().x() - (size.width() / 2)), (art.center().y() - (size.height() / 2))), symbol);
-        return;
-    }
-    if (m_posterPixmap.isNull())
-    {
-        const qreal ratio = devicePixelRatioF();
-        const QSize pixels = m_artRect.size() * ratio;
-        QImage image = m_poster.scaled(pixels, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-        image = image.copy(((image.width() - pixels.width()) / 2), ((image.height() - pixels.height()) / 2), pixels.width(), pixels.height());
-        QPixmap pixmap = QPixmap::fromImage(image);
-        pixmap.setDevicePixelRatio(ratio);
-        const_cast<AboutPanel *>(this)->m_posterPixmap = pixmap;
-    }
-    painter.save();
-    painter.setClipPath(shape);
-    painter.drawPixmap(m_artRect.topLeft(), m_posterPixmap);
-    painter.restore();
     painter.setBrush(Qt::NoBrush);
-    painter.setPen(QPen((isOnPicture() ? QColor(255, 255, 255, 34) : QColor(0, 0, 0, 30)), 1));
-    painter.drawRoundedRect(art.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
+    for (int i = 1; i <= 12; ++i)
+    {
+        painter.setPen(QPen(QColor(0, 0, 0, (26 - (i * 2))), 2));
+        painter.drawRoundedRect(art.adjusted(-i, (-i + 5), i, (i + 5)), (7 + i), (7 + i));
+    }
 }
 
 // The title's own lettering when there is one, else plain words
@@ -1256,7 +1434,7 @@ void AboutPanel::paintHead(QPainter &painter) const
 
     m_titleRect = {};
     int y = area.top() + paintTitle(&painter, area, (m_head.titleLook.isEmpty() ? nullptr : &m_titleRect));
-    const bool hasButtons = !m_playButton->isHidden() || !m_folderButton->isHidden() || !m_sendButton->isHidden();
+    const bool hasButtons = std::ranges::any_of(buttons(), [](const PanelButton *button) { return !button->isHidden(); });
     const int bottom = area.bottom() + 1 - (hasButtons ? (BUTTON_HEIGHT + 12) : 0);
     const auto line = [&](const QString &text, const QFont &font, const QColor &color, const int gap)
     {
@@ -1324,15 +1502,17 @@ void AboutPanel::paintHead(QPainter &painter) const
     if (!m_note.isEmpty() && hasButtons)
     {
         int x = area.x();
-        for (const PanelButton *button : {m_playButton, m_sendButton, m_folderButton})
+        for (const PanelButton *button : buttons())
         {
             if (!button->isHidden())
                 x = std::max(x, (button->geometry().right() + 12));
         }
-        const QRect box {x, (area.bottom() + 1 - BUTTON_HEIGHT), (area.right() - x), BUTTON_HEIGHT};
-        painter.setFont(fontOf(12));
-        painter.setPen(ink.soft);
-        painter.drawText(box, (Qt::AlignLeft | Qt::AlignVCenter), QFontMetrics(painter.font()).elidedText(m_note, Qt::ElideRight, box.width()));
+        // in two small lines when it doesn't fit in one
+        const QRectF box {qreal(x), qreal(area.bottom() + 1 - BUTTON_HEIGHT), qreal(area.right() - x), BUTTON_HEIGHT};
+        const bool isLong = QFontMetricsF(fontOf(12)).horizontalAdvance(m_note) > box.width();
+        const QFont font = fontOf(isLong ? 11 : 12);
+        const int high = drawText(nullptr, box, m_note, font, {}, (isLong ? 2 : 1));
+        drawText(&painter, QRectF(box.x(), (box.center().y() - (high / 2.0)), box.width(), 100), m_note, font, ink.soft, (isLong ? 2 : 1));
     }
 }
 
@@ -1598,7 +1778,7 @@ void AboutPanel::openLink(const AboutFacts::Fact &fact, const QPoint &globalPos)
     else if (fact.link == u"user:")
     {
         QMenu menu;
-        MoreFrom::fillMenu(&menu, m_release.names, Pictures::instance()->uploadersOf(m_id), [this](const MoreFrom &more) { emit moreRequested(more); });
+        MoreFrom::fillMenu(&menu, m_release.names, (m_id.isValid() ? Pictures::instance()->uploadersOf(m_id) : m_result.uploaders), [this](const MoreFrom &more) { emit moreRequested(more); });
         if (!menu.isEmpty())
             menu.exec(globalPos);
     }
@@ -1619,8 +1799,8 @@ bool AboutPanel::event(QEvent *event)
         QStringList lines;
         if (!look.isEmpty())
             lines.append(look.tip());
-        if (isTitle && torrent)
-            lines.append(torrent->name());
+        if (isTitle && (torrent || !m_result.name.isEmpty()))
+            lines.append(torrent ? torrent->name() : m_result.name);
         QToolTip::showText(help->globalPos(), lines.join(u'\n'), this);
         return true;
     }
@@ -1685,7 +1865,7 @@ void AboutPanel::showStory(const QPoint &globalPos)
 
 void AboutPanel::contextMenuEvent(QContextMenuEvent *event)
 {
-    if (!m_id.isValid())
+    if (!isThere())
         return;
     QString label;
     QString text;
@@ -1706,6 +1886,16 @@ void AboutPanel::contextMenuEvent(QContextMenuEvent *event)
     {
         label = tr("Title");
         text = m_head.title;
+    }
+    if (!m_id.isValid())
+    {
+        auto *menu = new QMenu(this);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        if (!text.isEmpty())
+            menu->addAction(tr("Copy %1").arg(label), this, [text] { QGuiApplication::clipboard()->setText(text); });
+        menu->addAction(tr("Copy Name"), this, [name = m_result.name] { QGuiApplication::clipboard()->setText(name); });
+        menu->popup(event->globalPos());
+        return;
     }
     auto *choice = new AboutChoice(label, text, this);
     connect(choice, &AboutChoice::changed, this, [this]

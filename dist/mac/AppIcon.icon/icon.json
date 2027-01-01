@@ -42,63 +42,14 @@
     {
       "layers": [
         {
-          "glass": true,
-          "image-name": "claw.svg",
-          "name": "claw",
-          "fill-specializations": [
-            {
-              "appearance": "dark",
-              "value": {
-                "solid": "srgb:0.56078,0.69804,1.00000,1.00000"
-              }
-            }
-          ]
-        }
-      ],
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.5
-      },
-      "specular": true,
-      "translucency": {
-        "enabled": false,
-        "value": 0.5
-      }
-    },
-    {
-      "layers": [
+          "glass": false,
+          "image-name": "seed-front.svg",
+          "name": "seed-front"
+        },
         {
           "glass": true,
           "image-name": "seed.svg",
           "name": "seed"
-        }
-      ],
-      "shadow": {
-        "kind": "neutral",
-        "opacity": 0.5
-      },
-      "specular": true,
-      "translucency": {
-        "enabled": false,
-        "value": 0.5
-      }
-    },
-    {
-      "layers": [
-        {
-          "glass": false,
-          "image-name": "joint.svg",
-          "name": "joint"
-        },
-        {
-          "glass": true,
-          "image-name": "arm-front.svg",
-          "name": "arm-front"
-        },
-        {
-          "glass": true,
-          "image-name": "arm-back.svg",
-          "name": "arm-back"
         }
       ],
       "shadow": {

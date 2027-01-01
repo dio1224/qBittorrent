@@ -32,7 +32,6 @@
 #include <QPointer>
 #include <QString>
 
-#include "contents.h"
 #include "pictures.h"
 #include "sample.h"
 
@@ -41,13 +40,13 @@ class QLabel;
 class QSlider;
 class QTimer;
 
-class FileTree;
 class GlyphButton;
 class Pill;
 class PictureStage;
 class PictureStrip;
 
-// Dio: the large view next to the search results and the downloads: one picture, the others to flip through, and samples
+// Dio: one picture as large as there's room for, the others to flip through, and samples. It stands over the lists' gallery, and opens
+// in a window of its own for a picture or a sample from the panel under a list
 class PicturePane final : public QFrame
 {
     Q_OBJECT
@@ -68,23 +67,25 @@ public:
         bool canMakeStills = false;
         bool canLookUp = false;
         bool canOpenPage = false;
-        bool hasFiles = false;      // there's a list of them, or there can be one
-        Contents::State filesState = Contents::State::Unknown;
-        QString filesNote;
-        QList<Contents::File> files;
+        bool isArtwork = false;     // only that, not its pictures
     };
 
-    explicit PicturePane(QWidget *parent = nullptr);
+    enum class Place
+    {
+        Gallery,
+        Window          // which has the title, and where Space and Esc close it
+    };
+
+    explicit PicturePane(Place place, QWidget *parent = nullptr);
     ~PicturePane() override;
 
     void show(const Subject &subject);
-    // As the main thing instead of beside a list: the picture takes all the room, the words and buttons stand next to it
-    void setLarge(bool large);
     void setCurrent(int index);
     void step(int by);
     int current() const;
     QString key() const;
     bool isSampling() const;
+    bool isArtwork() const;
 
     // It takes the sample over
     void play(Sample *sample);
@@ -102,16 +103,15 @@ signals:
     void stillsRequested();
     void lookUpRequested();
     void pageRequested();
-    void filesRequested();
-    void fileRequested(int file);           // to be played
     void closeRequested();
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
     void hideEvent(QHideEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
-    void arrange();
+    void updateWords();
     void updatePicture();
     void updateSample();
     void updateButtons();
@@ -122,9 +122,8 @@ private:
     QPointer<Sample> m_sample;
     bool m_isSliding = false;
     bool m_wasOpened = false;       // the player has the clip
-    bool m_isLarge = false;
+    Place m_place = Place::Gallery;
 
-    GlyphButton *m_closeButton = nullptr;
     QLabel *m_title = nullptr;
     QLabel *m_detail = nullptr;
     PictureStage *m_stage = nullptr;
@@ -138,6 +137,5 @@ private:
     Pill *m_sampleButton = nullptr;
     Pill *m_downloadButton = nullptr;
     Pill *m_moreButton = nullptr;
-    FileTree *m_tree = nullptr;
     QTimer *m_timer = nullptr;
 };

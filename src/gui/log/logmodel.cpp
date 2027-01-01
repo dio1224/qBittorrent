@@ -67,6 +67,7 @@ BaseLogModel::BaseLogModel(QObject *parent)
 {
     loadColors();
     connect(UIThemeManager::instance(), &UIThemeManager::themeChanged, this, &BaseLogModel::onUIThemeChanged);
+    connect(Logger::instance(), &Logger::cleared, this, &BaseLogModel::reset);
 }
 
 int BaseLogModel::rowCount(const QModelIndex &) const

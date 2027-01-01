@@ -83,10 +83,12 @@ public:
     void addPeer(const QString &ip, bool blocked, const QString &reason = {});
     QList<Log::Msg> getMessages(int lastKnownId = -1) const;
     QList<Log::Peer> getPeers(int lastKnownId = -1) const;
+    void clear();
 
 signals:
     void newLogMessage(const Log::Msg &message);
     void newLogPeer(const Log::Peer &peer);
+    void cleared();
 
 private:
     Logger();

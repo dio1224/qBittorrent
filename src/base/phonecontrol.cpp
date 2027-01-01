@@ -794,6 +794,8 @@ void PhoneControl::processRequest(const Http::Request &request, const Http::Envi
                 m_findHandler(body);
                 return answer(200, toJson({{u"ok"_s, true}}));
             }
+            if (m_movesHandler && (body[u"do"_s].toString() == u"forget"))
+                return answer(200, toJson(m_movesHandler(body)));
             if (m_movesHandler && (body[u"do"_s].toString() == u"moves"))
             {
                 QJsonObject moves = m_movesHandler(body);

@@ -39,6 +39,9 @@ for name, want in {
     "The Godfather Trilogy (1972-1990) 2160p UHD BluRay": ("The Godfather", 1972, -1, 0),
     "Harry Potter Complete Collection 2001-2011 1080p": ("Harry Potter", 2001, -1, 0),
     "[Judas] Cowboy Bebop (Season 1) [BD 1080p][HEVC x265 10bit]": ("Cowboy Bebop", 0, 1, 0),
+    "Big Buck Bunny [1080p] [Netherlands, 2008, cartoon, BDRemux]": ("Big Buck Bunny", 2008, -1, 0),
+    "Big Buck Bunny [2008, comedy, animation, short, BDRip]": ("Big Buck Bunny", 2008, -1, 0),
+    "Blade Runner 1080p BluRay x264 (1982)": ("Blade Runner", 1982, -1, 0),
 }.items():
     v = a.video_name(name) or {}
     check(name[:60], (v.get("title"), v.get("year"), v.get("season"), v.get("episode")), want)

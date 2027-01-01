@@ -46,6 +46,7 @@ class QStringListModel;
 
 class QJsonObject;
 class ListViews;
+class ResultPanel;
 class SearchFilterBuilder;
 class StartPage;
 class SearchJobWidget;
@@ -98,6 +99,7 @@ public:
     void focusFilter();                     // the field over the results
     // How the results of the tab that's open are shown; none when there's no tab
     ListViews *currentViews() const;
+    ResultPanel *currentPanel() const;
 
 signals:
     void searchFinished(bool failed);
@@ -118,6 +120,7 @@ private:
 
     void closeTab(int index);
     void closeAllTabs();
+    void forgetAll();
     void refreshTab(SearchJobWidget *searchJobWidget);
     SearchJobWidget *openMore(const MoreFrom &more);
     SearchJobWidget *openLook(const LookFor &look);

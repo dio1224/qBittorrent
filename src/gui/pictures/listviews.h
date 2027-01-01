@@ -78,6 +78,7 @@ public:
     void setMode(Look::Mode mode);
     bool isGallery() const;
     QList<int> rowsInView() const;      // of the list's model
+    void showBeginning();               // or the one that's chosen, after something was filtered out
 
     // Which group a row belongs to, by how large it is and since when it's there
     static PictureGrid::Place bySize(qint64 size);
@@ -96,15 +97,12 @@ private:
     void applyShape();
     void applyGroups();
     PictureGrid *makeGrid(bool isStrip, QWidget *parent);
-    void takeViewer();
-    void giveViewerBack();
     void place();
 
     QTreeView *m_list = nullptr;
     int m_column = 0;
     PictureList *m_pictures = nullptr;
     QPointer<PicturePane> m_viewer;
-    QPointer<QSplitter> m_home;         // of the large view, when it isn't in the gallery
     Look *m_look = nullptr;
     Look::Mode m_shown = Look::Mode::List;
     QStackedWidget *m_cover = nullptr;  // made when it's first needed

@@ -91,7 +91,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     set_source_files_properties(${QT_TRANSLATIONS} PROPERTIES MACOSX_PACKAGE_LOCATION translations)
     set_source_files_properties(
         "${qBittorrent_SOURCE_DIR}/dist/mac/qt.conf"
-        "${qBittorrent_SOURCE_DIR}/src/icons/qbittorrent-tray-light.svg"
+        "${qBittorrent_SOURCE_DIR}/src/icons/sharewright-menubar.svg"
             PROPERTIES
                 MACOSX_PACKAGE_LOCATION Resources
     )
@@ -141,7 +141,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
         "${ASSETS_DIR}/Assets.car"
         "${ASSETS_DIR}/AppIcon.icns"
         ${qBittorrent_SOURCE_DIR}/dist/mac/qt.conf
-        ${qBittorrent_SOURCE_DIR}/src/icons/qbittorrent-tray-light.svg
+        ${qBittorrent_SOURCE_DIR}/src/icons/sharewright-menubar.svg
     )
 elseif (CMAKE_SYSTEM_NAME STREQUAL "Windows")
     set_target_properties(qbt_app PROPERTIES WIN32_EXECUTABLE ON)

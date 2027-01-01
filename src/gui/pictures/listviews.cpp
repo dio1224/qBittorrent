@@ -164,8 +164,8 @@ void ListViews::apply()
     if ((wanted == m_shown) || !m_tileOf)
         return;
 
-    if (m_shown == Look::Mode::Gallery)
-        giveViewerBack();
+    if ((m_shown == Look::Mode::Gallery) && m_viewer)
+        m_viewer->stopSample();
     const bool hadFocus = m_list->hasFocus() || (m_cover && m_cover->isAncestorOf(QApplication::focusWidget()));
     m_shown = wanted;
     // they'd lie on top of the other views
@@ -217,6 +217,8 @@ void ListViews::apply()
             auto *layout = new QVBoxLayout(m_gallery);
             layout->setContentsMargins(0, 0, 0, 0);
             layout->setSpacing(0);
+            if (m_viewer)
+                layout->addWidget(m_viewer, 1);
             layout->addWidget(line);
             layout->addWidget(m_strip);
             connect(m_strip, &PictureGrid::turned, this, [this](const int by)
@@ -227,7 +229,8 @@ void ListViews::apply()
             m_cover->addWidget(m_gallery);
         }
         grid = m_strip;
-        takeViewer();
+        if (m_viewer)
+            m_viewer->QWidget::show();
         m_cover->setCurrentWidget(m_gallery);
         // there's always one that's large
         if (!m_list->currentIndex().isValid() && (m_list->model()->rowCount() > 0))
@@ -243,6 +246,20 @@ void ListViews::apply()
     if (m_list->currentIndex().isValid())
         grid->scrollTo(m_list->currentIndex(), QAbstractItemView::PositionAtCenter);
     emit shown();
+}
+
+void ListViews::showBeginning()
+{
+    const QModelIndex chosen = m_list->selectionModel()->selectedRows(m_column).value(0);
+    for (QAbstractItemView *view : {static_cast<QAbstractItemView *>(m_list), static_cast<QAbstractItemView *>(m_grid)})
+    {
+        if (!view)
+            continue;
+        if (chosen.isValid())
+            view->scrollTo(chosen);
+        else
+            view->scrollToTop();
+    }
 }
 
 void ListViews::applyShape()
@@ -288,29 +305,6 @@ void ListViews::applyGroups()
     m_group = group;
     const auto iter = std::ranges::find(asConst(m_groupings), group, &Grouping::id);
     m_grid->setGroups((iter != m_groupings.cend()) ? iter->placeOf : PictureGrid::PlaceOf());
-}
-
-// ---- The large view
-
-void ListViews::takeViewer()
-{
-    if (!m_viewer)
-        return;
-    m_viewer->stopSample();
-    m_home = qobject_cast<QSplitter *>(m_viewer->parentWidget());
-    static_cast<QVBoxLayout *>(m_gallery->layout())->insertWidget(0, m_viewer, 1);
-    m_viewer->setLarge(true);
-    m_viewer->QWidget::show();
-}
-
-void ListViews::giveViewerBack()
-{
-    if (!m_viewer || !m_home)
-        return;
-    m_viewer->stopSample();
-    m_viewer->hide();
-    m_viewer->setLarge(false);
-    m_home->addWidget(m_viewer);
 }
 
 // ---- Lying on the list

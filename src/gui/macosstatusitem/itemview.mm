@@ -56,16 +56,18 @@ namespace
         self.fDownloadRate = 0.0;
         self.fUploadRate = 0.0;
 
-        NSString *iconPath = [NSBundle.mainBundle pathForResource:@"qbittorrent-tray-light" ofType:@"svg"];
+        // Dio: the seed of the app's icon
+        NSString *iconPath = [NSBundle.mainBundle pathForResource:@"sharewright-menubar" ofType:@"svg"];
         NSImage *icon = [[NSImage alloc] initWithContentsOfFile:iconPath];
-        [icon setSize:NSMakeSize(16, 16)];
+        [icon setSize:NSMakeSize(18, 18)];
+        icon.accessibilityDescription = @"Sharewright";
         [icon setTemplate:YES];
 
         self.statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSSquareStatusItemLength];
         self.statusItem.button.image = icon;
         self.statusItem.button.imagePosition = NSImageOnly;
         self.statusItem.button.imageScaling = NSImageScaleProportionallyDown;
-        self.statusItem.button.toolTip = @"qBittorrent";
+        self.statusItem.button.toolTip = @"Sharewright";
         self.statusItem.button.title = @"";
 
         self.statusMenu = [[NSMenu alloc] init];

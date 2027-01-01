@@ -98,7 +98,14 @@ UIThemeManager::UIThemeManager()
     updateSystemColorMode();
 #endif
 
-    if (const QString styleName = Preferences::instance()->getStyle(); styleName.compare(u"system", Qt::CaseInsensitive) != 0)
+#ifdef Q_OS_MACOS
+    // Dio: "macOS" in the settings means this Mac's own look, which is the one of the shell. Somebody who had chosen it long ago
+    // went on with Qt's own drawing, and half of the design was never there.
+    const bool isOwnStyle = (Preferences::instance()->getStyle().compare(u"macos", Qt::CaseInsensitive) == 0);
+#else
+    const bool isOwnStyle = false;
+#endif
+    if (const QString styleName = Preferences::instance()->getStyle(); !isOwnStyle && (styleName.compare(u"system", Qt::CaseInsensitive) != 0))
     {
         if (!QApplication::setStyle(styleName))
             LogMsg(tr("Set app style failed. Unknown style: \"%1\"").arg(styleName), Log::WARNING);

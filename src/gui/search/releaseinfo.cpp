@@ -269,10 +269,20 @@ namespace
                 if (isBracketed)
                     break;
             }
+            // "Title [1080p] [Italy, 1960, drama, BDRip]"
+            static const QRegularExpression listed {u"\\[[^\\[\\]]*?(?<=[\\[ ,])(19[1-9]\\d|20[0-4]\\d)(?=\\s*,)[^\\[\\]]*\\]"_s};
+            static const QRegularExpression opening {u"[\\[(]"_s};
             if (year.hasMatch())
             {
-                title = text.left(year.capturedStart());
+                // "Title [1080p] [2008, BDRip]", "Title 1080p BluRay (2008)"
+                const qsizetype first = text.indexOf(opening);
+                title = text.left((year.capturedStart() < words) ? year.capturedStart() : ((first > 0) ? std::min(first, words) : words));
                 names.year = year.captured(1).toInt();
+            }
+            else if (const auto match = listed.match(text); match.hasMatch() && (text.indexOf(opening) > 0))
+            {
+                title = text.left(text.indexOf(opening));
+                names.year = match.captured(1).toInt();
             }
             else if ((words > 0) && (words < text.size()))
                 title = text.left(words);

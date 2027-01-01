@@ -51,14 +51,13 @@ FlowLayout::FlowLayout(const int margin, const int hSpacing, const int vSpacing)
 
 FlowLayout::~FlowLayout()
 {
-    QLayoutItem *item;
-    while ((item = takeAt(0)))
-        delete item;
+    qDeleteAll(m_itemList);
 }
 
 void FlowLayout::addItem(QLayoutItem *item)
 {
     m_itemList.append(item);
+    invalidate();   // without it nothing is placed until the size changes: all of them lie on top of each other
 }
 
 int FlowLayout::horizontalSpacing() const
@@ -90,7 +89,11 @@ QLayoutItem *FlowLayout::itemAt(const int index) const
 QLayoutItem *FlowLayout::takeAt(const int index)
 {
     if ((index >= 0) && (index < m_itemList.size()))
-        return m_itemList.takeAt(index);
+    {
+        QLayoutItem *item = m_itemList.takeAt(index);
+        invalidate();
+        return item;
+    }
 
     return nullptr;
 }

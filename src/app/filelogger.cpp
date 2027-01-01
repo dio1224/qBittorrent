@@ -63,6 +63,14 @@ FileLogger::FileLogger(const Path &path, const bool backup
         addLogMessage(msg);
 
     connect(logger, &Logger::newLogMessage, this, &FileLogger::addLogMessage);
+    connect(logger, &Logger::cleared, this, [this]
+    {
+        closeLogFile();
+        const QDir dir {m_logsFolderPath.data()};
+        for (const QString &name : asConst(dir.entryList({LOG_FILENAME, (LOG_FILENAME + u".bak*")}, (QDir::Files | QDir::Writable))))
+            QFile::remove(dir.filePath(name));
+        openLogFile();
+    });
 }
 
 FileLogger::~FileLogger()

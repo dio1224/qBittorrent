@@ -37,6 +37,7 @@
 #include <QMenuBar>
 
 #include "base/global.h"
+#include "gui/forget.h"
 #include "gui/search/searchwidget.h"
 #include "symbols.h"
 #include "windowshell.h"
@@ -89,6 +90,8 @@ Menus::Menus(const Parts &parts)
     if (QAction *settings = action(u"actionOptions"_s))
         settings->setShortcuts({QKeySequence(Qt::CTRL | Qt::Key_Comma), QKeySequence(Qt::ALT | Qt::Key_O)});
     add(m_file, u"actionExit"_s);
+    QAction *forget = m_file->addAction(Symbols::icon(u"clock.arrow.circlepath"_s), tr("Clear All History\u2026"), this, [window = parts.window] { Forget::instance()->ask(window); });
+    forget->setMenuRole(QAction::ApplicationSpecificRole);
 
     fillEdit();
 
@@ -104,7 +107,7 @@ Menus::Menus(const Parts &parts)
     QMenu *pictures = view->addMenu(Symbols::icon(u"photo"_s), tr("Pictures"));
     for (const QString &name : {u"actionPicturesInLists"_s, u"actionArtwork"_s, u"actionSearchStills"_s})
         add(pictures, name);
-    add(view, u"actionViewer"_s);
+    add(view, u"actionDetails"_s);
     view->addSeparator();
     view->addAction(parts.shell->sidebarAction());
     add(view, u"actionTopToolBar"_s);

@@ -153,7 +153,12 @@ void StartPage::setRecent(const QStringList &recent)
     m_shown = shown;
     while (QLayoutItem *item = m_recentFlow->takeAt(0))
     {
-        delete item->widget();
+        // not at once: one of them may have been clicked just now, and is still at it
+        if (QWidget *pill = item->widget())
+        {
+            pill->hide();
+            pill->deleteLater();
+        }
         delete item;
     }
     for (const QString &pattern : shown)

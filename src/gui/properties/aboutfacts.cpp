@@ -160,26 +160,16 @@ namespace
     }
 
     // When the name says nothing, the biggest file does
-    QString symbolOfFiles(const BitTorrent::Torrent *torrent)
+    QString symbolOfFile(const QString &largest)
     {
         static const QHash<QString, QString> symbols {{u"zip"_s, u"doc.zipper"_s}, {u"rar"_s, u"doc.zipper"_s}, {u"7z"_s, u"doc.zipper"_s}, {u"gz"_s, u"doc.zipper"_s}
             , {u"iso"_s, u"opticaldisc"_s}, {u"img"_s, u"opticaldisc"_s}, {u"dmg"_s, u"externaldrive"_s}, {u"pkg"_s, u"shippingbox"_s}, {u"exe"_s, u"shippingbox"_s}
             , {u"jpg"_s, u"photo"_s}, {u"jpeg"_s, u"photo"_s}, {u"png"_s, u"photo"_s}, {u"epub"_s, u"book.closed"_s}, {u"pdf"_s, u"doc.richtext"_s}};
-        QString name = torrent->name();
-        qlonglong most = -1;
-        for (int i = 0; i < torrent->filesCount(); ++i)
-        {
-            if (torrent->fileSize(i) > most)
-            {
-                most = torrent->fileSize(i);
-                name = torrent->filePath(i).filename();
-            }
-        }
-        if (Pictures::isVideoFile(name))
+        if (Pictures::isVideoFile(largest))
             return u"film"_s;
-        if (Pictures::isSoundFile(name))
+        if (Pictures::isSoundFile(largest))
             return u"music.note"_s;
-        return symbols.value(name.section(u'.', -1).toLower(), u"doc"_s);
+        return symbols.value(largest.section(u'.', -1).toLower(), u"doc"_s);
     }
 
     QString dayText(const QDate &date)
@@ -273,18 +263,15 @@ namespace
     }
 
     // What the files say when nobody else does
-    void partsOfFiles(const BitTorrent::Torrent *torrent, const bool isSound, Head &head)
+    void partsOfFiles(const QStringList &files, const bool isSound, Head &head)
     {
-        if (!torrent->hasMetadata())
-            return;
         const QString endings = isSound ? u"mp3|flac|m4a|m4b|ogg|opus|aac|wav|wma|ape|alac|aiff?|dsf|wv"_s : u"mkv|mp4|avi|m4v|ts|m2ts|mov|wmv|webm|mpe?g"_s;
         QStringList names;
-        const PathList paths = torrent->filePaths();
-        for (const Path &path : paths)
+        for (const QString &file : files)
         {
             static const QRegularExpression sample {u"(?:^|[ ._/-])sample(?:[ ._-]|$)"_s, QRegularExpression::CaseInsensitiveOption};
-            if (hasEnding(path.data(), endings) && (isSound || !sample.match(path.filename()).hasMatch()))
-                names.append(path.toString());
+            if (hasEnding(file, endings) && (isSound || !sample.match(file.section(u'/', -1)).hasMatch()))
+                names.append(file);
         }
         if ((names.size() < 2) || (names.size() > 400))
             return;
@@ -502,6 +489,35 @@ void AboutFacts::showUsual()
 
 Head AboutFacts::headOf(const BitTorrent::Torrent *torrent, const QJsonObject &about, const ReleaseInfo &release)
 {
+    const auto files = [torrent]
+    {
+        QStringList names;
+        if (torrent->hasMetadata())
+        {
+            for (const Path &path : asConst(torrent->filePaths()))
+                names.append(path.toString());
+        }
+        return names;
+    };
+    const auto largest = [torrent]
+    {
+        QString name = torrent->name();
+        qlonglong most = -1;
+        for (int i = 0; i < torrent->filesCount(); ++i)
+        {
+            if (torrent->fileSize(i) > most)
+            {
+                most = torrent->fileSize(i);
+                name = torrent->filePath(i).filename();
+            }
+        }
+        return name;
+    };
+    return headOf({.name = torrent->name(), .files = files, .largest = largest}, about, release);
+}
+
+Head AboutFacts::headOf(const Thing &thing, const QJsonObject &about, const ReleaseInfo &release)
+{
     const ReleaseInfo::Names &names = release.names;
     const QString kind = about[u"kind"].toString();
     const auto text = [&about](const QString &key) { return about[key].toString(); };
@@ -510,9 +526,9 @@ Head AboutFacts::headOf(const BitTorrent::Torrent *torrent, const QJsonObject &a
     Head head;
     head.title = text(u"title"_s);
     if (head.title.isEmpty())
-        head.title = names.title.isEmpty() ? torrent->name() : names.title;
+        head.title = names.title.isEmpty() ? thing.name : names.title;
     if (isShown(u"quality"_s))
-        head.badges = badgesOf(release, torrent->name());
+        head.badges = badgesOf(release, thing.name);
 
     const bool isShow = (kind == u"show") || (kind.isEmpty() && (names.season >= 0));
     const bool isAlbum = (kind == u"album") || (kind == u"song") || (kind == u"artist") || (kind.isEmpty() && (names.kind == Media::Music));
@@ -521,13 +537,13 @@ Head AboutFacts::headOf(const BitTorrent::Torrent *torrent, const QJsonObject &a
     const bool isGame = (kind == u"game") || (kind.isEmpty() && (names.kind == Media::Game));
     head.isSquare = isAlbum || isAudiobook;
     head.symbol = isShow ? u"tv"_s : isAlbum ? u"music.note"_s : isAudiobook ? u"headphones"_s : isBook ? u"book.closed"_s : isGame ? u"gamecontroller"_s
-        : ((names.kind == Media::Video) || (kind == u"movie")) ? u"film"_s : symbolOfFiles(torrent);
+        : ((names.kind == Media::Video) || (kind == u"movie")) ? u"film"_s : symbolOfFile(thing.largest());
 
     const QJsonObject episode = about[u"episode"].toObject();
     const QString by = isAlbum ? u"artist"_s : (isAudiobook || isBook) ? u"author"_s : isGame ? u"developer"_s : QString();
 
     // ---- where a click on a name leads
-    const QStringList quality = LookFor::qualityOf(release, torrent->name());
+    const QStringList quality = LookFor::qualityOf(release, thing.name);
     const QString maker = joined(about[by], 1).isEmpty() ? names.artist : joined(about[by], 1);
     const auto ofMaker = [&](const QString &name) { return LookFor {.pattern = LookFor::plain(maker + u' ' + name), .name = name, .quality = quality}; };
     if (!text(u"title"_s).isEmpty() || !names.title.isEmpty())
@@ -677,22 +693,19 @@ Head AboutFacts::headOf(const BitTorrent::Torrent *torrent, const QJsonObject &a
     }
     else if (isAlbum || isAudiobook)
     {
-        partsOfFiles(torrent, true, head);
+        partsOfFiles(thing.files(), true, head);
     }
     else if (isShow && (names.episode < 0))
     {
-        partsOfFiles(torrent, false, head);
+        partsOfFiles(thing.files(), false, head);
     }
     return head;
 }
 
-QList<Fact> AboutFacts::factsOf(const BitTorrent::Torrent *torrent, const QJsonObject &about, const ReleaseInfo &release)
+QList<Fact> AboutFacts::factsOf(const QString &torrentName, const QJsonObject &about, const ReleaseInfo &release)
 {
-    using Utils::Misc::friendlyUnit;
     const QString kind = about[u"kind"].toString();
     const auto text = [&about](const QString &key) { return about[key].toString(); };
-    const bool isRunning = !torrent->isFinished();
-    const bool isKnown = torrent->hasMetadata();
 
     QList<Fact> facts;
     const auto add = [&facts](const QString &key, const QString &label, const QString &value, const QString &link = {}, const int lines = 2)
@@ -701,7 +714,7 @@ QList<Fact> AboutFacts::factsOf(const BitTorrent::Torrent *torrent, const QJsonO
             facts.append({.key = key, .label = label, .text = value.trimmed(), .link = link, .lines = lines});
     };
 
-    const QStringList quality = LookFor::qualityOf(release, torrent->name());
+    const QStringList quality = LookFor::qualityOf(release, torrentName);
     const auto addNames = [&](const QString &key, const QString &label, const QJsonValue &value, const int most, const bool isPerson, const int lines = 2)
     {
         const Names names = namesOf(value, most, [&quality, isPerson](const QString &name)
@@ -754,6 +767,21 @@ QList<Fact> AboutFacts::factsOf(const BitTorrent::Torrent *torrent, const QJsonO
         add(u"score"_s, tr("Metacritic"), QString::number(score));
     if (const QString imdb = text(u"imdb"_s); !imdb.isEmpty())
         add(u"imdb"_s, tr("IMDb"), imdb, (u"https://www.imdb.com/title/%1/"_s.arg(imdb)));
+    return facts;
+}
+
+QList<Fact> AboutFacts::factsOf(const BitTorrent::Torrent *torrent, const QJsonObject &about, const ReleaseInfo &release)
+{
+    using Utils::Misc::friendlyUnit;
+    const bool isRunning = !torrent->isFinished();
+    const bool isKnown = torrent->hasMetadata();
+
+    QList<Fact> facts = factsOf(torrent->name(), about, release);
+    const auto add = [&facts](const QString &key, const QString &label, const QString &value, const QString &link = {}, const int lines = 2)
+    {
+        if (!value.trimmed().isEmpty() && isShown(key))
+            facts.append({.key = key, .label = label, .text = value.trimmed(), .link = link, .lines = lines});
+    };
 
     // ---- this version of it
     const auto *pictures = Pictures::instance();

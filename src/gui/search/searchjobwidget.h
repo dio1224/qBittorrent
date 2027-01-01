@@ -29,6 +29,8 @@
 
 #pragma once
 
+#include <functional>
+
 #include <QElapsedTimer>
 #include <QHash>
 #include <QPointer>
@@ -36,11 +38,14 @@
 #include <QStringList>
 #include <QWidget>
 
+#include "base/bittorrent/infohash.h"
 #include "base/search/searchhandler.h"
 #include "base/settingvalue.h"
 #include "gui/guiaddtorrentmanager.h"
 #include "gui/guiapplicationcomponent.h"
+#include "gui/pictures/picturepane.h"
 #include "gui/pictures/resultstills.h"
+#include "gui/pictures/twinfinder.h"
 #include "morefrom.h"
 #include "releaseinfo.h"
 #include "searchsortmodel.h"
@@ -61,7 +66,8 @@ class QTimer;
 class LineEdit;
 class ListViews;
 class PictureList;
-class PicturePane;
+class PictureWindow;
+class ResultPanel;
 class Sample;
 class SearchHandler;
 class SearchSortModel;
@@ -152,13 +158,14 @@ public:
     // A list of torrents in the browser, taken over into this tab: the panel beside it shows them the way a search is shown.
     // The browser reads the results' own pages, too: phoneState() says which, and gets them with takePage()
     void takeList(const QString &address, const QString &pattern, const QList<SearchResult> &results);
-    void takePage(const QString &page, const QString &link, const QString &html);
+    void takePage(const QString &page, const QString &link, const QString &html, const QJsonObject &pictures = {});
     QString listAddress() const;
     qint64 sinceAsked() const;          // milliseconds since the panel last looked at it
     void becomeSearch();                // from now on it's one like the others
 
     // As icons, as a list, or as a gallery
     ListViews *views() const;
+    ResultPanel *panel() const;         // under the list
 
 signals:
     void resultsCountUpdated();
@@ -168,6 +175,7 @@ signals:
     void moreRequested(const MoreFrom &more);
     void lookRequested(const LookFor &look);
     void selectionChanged();
+    void panelShown(bool isShown);
 
 protected:
     void keyPressEvent(QKeyEvent *event) override;
@@ -199,6 +207,7 @@ private:
         QHash<QString, QString> siteOfPage;
         QList<MoreFrom::Uploader> uploaders;
         bool isLinkMissing = false; // only its page has it, and that wasn't read yet
+        BitTorrent::TorrentID art;  // whose artwork it shows, see Titles::idOf()
     };
 
     void loadSettings();
@@ -240,6 +249,8 @@ private:
     QList<std::pair<QString, int>> valuesOf(int column) const;     // and how many rows have each
     void lookUpDetails();
     void lookUpRows(const QList<int> &rows);
+    void sayDetails(const QString &text, bool isOver);
+    void sayProgress();
     void readDetailsOutput();
     void applyDetails(const class QJsonObject &details);
     void stopDetailsLookup();
@@ -256,6 +267,12 @@ private:
     void rememberPage(int row, const QString &page, bool isMain);
     QString bestPage(int row) const;
     QList<Picture> picturesOf(int row) const;
+    QList<Picture> picturesOrArt(int row) const;    // the film's artwork until there's something from the torrent
+    void wantArt(int row);
+    // The same torrent on other sites
+    TwinFinder::Wish twinWish(int row) const;
+    void getElsewhere(const TwinFinder::Wish &wish, const std::function<void (const TwinFinder::Twin &twin)> &then);
+    void takeTwin(const QString &page, bool isOver);
     QString pageToRead(int row) const;
     void setLink(int row, const QString &link);
     bool hasStills(int row) const;                  // it's a video, so they can come from the file
@@ -266,10 +283,16 @@ private:
     QString pictureHint(int row) const;
     void readPagesSoon();
     void readPages();
+    QModelIndex shownIndex() const;
     int currentRow() const;
-    void showViewer(bool shown);
-    void updateViewer();
-    void fillViewer();
+    PicturePane::Subject subjectOf(int row) const;
+    void updatePanel();                             // what's under the list, and the large pictures
+    void fillAbout(int row);
+    void openPageOfCurrent();
+    void connectPane(const PicturePane *pane);
+    PictureWindow *pictureWindow();
+    void showLarge(int picture);
+    void showFiles();
     void playSample(int file = -1);
     void makeStills(int row);
     bool canSample(int row) const;
@@ -298,6 +321,8 @@ private:
     QStringList m_askedPlugins;                 // the sites the search was for (a retry only asks some of them)
     QString m_searchPattern;
     QString m_listAddress;                      // of the page in the browser it was taken from
+    QHash<QString, QList<std::function<void (const TwinFinder::Twin &twin)>>> m_elsewhere;     // page -> who waits for it
+    QSet<BitTorrent::TorrentID> m_artAsked;     // see Titles::idOf()
     QStringList m_wantedPages;                  // for the browser to read, the most important first
     QSet<QString> m_takenPages;                 // the ones it has read
     QList<SearchResult> m_searchResults;
@@ -348,8 +373,12 @@ private:
     QString m_detailsStatus;                    // shown on the results line
 
     PictureList *m_pictureList = nullptr;
-    PicturePane *m_viewer = nullptr;
+    PicturePane *m_viewer = nullptr;            // over the gallery
+    QPointer<PictureWindow> m_window;           // for one picture, or a sample
+    ResultPanel *m_panel = nullptr;
+    QTimer *m_panelTimer = nullptr;
     QTimer *m_filesTimer = nullptr;
+    QTimer *m_titleTimer = nullptr;
     ListViews *m_views = nullptr;
     QSplitter *m_splitter = nullptr;
     QTimer *m_pagesTimer = nullptr;
@@ -357,8 +386,6 @@ private:
     QHash<QString, QList<int>> m_rowsByPage;
     QElapsedTimer m_phoneAsked;             // for this tab, and how much of it
     int m_phoneRows = 0;
-    SettingValue<bool> m_storeViewerShown;
-    SettingValue<int> m_storeViewerWidth;
 
     QStandardItemModel *m_searchListModel = nullptr;
     SearchSortModel *m_proxyModel = nullptr;

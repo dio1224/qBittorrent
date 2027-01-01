@@ -53,6 +53,7 @@
 #include "base/settingvalue.h"
 #include "base/utils/misc.h"
 #include "gui/pictures/listviews.h"
+#include "gui/pictures/look.h"
 #include "gui/pictures/viewbar.h"
 #include "gui/search/searchwidget.h"
 #include "gui/transferlistfilterswidget.h"
@@ -716,6 +717,17 @@ void WindowShell::update()
             if (m_log)
                 rows.append({.id = u"page/log"_s, .name = tr("Log"), .symbol = u"text.alignleft"_s, .isChosen = (page() == Page::Log)});
         }
+    }
+    if (page() == Page::Downloads)
+    {
+        // each section looks the way it was left
+        QStringList places;
+        for (const Sidebar::Row &row : asConst(rows))
+        {
+            if (row.isChosen && (m_filterOf.value(row.id).row() + (row.id.startsWith(u"status/") ? 0 : 1) > 0))
+                places.append(row.id);
+        }
+        Look::of(Look::Where::Downloads)->setPlace(places.join(u'|'));
     }
     m_sidebar->setRows(rows);
     updateToolbar();

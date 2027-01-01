@@ -78,6 +78,7 @@ public:
 
 signals:
     void opened(const QModelIndex &index, int picture);
+    void enlarged(const QModelIndex &index, int picture);       // with two clicks
     void currentChanged(const QString &key, int index);
 
 protected:

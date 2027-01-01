@@ -370,6 +370,8 @@ namespace MacUtils
         for (NSUInteger i = 0; i < views.count; ++i)
             [views addObjectsFromArray:views[i].subviews];
         const Ivar account = class_getInstanceVariable(qtView, "m_buttons");
+        // what was pressed in the bar at the top has an account of its own: the slider there keeps the release to itself, too
+        const Ivar barAccount = class_getInstanceVariable(qtView, "m_frameStrutButtons");
         const auto letGo = [window](const NSEventType type)
         {
             return [NSEvent mouseEventWithType:type location:window.mouseLocationOutsideOfEventStream modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
@@ -391,6 +393,16 @@ namespace MacUtils
             // also a right-click made with Control and the left button
             if (isStuck(Qt::LeftButton) || isStuck(Qt::RightButton))
                 [view mouseUp:letGo(NSEventTypeLeftMouseUp)];
+
+            const SEL tell = NSSelectorFromString(@"handleFrameStrutMouseEvent:");
+            if (!barAccount || ![view respondsToSelector:tell])
+                continue;
+            const auto inBar = Qt::MouseButtons::fromInt(*reinterpret_cast<const int *>(reinterpret_cast<const char *>((__bridge const void *) view) + ivar_getOffset(barAccount)));
+            const auto say = reinterpret_cast<void (*)(id, SEL, NSEvent *)>([view methodForSelector:tell]);
+            if ((inBar & Qt::LeftButton) && !(held & 1))
+                say(view, tell, letGo(NSEventTypeLeftMouseUp));
+            if ((inBar & Qt::RightButton) && !(held & 2))
+                say(view, tell, letGo(NSEventTypeRightMouseUp));
         }
     }
 

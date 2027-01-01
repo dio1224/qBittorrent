@@ -43,6 +43,7 @@
 #include <QWidget>
 
 #include "base/global.h"
+#include "gui/macutilities.h"
 
 // The page's name and what there is to say about it. No button, so there's no glass under it
 @interface SWTitleView : NSView
@@ -82,6 +83,40 @@
 - (BOOL)mouseDownCanMoveWindow { return YES; }
 // The words keep a click to themselves, and the window couldn't be moved by its own name
 - (NSView *)hitTest:(NSPoint)point { return [super hitTest:point] ? self : nil; }
+@end
+
+// It keeps the button's release to itself. The page under it went on believing that it's held, and nothing reacted to the pointer until the next click:
+// no stills under it after the pictures were made larger (Dio, Jan 1). While it's held it stands where the hand is, whatever size came of it
+@interface SWSlider : NSSlider
+@property (nonatomic) BOOL isHeld;
+@end
+
+@implementation SWSlider
+- (void)mouseDown:(NSEvent *)event
+{
+    NSWindow *window = self.window;
+    self.isHeld = YES;
+    [super mouseDown:event];
+    if (NSEvent.pressedMouseButtons & 1)
+    {
+        // macOS 27 comes back right away and goes on with the events that follow. It's over when the button comes up
+        __block id monitor = nil;
+        monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseUp handler:^NSEvent *(NSEvent *up)
+        {
+            if (monitor)
+                [NSEvent removeMonitor:monitor];
+            monitor = nil;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.isHeld = NO;
+                MacUtils::settleMouseButtons(window);
+            });
+            return up;
+        }];
+        return;
+    }
+    self.isHeld = NO;
+    MacUtils::settleMouseButtons(window);
+}
 @end
 
 // Room that's as wide as it has to be
@@ -246,7 +281,7 @@ struct NativeToolbar::Private
     NSToolbar *toolbar = nil;
     SWTitleView *title = nil;
     __weak SWRoomView *room = nil;
-    __weak NSSlider *slider = nil;
+    __weak SWSlider *slider = nil;
     __weak NSSearchField *search = nil;
     QStringList order;                  // as they were added
     QString searchHint;
@@ -427,7 +462,7 @@ void NativeToolbar::addSlider(const QString &id, const QString &sliderName)
     Private *const p = d.get();
     d->helper.makers[id.toNSString()] = [^NSToolbarItem *(NSToolbarItemIdentifier identifier)
     {
-        NSSlider *slider = [NSSlider sliderWithValue:p->sliderValue minValue:0 maxValue:1 target:nil action:nil];
+        SWSlider *slider = [SWSlider sliderWithValue:p->sliderValue minValue:0 maxValue:1 target:nil action:nil];
         slider.controlSize = NSControlSizeSmall;
         slider.enabled = p->isSliderOn;
         slider.continuous = YES;
@@ -586,10 +621,10 @@ void NativeToolbar::setSlider(const double value, const bool isEnabled)
 {
     d->sliderValue = value;
     d->isSliderOn = isEnabled;
-    if (NSSlider *slider = d->slider)
+    if (SWSlider *slider = d->slider)
     {
         slider.enabled = isEnabled;
-        if (std::abs(slider.doubleValue - value) > 0.002)
+        if (!slider.isHeld && (std::abs(slider.doubleValue - value) > 0.002))
             slider.doubleValue = value;
     }
 }

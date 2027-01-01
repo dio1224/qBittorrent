@@ -1,4 +1,4 @@
-# VERSION: 1.04
+# VERSION: 1.05
 # Dio's build: artwork for a download that has no pictures of its own: the album's cover, the show's or film's poster, or
 # the episode's own still. Only services that are open to everyone: iTunes and Deezer (albums), TVmaze (shows), AniList
 # (anime), Cinemeta and Wikipedia (films). Nothing comes back unless the title, and the year when there is one, fit.
@@ -83,6 +83,12 @@ def video_name(name):
     # a film: the last year in front of the release words ("2001 A Space Odyssey 1968 2160p"), or the one in brackets
     words = re.search(r"\b(?:%s)\b" % VIDEO, n, re.I)
     years = [m for m in re.finditer(r"\b(19[1-9]\d|20[0-4]\d)\b", n) if 0 < m.start() and (not words or m.start() < words.start() or n[m.start() - 1] == "(")]
+    # "Title [1080p] [Italy, 1960, drama, BDRip]"
+    listed = None if years else re.search(r"\[[^\[\]]*?(?<=[\[ ,])(19[1-9]\d|20[0-4]\d)(?=\s*,)[^\[\]]*\]", n)
+    if listed:
+        title = re.split(r"\s*[\[(]", n)[0].strip(" -")
+        title = re.split(r"\s+(?:/|\|)\s+", title)[-1] if re.search(r"[\u0400-\u04ff]", title) else title
+        return {"title": title, "year": int(listed.group(1)), "season": -1, "episode": 0, "anime": False} if fold(title) else None
     if not years:
         # "Dragon Ball Z 30th Anniversary Complete 1080p"
         every = re.search(r"\b(?:\d{1,3}(?:st|nd|rd|th) anniversary )?(?:complete|batch)\b", n, re.I)
@@ -90,6 +96,8 @@ def video_name(name):
         return {"title": title, "year": 0, "season": 1, "episode": 0, "anime": False} if fold(title) else None
     year = next((m for m in years if n[m.start() - 1] == "(" and n[m.end():m.end() + 1] == ")"), years[-1])
     title = n[:year.start()].strip(" -([")
+    if words and 0 < words.start() < year.start():          # "Blade Runner 1080p BluRay (1982)"
+        title = (re.split(r"\s*[\[(]", n[:words.start()])[0] or n[:words.start()]).strip(" -([")
     shorter = re.sub(r"\s*\b(?:%s)\b.*$" % EDITION, "", title, flags=re.I).strip(" -([")
     title = shorter if fold(shorter) not in ("", "a", "an", "the") else title        # "A Complete Unknown"
     title = re.split(r"\s+(?:/|\|)\s+", title)[-1] if re.search(r"[\u0400-\u04ff]", title) else title      # "Название / Title"

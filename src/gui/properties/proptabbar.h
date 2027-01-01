@@ -53,6 +53,7 @@ public:
     ~PropTabBar() override;
 
     int currentIndex() const;
+    void toggle();          // away with it, or back to what was there
 
 signals:
     void tabChanged(int index);

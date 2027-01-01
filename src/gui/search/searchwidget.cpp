@@ -78,6 +78,7 @@
 #include "base/utils/fs.h"
 #include "base/utils/io.h"
 #include "gui/desktopintegration.h"
+#include "gui/forget.h"
 #include "gui/interfaces/iguiapplication.h"
 #include "gui/pictures/chromereader.h"
 #include "gui/pictures/pictures.h"
@@ -492,6 +493,7 @@ SearchWidget::SearchWidget(IGUIApplication *app, QWidget *parent)
         , .filters = m_filterBuilder, .below = {sitesButton, extrasButton}}, this);
     m_ui->stackedPages->addWidget(m_startPage);
     connect(m_startPage, &StartPage::picked, this, &SearchWidget::search);
+    connect(Forget::instance(), &Forget::forgotten, this, &SearchWidget::forgetAll);
 
     m_downloadAction = new QAction(UIThemeManager::instance()->getIcon(u"download"_s), tr("Download"), this);
     m_downloadAction->setToolTip(tr("Download the results that are selected"));
@@ -746,6 +748,7 @@ int SearchWidget::addTab(const QString &tabID, SearchJobWidget *searchJobWdget)
     connect(searchJobWdget, &SearchJobWidget::filtersChanged, this, [searchJobWdget]() { storeTabFilters(searchJobWdget); });
     connect(searchJobWdget, &SearchJobWidget::moreRequested, this, &SearchWidget::showMore);
     connect(searchJobWdget, &SearchJobWidget::lookRequested, this, &SearchWidget::lookFor);
+    connect(searchJobWdget, &SearchJobWidget::panelShown, this, &SearchWidget::currentViewsChanged);
     connect(searchJobWdget, &SearchJobWidget::resultsCountUpdated, this, &SearchWidget::tabsChanged);
     connect(searchJobWdget, &SearchJobWidget::selectionChanged, this, &SearchWidget::updateTabActions);
     m_tabWidgets.insert(tabID, searchJobWdget);
@@ -1016,6 +1019,11 @@ void SearchWidget::updateTabActions()
 ListViews *SearchWidget::currentViews() const
 {
     return m_currentSearchTab ? m_currentSearchTab->views() : nullptr;
+}
+
+ResultPanel *SearchWidget::currentPanel() const
+{
+    return m_currentSearchTab ? m_currentSearchTab->panel() : nullptr;
 }
 
 void SearchWidget::selectMultipleBox([[maybe_unused]] const int index)
@@ -1322,7 +1330,7 @@ QJsonObject SearchWidget::answerPhone(const QJsonObject &request)
 
     if (what == u"read")
     {
-        tab->takePage(request[u"page"_s].toString(), request[u"link"_s].toString(), request[u"html"_s].toString());
+        tab->takePage(request[u"page"_s].toString(), request[u"link"_s].toString(), request[u"html"_s].toString(), request[u"pics"_s].toObject());
         return {{u"ok"_s, true}};
     }
     if (m_lists.contains(tabID))
@@ -1500,6 +1508,20 @@ void SearchWidget::closeAllTabs()
     }
 
     saveSession();
+}
+
+// Everything that was searched for, see Forget
+void SearchWidget::forgetAll()
+{
+    closeAllTabs();
+    qDeleteAll(std::exchange(m_lists, {}));
+    if (m_searchPatternCompleterModel)
+        m_searchPatternCompleterModel->setStringList({});
+    QMetaObject::invokeMethod(m_dataStorage, &SearchWidget::DataStorage::removeHistory);
+    m_ui->lineEditSearchPattern->clear();
+    if (m_startPage)
+        m_startPage->setRecent({});
+    emit tabsChanged();
 }
 
 void SearchWidget::refreshTab(SearchJobWidget *searchJobWidget)

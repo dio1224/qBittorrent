@@ -1565,7 +1565,9 @@ void Sample::tick()
             setState(State::Loading, waiting);
         else if ((m_work == Work::Stills) && (m_stillsMade > 0))
             setState(State::Loading, tr("Loading, %1 of %2").arg(QString::number(m_stillsMade), QString::number(m_stillCount)));
-        else
+        else if (traffic.peers > 0)
             setState(State::Loading, tr("Loading, %1 from %2").arg(Utils::Misc::friendlyUnit(traffic.speed, true), sources));
+        else
+            setState(State::Loading, tr("Loading, %1").arg(Utils::Misc::friendlyUnit(traffic.speed, true)));
     }
 }

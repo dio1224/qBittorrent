@@ -94,13 +94,18 @@
 #include "gui/pictures/picturerow.h"
 #include "gui/pictures/pictures.h"
 #include "gui/pictures/contents.h"
+#include "gui/pictures/filetree.h"
+#include "gui/pictures/picturewindow.h"
 #include "gui/pictures/sample.h"
+#include "gui/pictures/titles.h"
+#include "gui/properties/aboutpanel.h"
 #include "gui/shell/controls.h"
 #include "gui/shell/symbols.h"
 #include "gui/uithememanager.h"
 #include "dioextrasmenu.h"
 #include "listing.h"
 #include "lookfor.h"
+#include "resultpanel.h"
 #include "plexlibrary.h"
 #include "searchfilterbuilder.h"
 #include "searchsynonyms.h"
@@ -471,8 +476,6 @@ SearchJobWidget::SearchJobWidget(const QString &id, IGUIApplication *app, QWidge
     , m_nameFilteringMode {u"Search/FilteringMode"_s}
     , m_id {id}
     , m_ui {new Ui::SearchJobWidget}
-    , m_storeViewerShown {u"Dio/SearchViewer"_s}
-    , m_storeViewerWidth {u"Dio/SearchViewerWidth"_s}
 {
     m_ui->setupUi(this);
     openTabs().append(this);
@@ -1075,10 +1078,28 @@ void SearchJobWidget::downloadTorrent(const QModelIndex &rowIndex, const AddTorr
     const QString page = bestPage(row);
     const QJsonObject with = comesWith(row);
 
+    const auto elsewhere = [this, option, page, with, wish = twinWish(row)](const QString &why)
+    {
+        getElsewhere(wish, [this, option, page, with, name = wish.name, why](const TwinFinder::Twin &twin)
+        {
+            if (!twin.isSame)
+            {
+                app()->desktopIntegration()->showNotification(tr("Not Downloaded: %1").arg(name)
+                    , (why.isEmpty() ? tr("The site didn't hand over the torrent, and no other site has the same one.") : tr("%1. No other site has the same one.").arg(why)));
+                return;
+            }
+            Pictures::instance()->comesFrom(twin.link, page, with);
+            addTorrentToSession(twin.link, option);
+        });
+    };
     if (torrentUrl.startsWith(u"magnet:", Qt::CaseInsensitive))
     {
         Pictures::instance()->comesFrom(torrentUrl, page, with);
         addTorrentToSession(torrentUrl, option);
+    }
+    else if (m_rowInfo.at(row).isLinkMissing)
+    {
+        elsewhere({});
     }
     else
     {
@@ -1086,11 +1107,13 @@ void SearchJobWidget::downloadTorrent(const QModelIndex &rowIndex, const AddTorr
         connect(downloadHandler, &SearchDownloadHandler::picturesFound, Pictures::instance()
             , [page](const QJsonArray &pictures) { Pictures::instance()->setPage(page, pictures); });
         connect(downloadHandler, &SearchDownloadHandler::downloadFinished, this
-            , [this, downloadHandler, option, page, with](const QString &source, [[maybe_unused]] const QString &errorMessage)
+            , [this, downloadHandler, option, page, with, elsewhere](const QString &source, const QString &errorMessage)
         {
+            downloadHandler->deleteLater();
+            if (source.isEmpty())
+                return elsewhere(errorMessage.trimmed().left(160));
             Pictures::instance()->comesFrom(source, page, with);
             addTorrentToSession(source, option);
-            downloadHandler->deleteLater();
         });
     }
 
@@ -1254,12 +1277,16 @@ void SearchJobWidget::updateNameFilter()
     m_nameFilteringMode = filteringMode;
 
     updateResultsCount();
+    if (m_views)
+        m_views->showBeginning();
 }
 
 void SearchJobWidget::setFilterRules(const QList<SearchSortModel::FilterRule> &rules, const bool matchAll)
 {
     m_proxyModel->setFilterRules(rules, matchAll);
     updateResultsCount();
+    if (m_views)
+        m_views->showBeginning();
 }
 
 void SearchJobWidget::updateSeedsFilter()
@@ -1269,6 +1296,8 @@ void SearchJobWidget::updateSeedsFilter()
 
     updateLimits();
     updateResultsCount();
+    if (m_views)
+        m_views->showBeginning();
 }
 
 void SearchJobWidget::updateSizeFilter()
@@ -1279,6 +1308,8 @@ void SearchJobWidget::updateSizeFilter()
         , sizeInBytes(m_ui->maxSize->value(), static_cast<SizeUnit>(m_ui->maxSizeUnit->currentIndex())));
 
     updateResultsCount();
+    if (m_views)
+        m_views->showBeginning();
 }
 
 void SearchJobWidget::fillFilterComboBoxes()
@@ -1320,6 +1351,8 @@ void SearchJobWidget::filterSearchResults(const QString &name)
         ? name : Utils::String::wildcardToRegexPattern(name));
     m_proxyModel->setFilterRegularExpression(QRegularExpression(pattern, QRegularExpression::CaseInsensitiveOption));
     updateResultsCount();
+    if (m_views)
+        m_views->showBeginning();
 }
 
 void SearchJobWidget::showFilterContextMenu()
@@ -1360,11 +1393,7 @@ void SearchJobWidget::contextMenuEvent(QContextMenuEvent *event)
         , this, [this] { playSample(); });
     sampleAction->setToolTip(tr("Loads and plays up to a minute of it, without downloading the rest"));
     sampleAction->setEnabled(canPlay);
-    QAction *filesAction = menu->addAction(Symbols::icon(u"list.bullet.indent"_s), tr("Show Files"), this, [this]
-    {
-        showViewer(true);
-        findFiles(currentRow());
-    });
+    QAction *filesAction = menu->addAction(Symbols::icon(u"list.bullet.indent"_s), tr("Show Files"), this, &SearchJobWidget::showFiles);
     filesAction->setToolTip(tr("What's in it, before it's downloaded"));
     filesAction->setEnabled(currentRow() >= 0);
     QAction *stillsAction = menu->addAction(UIThemeManager::instance()->getIcon(u"view-preview"_s), tr("Get stills from the file")
@@ -1634,6 +1663,7 @@ void SearchJobWidget::appendSearchResults(const QList<SearchResult> &results)
     }
     m_searchResults.append(kept);
     addResultsToModel(kept);
+    TwinFinder::instance()->learn(kept);
 }
 
 void SearchJobWidget::addResultsToModel(const QList<SearchResult> &results)
@@ -1762,12 +1792,18 @@ void SearchJobWidget::takeList(const QString &address, const QString &pattern, c
     readPagesSoon();
 }
 
-void SearchJobWidget::takePage(const QString &page, const QString &link, const QString &html)
+void SearchJobWidget::takePage(const QString &page, const QString &link, const QString &html, const QJsonObject &pictures)
 {
-    m_takenPages.insert(page);
-    m_wantedPages.removeAll(page);
+    // with nothing but the link the rest of the page is still to come
+    if (!html.isEmpty() || link.isEmpty())
+    {
+        m_takenPages.insert(page);
+        m_wantedPages.removeAll(page);
+    }
     for (const int row : m_rowsByPage.value(page))
         setLink(row, link);
+    for (auto iter = pictures.constBegin(); iter != pictures.constEnd(); ++iter)
+        Pictures::instance()->takeGiven(iter.key(), QByteArray::fromBase64(iter.value().toString().toLatin1()));
     if (!html.isEmpty())
         Pictures::instance()->readGiven(page, html);
     readPagesSoon();
@@ -2024,13 +2060,27 @@ void SearchJobWidget::findUploader(const int row)
         if (!isWebPage(page) || pictures->isAsking(page) || (pictures->pageState(page) == Pictures::Page::Asks) || (pictures->pageState(page) == Pictures::Page::Failed))
             continue;
         m_uploaderWanted = page;
-        m_detailsStatus = tr("looking for the uploader...");
-        updateResultsCount();
+        sayDetails(tr("Finding out who uploaded it\u2026"), false);
         Pictures::instance()->readPages(&m_uploaderAsk, {page}, true);
         return;
     }
-    m_detailsStatus = tr("this site wants to check for a robot, so only \"Look up details\" can read who uploaded it");
+    sayDetails(tr("This site checks for robots first. Look Up Details can find out who uploaded it."), true);
+}
+
+// On the line above the results, and in the panel for the ones it's about
+void SearchJobWidget::sayDetails(const QString &text, const bool isOver)
+{
+    m_detailsStatus = text;
     updateResultsCount();
+    m_panelTimer->start();
+    if (isOver && !text.isEmpty())
+    {
+        QTimer::singleShot(10s, this, [this, text]
+        {
+            if (!m_detailsProcess && (m_detailsStatus == text))
+                sayDetails({}, true);
+        });
+    }
 }
 
 void SearchJobWidget::uploaderFound(const QString &page)
@@ -2045,14 +2095,13 @@ void SearchJobWidget::uploaderFound(const QString &page)
     const int row = m_rowsByPage.value(page).value(0, -1);
     const QList<MoreFrom::Uploader> uploaders = (row >= 0) ? m_rowInfo.at(row).uploaders : QList<MoreFrom::Uploader>();
     if (!uploaders.isEmpty())
-        m_detailsStatus = tr("uploaded by %1").arg(uploaders.first().name.toHtmlEscaped());
+        sayDetails(tr("Uploaded by %1").arg(uploaders.first().name.toHtmlEscaped()), true);
     else if (state == Pictures::Page::Asks)
-        m_detailsStatus = tr("this site wants to check for a robot, so only \"Look up details\" can read who uploaded it");
+        sayDetails(tr("This site checks for robots first. Look Up Details can find out who uploaded it."), true);
     else if (state == Pictures::Page::Failed)
-        m_detailsStatus = tr("the page couldn't be read");
+        sayDetails(tr("Its page couldn't be opened"), true);
     else
-        m_detailsStatus = tr("the page doesn't say who uploaded it");
-    updateResultsCount();
+        sayDetails(tr("Its page doesn't say who uploaded it"), true);
 }
 
 QJsonObject SearchJobWidget::comesWith(const int row) const
@@ -2140,8 +2189,7 @@ void SearchJobWidget::lookUpRows(const QList<int> &rows)
     }
     if (urls.isEmpty())
     {
-        m_detailsStatus = tr("no pages to read");
-        updateResultsCount();
+        sayDetails(tr("There's no page to look up details on"), true);
         return;
     }
 
@@ -2157,21 +2205,25 @@ void SearchJobWidget::lookUpRows(const QList<int> &rows)
     connect(m_detailsProcess, &QProcess::finished, this, [this]()
     {
         readDetailsOutput();
-        m_detailsStatus = tr("pages: %1 of %2 had more").arg(m_detailsImproved).arg(m_detailsDone);
-        if (!m_detailsFailures.isEmpty())
-            m_detailsStatus += tr(", %1 failed").arg(m_detailsFailures.size());
-        updateResultsCount();
         m_detailsProcess->deleteLater();
         m_detailsProcess = nullptr;
+        const int failed = static_cast<int>(m_detailsFailures.size()) + (m_detailsTotal - m_detailsDone);
+        QString text;
+        if (m_detailsTotal == 1)
+            text = (failed > 0) ? tr("Its page couldn't be opened") : (m_detailsImproved > 0) ? tr("Details added") : tr("Its page has nothing new");
+        else if (failed == m_detailsTotal)
+            text = tr("None of the %1 pages could be opened").arg(m_detailsTotal);
+        else
+            text = tr("Details added for %1 of %2").arg(m_detailsImproved).arg(m_detailsTotal) + ((failed > 0) ? tr(", %1 couldn't be opened").arg(failed) : QString());
+        sayDetails(text, true);
     });
     connect(m_detailsProcess, &QProcess::errorOccurred, this, [this](const QProcess::ProcessError error)
     {
         if (error == QProcess::FailedToStart)
         {
-            m_detailsStatus = tr("couldn't start Python to read the pages");
-            updateResultsCount();
             m_detailsProcess->deleteLater();
             m_detailsProcess = nullptr;
+            sayDetails(tr("The details couldn't be looked up"), true);
         }
     });
     QTimer::singleShot(5min, m_detailsProcess, &QProcess::kill);
@@ -2181,9 +2233,14 @@ void SearchJobWidget::lookUpRows(const QList<int> &rows)
     m_detailsImproved = 0;
     m_detailsFailures.clear();
     m_detailsBuffer.clear();
-    m_detailsStatus = tr("reading pages 0/%1...").arg(m_detailsTotal);
-    updateResultsCount();
+    sayProgress();
     m_detailsProcess->start(QIODevice::ReadOnly);
+}
+
+void SearchJobWidget::sayProgress()
+{
+    sayDetails(((m_detailsTotal == 1) ? tr("Looking up details\u2026")
+        : tr("Looking up details, %1 of %2\u2026").arg(std::min((m_detailsDone + 1), m_detailsTotal)).arg(m_detailsTotal)), false);
 }
 
 void SearchJobWidget::readDetailsOutput()
@@ -2221,10 +2278,7 @@ void SearchJobWidget::applyDetails(const QJsonObject &details)
             ++m_detailsImproved;
     }
     if (m_detailsProcess)
-    {
-        m_detailsStatus = tr("reading pages %1/%2...").arg(m_detailsDone).arg(m_detailsTotal);
-        updateResultsCount();
-    }
+        sayProgress();
 }
 
 bool SearchJobWidget::addDetails(const int row, const QJsonObject &details, const QString &page)
@@ -2601,7 +2655,7 @@ QJsonObject SearchJobWidget::phoneState(const int limit)
             {u"user"_s, cell(SearchSortModel::USER).toString()},
             {u"more"_s, more},
             {u"row"_s, sourceRow},
-            {u"pics"_s, PhonePictures::instance()->list(picturesOf(sourceRow))},
+            {u"pics"_s, PhonePictures::instance()->list(picturesOrArt(sourceRow))},
             {u"asks"_s, isAsking},
             {u"looking"_s, (m_detailsProcess && m_detailsRows.contains(page))},
             {u"making"_s, ((stills->state(pages.value(0)) == ResultStills::State::Working) ? stills->message(pages.value(0)) : QString())},
@@ -2771,9 +2825,6 @@ QJsonObject SearchJobWidget::phoneAct(const QString &what, const QJsonObject &re
             return no(tr("This result has no download link"));
         // the browser fetched it: only there it's signed in
         const QByteArray file = QByteArray::fromBase64(request[u"file"_s].toString().toLatin1());
-        if (m_rowInfo.at(index.row()).isLinkMissing && file.isEmpty())
-            return no(tr("Its page didn't say where the torrent is"));
-
         // nobody is at the computer to answer a dialog
         const QString page = bestPage(index.row());
         const auto add = [this, link, page, with = comesWith(index.row()), phone = request[u"phone"_s].toString()](const QString &source)
@@ -2784,9 +2835,24 @@ QJsonObject SearchJobWidget::phoneAct(const QString &what, const QJsonObject &re
             m_phoneAdded[link] = app()->addTorrentManager()->addTorrent(source, {}, AddTorrentOption::SkipDialog)
                 ? u"added"_s : tr("It couldn't be added. It may already be in the list");
         };
+        const auto elsewhere = [this, link, add, wish = twinWish(index.row())](const QString &why)
+        {
+            m_phoneAdded[link] = u"adding"_s;
+            getElsewhere(wish, [this, link, add, why](const TwinFinder::Twin &twin)
+            {
+                if (twin.isSame)
+                    add(twin.link);
+                else
+                    m_phoneAdded[link] = why.isEmpty() ? tr("Its site didn't hand over the torrent, and no other one has the same") : why;
+            });
+        };
         if (link.startsWith(u"magnet:", Qt::CaseInsensitive))
         {
             add(link);
+        }
+        else if (file.isEmpty() && (m_rowInfo.at(index.row()).isLinkMissing || request[u"twin"_s].toBool()))
+        {
+            elsewhere({});
         }
         else if (!file.isEmpty())
         {
@@ -2807,10 +2873,10 @@ QJsonObject SearchJobWidget::phoneAct(const QString &what, const QJsonObject &re
             connect(handler, &SearchDownloadHandler::picturesFound, Pictures::instance()
                 , [page](const QJsonArray &pictures) { Pictures::instance()->setPage(page, pictures); });
             connect(handler, &SearchDownloadHandler::downloadFinished, this
-                , [this, handler, link, add](const QString &source, const QString &errorMessage)
+                , [handler, add, elsewhere](const QString &source, const QString &errorMessage)
             {
                 if (source.isEmpty())
-                    m_phoneAdded[link] = errorMessage.isEmpty() ? tr("The site didn't hand over the torrent") : errorMessage.left(160);
+                    elsewhere(errorMessage.trimmed().left(160));
                 else
                     add(source);
                 handler->deleteLater();
@@ -2848,7 +2914,8 @@ void SearchJobWidget::clearResults()
 {
     stopDetailsLookup();
     forgetPictures();
-    showViewer(false);
+    if (m_window)
+        m_window->close();
     m_pictureList->clear();
     m_searchListModel->removeRows(0, m_searchListModel->rowCount());
     m_rowsByPage.clear();
@@ -2856,6 +2923,7 @@ void SearchJobWidget::clearResults()
     m_rowByHash.clear();
     m_rowsByNameKey.clear();
     m_titles.clear();
+    m_artAsked.clear();
     m_mergedCount = 0;
 }
 
@@ -2881,7 +2949,7 @@ void SearchJobWidget::createPictures()
     m_pictureList = new PictureList(list, SearchSortModel::NAME, [this, rowOf](const QModelIndex &index)
     {
         const int row = rowOf(index);
-        return PictureList::Entry {.key = QString::number(row), .pictures = picturesOf(row)};
+        return PictureList::Entry {.key = QString::number(row), .pictures = picturesOrArt(row)};
     });
     m_pictureList->setHint([this, rowOf](const QModelIndex &index) { return pictureHint(rowOf(index)); });
     list->setItemDelegate(new ResultDelegate(m_pictureList, this));
@@ -2894,68 +2962,145 @@ void SearchJobWidget::createPictures()
         isPlaced = true;
     }
 
-    m_viewer = new PicturePane(this);
+    m_viewer = new PicturePane(PicturePane::Place::Gallery, this);
     m_viewer->hide();
-    m_splitter = new QSplitter(Qt::Horizontal, this);
+    connectPane(m_viewer);
+
+    m_splitter = new QSplitter(Qt::Vertical, this);
     m_splitter->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    m_splitter->setFrameShape(QFrame::NoFrame);
     delete m_ui->verticalLayout->replaceWidget(list, m_splitter);
     m_ui->verticalLayout->setStretchFactor(m_splitter, 1);
     m_splitter->addWidget(list);
-    m_splitter->addWidget(m_viewer);
+    m_panel = new ResultPanel(m_splitter);
+    m_splitter->addWidget(m_panel);
     m_splitter->setChildrenCollapsible(false);
     m_splitter->setStretchFactor(0, 1);
     m_splitter->setStretchFactor(1, 0);
-    connect(m_splitter, &QSplitter::splitterMoved, this, [this] { m_storeViewerWidth = m_splitter->sizes().value(1); });
-
-    connect(m_pictureList, &PictureList::opened, this, [this, rowOf](const QModelIndex &index, const int picture)
+    connect(m_splitter, &QSplitter::splitterMoved, m_panel, &ResultPanel::rememberHeight);
+    connect(m_panel, &ResultPanel::openChanged, this, [this](const bool isOpen)
     {
-        m_ui->resultsBrowser->selectionModel()->setCurrentIndex(index, QItemSelectionModel::NoUpdate);
-        m_pictureList->setCurrent(QString::number(rowOf(index)), picture);
-        showViewer(true);
-        m_viewer->setCurrent(picture);
+        updatePanel();
+        emit panelShown(isOpen);
     });
-    connect(list->selectionModel(), &QItemSelectionModel::selectionChanged, this, &SearchJobWidget::selectionChanged);
-    connect(list->selectionModel(), &QItemSelectionModel::currentChanged, this, [this](const QModelIndex &current)
+    connect(m_panel, &ResultPanel::turnedTo, this, &SearchJobWidget::updatePanel);
+
+    const AboutPanel *about = m_panel->about();
+    connect(about, &AboutPanel::downloadRequested, this, [this] { downloadTorrent(shownIndex()); });
+    connect(about, &AboutPanel::sampleRequested, this, [this] { playSample(); });
+    connect(about, &AboutPanel::stillsRequested, this, [this] { makeStills(currentRow()); });
+    connect(about, &AboutPanel::lookUpRequested, this, [this] { lookUpRows({currentRow()}); });
+    connect(about, &AboutPanel::pageRequested, this, &SearchJobWidget::openPageOfCurrent);
+    connect(about, &AboutPanel::pictureRequested, this, &SearchJobWidget::showLarge);
+    connect(about, &AboutPanel::pictureTurned, this, [this](const int picture)
     {
-        if (current.isValid() && m_storeViewerShown.get(false) && Pictures::instance()->isEnabled())
-            showViewer(true);
+        if (const int row = currentRow(); (row >= 0) && (picture >= 0))
+            m_pictureList->setCurrent(QString::number(row), picture);
+    });
+    connect(about, &AboutPanel::moreRequested, this, &SearchJobWidget::moreRequested);
+    connect(about, &AboutPanel::lookRequested, this, &SearchJobWidget::lookRequested);
+    connect(m_panel->files(), &FileTree::askRequested, this, [this] { findFiles(currentRow()); });
+    connect(m_panel->files(), &FileTree::playRequested, this, &SearchJobWidget::playSample);
+
+    const auto choose = [this, rowOf](const QModelIndex &index, const int picture)
+    {
+        QItemSelectionModel *selection = m_ui->resultsBrowser->selectionModel();
+        selection->setCurrentIndex(index, (selection->isRowSelected(index.row(), index.parent()) ? QItemSelectionModel::NoUpdate
+            : (QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows)));
+        m_pictureList->setCurrent(QString::number(rowOf(index)), picture);
+    };
+    // the panel under the list turns to it. Without the panel it opens large
+    connect(m_pictureList, &PictureList::opened, this, [this, choose](const QModelIndex &index, const int picture)
+    {
+        choose(index, picture);
+        if (!m_panel->about()->isVisible())
+            return showLarge(picture);
+        updatePanel();
+        m_panel->about()->showPicture(picture);
+    });
+    connect(m_pictureList, &PictureList::enlarged, this, [this, choose](const QModelIndex &index, const int picture)
+    {
+        choose(index, picture);
+        showLarge(picture);
+    });
+    connect(list->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this]
+    {
+        updatePanel();
+        emit selectionChanged();
+    });
+    connect(list->selectionModel(), &QItemSelectionModel::currentChanged, this, [this]
+    {
+        updatePanel();
         readPagesSoon();
     });
+    // what comes in while the search goes on
+    m_panelTimer = new QTimer(this);
+    m_panelTimer->setSingleShot(true);
+    m_panelTimer->setInterval(120ms);
+    connect(m_panelTimer, &QTimer::timeout, this, &SearchJobWidget::updatePanel);
+    connect(m_searchListModel, &QAbstractItemModel::dataChanged, this, [this](const QModelIndex &from, const QModelIndex &to)
+    {
+        if (const int row = currentRow(); (row >= from.row()) && (row <= to.row()))
+            m_panelTimer->start();
+    });
+    connect(m_searchListModel, &QAbstractItemModel::rowsRemoved, m_panelTimer, qOverload<>(&QTimer::start));
 
-    connect(m_viewer, &PicturePane::currentChanged, m_pictureList, &PictureList::setCurrent);
-    connect(m_viewer, &PicturePane::sampleRequested, this, [this] { playSample(); });
-    connect(m_viewer, &PicturePane::stillsRequested, this, [this] { makeStills(currentRow()); });
-    connect(m_viewer, &PicturePane::lookUpRequested, this, &SearchJobWidget::lookUpDetails);
-    connect(m_viewer, &PicturePane::downloadRequested, this, [this] { downloadTorrent(m_ui->resultsBrowser->currentIndex()); });
-    connect(m_viewer, &PicturePane::filesRequested, this, [this] { findFiles(currentRow()); });
-    connect(m_viewer, &PicturePane::fileRequested, this, &SearchJobWidget::playSample);
     m_filesTimer = new QTimer(this);
     m_filesTimer->setSingleShot(true);
     m_filesTimer->setInterval(600);
     connect(m_filesTimer, &QTimer::timeout, this, [this]
     {
-        if (!m_viewer->isHidden())
+        if (isVisible() && m_panel->isOpen())
             findFiles(currentRow());
     });
     connect(Contents::instance(), &Contents::changed, this, [this]
     {
         if (isVisible())
-            updateViewer();
+            updatePanel();
     });
-    connect(m_viewer, &PicturePane::pageRequested, this, [this]
+
+    // which film or album it is, a little sooner
+    m_titleTimer = new QTimer(this);
+    m_titleTimer->setSingleShot(true);
+    m_titleTimer->setInterval(250ms);
+    connect(m_titleTimer, &QTimer::timeout, this, [this]
     {
-        const int row = currentRow();
-        const QString page = (row >= 0) ? m_searchListModel->index(row, SearchSortModel::DESC_LINK).data().toString() : QString();
-        if (isWebPage(page))
-            QDesktopServices::openUrl(QUrl(page));
+        if (const int row = currentRow(); (row >= 0) && isVisible() && m_panel->isOpen())
+            Titles::instance()->wantResult(m_searchListModel->index(row, SearchSortModel::NAME).data().toString(), m_rowInfo.at(row).release);
     });
-    connect(m_viewer, &PicturePane::closeRequested, this, [this]
+    connect(Titles::instance(), &Titles::changed, this, [this](const BitTorrent::TorrentID &id)
     {
-        if (m_views->isGallery())
+        if (const int row = currentRow(); (row >= 0) && (Titles::idOf(m_rowInfo.at(row).release) == id))
+            updatePanel();
+    });
+    connect(Titles::instance(), &Titles::artReady, this, [this](const BitTorrent::TorrentID &id)
+    {
+        if (!m_artAsked.contains(id))
             return;
-        m_storeViewerShown = false;
-        showViewer(false);
-        m_ui->resultsBrowser->setFocus();
+        m_ui->resultsBrowser->viewport()->update();
+        if (const int row = currentRow(); m_views && m_views->isGallery() && (row >= 0) && (m_rowInfo.at(row).art == id))
+            updatePanel();
+    });
+
+    // the same torrent, where it can be had
+    const auto twinNews = [this](const QString &page)
+    {
+        const QList<int> rows = m_rowsByPage.value(page);
+        if (rows.isEmpty())
+            return;
+        readPagesSoon();
+        if (rows.contains(currentRow()))
+            updatePanel();
+    };
+    connect(TwinFinder::instance(), &TwinFinder::found, this, [this, twinNews](const QString &page)
+    {
+        takeTwin(page, false);
+        twinNews(page);
+    });
+    connect(TwinFinder::instance(), &TwinFinder::over, this, [this, twinNews](const QString &page)
+    {
+        takeTwin(page, true);
+        twinNews(page);
     });
 
     createViews();
@@ -2992,12 +3137,11 @@ void SearchJobWidget::createPictures()
         }
         readPagesSoon();
         if (rows.contains(currentRow()))
-            updateViewer();
+            updatePanel();
     });
     connect(pictures, &Pictures::switched, this, [this]
     {
-        if (!Pictures::instance()->isEnabled())
-            showViewer(false);
+        updatePanel();
         readPagesSoon();
     });
     connect(ResultStills::instance(), &ResultStills::changed, this, [this](const QString &page)
@@ -3009,7 +3153,7 @@ void SearchJobWidget::createPictures()
         if (ResultStills::instance()->isOver(page))
             readPagesSoon();
         if (rows.contains(currentRow()))
-            updateViewer();
+            updatePanel();
     });
 }
 
@@ -3067,7 +3211,7 @@ void SearchJobWidget::createViews()
         tile.isDone = index.siblingAtColumn(0).data(LinkVisitedRole).toBool();
         return tile;
     });
-    connect(m_views, &ListViews::shown, this, [this] { showViewer(m_storeViewerShown.get(false)); });
+    connect(m_views, &ListViews::shown, this, &SearchJobWidget::updatePanel);
     connect(m_views, &ListViews::scrolled, this, &SearchJobWidget::readPagesSoon);
 }
 
@@ -3138,6 +3282,77 @@ QList<Picture> SearchJobWidget::picturesOf(const int row) const
     return stills + shown;
 }
 
+QList<Picture> SearchJobWidget::picturesOrArt(const int row) const
+{
+    QList<Picture> pictures = picturesOf(row);
+    if (!pictures.isEmpty() || (row < 0) || (row >= m_rowInfo.size()))
+        return pictures;
+    const auto *titles = Titles::instance();
+    const BitTorrent::TorrentID id = m_rowInfo.at(row).art;
+    if (!id.isValid())
+        return {};
+    // a wide one fills the place of a still
+    for (const Titles::Art art : {Titles::Art::Backdrop, Titles::Art::Poster})
+    {
+        if (const Path file = titles->artFile(id, art); titles->hasArt(id, art) && file.exists())
+            return {Picture {.small = QUrl::fromLocalFile(file.data()).toString(), .big = {}, .via = {}}};
+    }
+    return {};
+}
+
+// Only for what's looked at, and only films and shows: their names say what they are
+void SearchJobWidget::wantArt(const int row)
+{
+    const auto isFilm = [](const ReleaseInfo &release) { return (release.names.kind == ReleaseInfo::Kind::Video) && (release.names.season < 0) && (release.names.year > 0); };
+    if (m_rowInfo.at(row).art.isValid() || (m_rowInfo.at(row).release.names.kind != ReleaseInfo::Kind::Video) || !picturesOf(row).isEmpty())
+        return;
+    int like = row;
+    if (const ReleaseInfo &release = m_rowInfo.at(row).release; (release.names.season < 0) && (release.names.year <= 0))
+    {
+        // "Big Buck Bunny 1080p Surround": another one says which year that was
+        const QString &title = release.names.title;
+        const auto other = title.isEmpty() ? m_rowInfo.cend() : std::ranges::find_if(asConst(m_rowInfo), [&isFilm, &title](const RowInfo &info)
+        {
+            return isFilm(info.release) && (info.release.names.title.compare(title, Qt::CaseInsensitive) == 0);
+        });
+        if (other == m_rowInfo.cend())
+            return;
+        like = static_cast<int>(std::distance(m_rowInfo.cbegin(), other));
+    }
+    const ReleaseInfo &release = m_rowInfo.at(like).release;
+    const BitTorrent::TorrentID id = Titles::idOf(release);
+    if (!id.isValid() || (!m_artAsked.contains(id) && (m_artAsked.size() >= 60)))
+        return;
+    m_rowInfo[row].art = id;
+    if (m_artAsked.contains(id))
+        return;
+    m_artAsked.insert(id);
+    Titles::instance()->wantResult(m_searchListModel->index(like, SearchSortModel::NAME).data().toString(), release);
+}
+
+TwinFinder::Wish SearchJobWidget::twinWish(const int row) const
+{
+    const RowInfo &info = m_rowInfo.at(row);
+    return {.page = info.pages.value(0), .name = m_searchListModel->index(row, SearchSortModel::NAME).data().toString(), .size = info.size};
+}
+
+void SearchJobWidget::getElsewhere(const TwinFinder::Wish &wish, const std::function<void (const TwinFinder::Twin &twin)> &then)
+{
+    m_elsewhere[wish.page].append(then);
+    TwinFinder::instance()->wantNow(wish);
+}
+
+void SearchJobWidget::takeTwin(const QString &page, const bool isOver)
+{
+    if (!m_elsewhere.contains(page))
+        return;
+    const TwinFinder::Twin twin = TwinFinder::instance()->of(page);
+    if (!twin.isSame && !isOver)
+        return;
+    for (const auto &then : asConst(m_elsewhere.take(page)))
+        then(twin);
+}
+
 QString SearchJobWidget::pageToRead(const int row) const
 {
     if ((row < 0) || (row >= m_rowInfo.size()))
@@ -3203,8 +3418,14 @@ ResultStills::Wish SearchJobWidget::stillsOf(const int row) const
         if (const QString magnet = Pictures::instance()->pageDetails(page)[u"magnet"_s].toString(); !magnet.isEmpty())
         {
             wish.link = magnet;
-            break;
+            return wish;
         }
+    }
+    // the same torrent on another site
+    if (const TwinFinder::Twin twin = TwinFinder::instance()->of(wish.page); !twin.link.isEmpty())
+    {
+        wish.link = twin.link;
+        wish.engine = twin.site;
     }
     return wish;
 }
@@ -3247,14 +3468,16 @@ QString SearchJobWidget::pictureHint(const int row) const
     const ResultStills::State state = ResultStills::instance()->state(m_rowInfo.at(row).pages.value(0));
     if ((state == ResultStills::State::Waiting) || (state == ResultStills::State::Working))
         return why;
+    if (TwinFinder::instance()->isLooking(m_rowInfo.at(row).pages.value(0)))
+        return tr("Looking for the same torrent on other sites...");
     if (hasStills(row) && (state == ResultStills::State::Unknown))
-        return isComing ? tr("Its page is read first, to get to the video...") : isAsking ? tr("This site checks for a robot before it shows a page. \"Look up details\" gets the pictures") : QString();
+        return isComing ? tr("Its page is read first, to get to the video...") : isAsking ? tr("This site checks for robots first. Look Up Details gets its pictures.") : QString();
     if (!why.isEmpty())
         return isComing ? tr("%1. Looking for pictures on its page...").arg(why) : why;
     if (isComing)
         return tr("Looking for pictures...");
     if (isAsking)
-        return tr("This site checks for a robot before it shows a page. \"Look up details\" gets the pictures");
+        return tr("This site checks for robots first. Look Up Details gets its pictures.");
     if (hasPage)
         return tr("There are no pictures on its page");
     return tr("This site has no page to get pictures from");
@@ -3290,6 +3513,7 @@ void SearchJobWidget::readPages()
     {
         pictures->readPages(this, {});
         stills->want(this, {}, false);
+        TwinFinder::instance()->want(this, {}, false);
         return;
     }
 
@@ -3317,6 +3541,7 @@ void SearchJobWidget::readPages()
     QStringList pages;
     QStringList later;
     QList<ResultStills::Wish> wishes;
+    QList<TwinFinder::Wish> twins;
     qsizetype firstUnseen = -1;
     QList<bool> seen(count, false);
     for (qsizetype i = 0; i < order.size(); ++i)
@@ -3328,6 +3553,8 @@ void SearchJobWidget::readPages()
         if ((i >= inView) && (firstUnseen < 0))
             firstUnseen = wishes.size();
         const int row = m_proxyModel->mapToSource(m_proxyModel->index(shownRow, 0)).row();
+        if (i < inView)
+            wantArt(row);
         if (!hasStills(row))
         {
             if (const QString page = pageToRead(row); !page.isEmpty())
@@ -3339,9 +3566,12 @@ void SearchJobWidget::readPages()
         wish.isInView = (i < inView);
         if (wish.link.isEmpty() && wish.hash.isEmpty())
         {
-            // only its page knows the way to the torrent
-            if (const QString page = pageToRead(row); !page.isEmpty())
+            // only its page knows the way to the torrent. Where that can't be read just so, another site may have the same one
+            const QString page = pageToRead(row);
+            if (!page.isEmpty())
                 pages.append(page);
+            if (page.isEmpty() || isList || pictures->isAsking(page))
+                twins.append(twinWish(row));
         }
         else if (stills->isOver(wish.page))
         {
@@ -3365,49 +3595,86 @@ void SearchJobWidget::readPages()
     }
     pictures->readPages(this, (pages + later), isInFront);
     stills->want(this, wishes, isInFront);
+    TwinFinder::instance()->want(this, twins, isInFront);
+}
+
+// The one that the panel is about. A list makes its first line the current one when it gets the keyboard, without choosing it
+QModelIndex SearchJobWidget::shownIndex() const
+{
+    const QModelIndex index = m_ui->resultsBrowser->currentIndex();
+    const QItemSelectionModel *selection = m_ui->resultsBrowser->selectionModel();
+    if ((m_views && m_views->isGallery()) || (index.isValid() && selection->isRowSelected(index.row(), index.parent())))
+        return index;
+    return selection->selectedRows().value(0);
 }
 
 int SearchJobWidget::currentRow() const
 {
-    const QModelIndex index = m_ui->resultsBrowser->currentIndex();
+    const QModelIndex index = shownIndex();
     return index.isValid() ? m_proxyModel->mapToSource(index).row() : -1;
 }
 
-void SearchJobWidget::showViewer(const bool shown)
+ResultPanel *SearchJobWidget::panel() const
 {
-    // in the gallery it's always there
-    if (m_views->isGallery())
-        return fillViewer();
-    if (!shown)
-        return m_viewer->hide();
-    if (currentRow() < 0)
-        return;
-    m_storeViewerShown = true;
-    const bool isNew = m_viewer->isHidden();
-    fillViewer();
-    if (isNew)
-    {
-        const int width = std::clamp(m_storeViewerWidth.get(380), 260, std::max(260, (m_splitter->width() * 2 / 3)));
-        m_splitter->setSizes({(m_splitter->width() - width), width});
-        // the row stays in view next to it
-        m_ui->resultsBrowser->scrollTo(m_ui->resultsBrowser->currentIndex());
-    }
+    return m_panel;
 }
 
-void SearchJobWidget::updateViewer()
+void SearchJobWidget::connectPane(const PicturePane *pane)
 {
-    if (!m_viewer->isHidden())
-        fillViewer();
+    connect(pane, &PicturePane::currentChanged, m_pictureList, &PictureList::setCurrent);
+    connect(pane, &PicturePane::sampleRequested, this, [this] { playSample(); });
+    connect(pane, &PicturePane::stillsRequested, this, [this] { makeStills(currentRow()); });
+    connect(pane, &PicturePane::lookUpRequested, this, [this] { lookUpRows({currentRow()}); });
+    connect(pane, &PicturePane::downloadRequested, this, [this] { downloadTorrent(shownIndex()); });
+    connect(pane, &PicturePane::pageRequested, this, &SearchJobWidget::openPageOfCurrent);
 }
 
-void SearchJobWidget::fillViewer()
+void SearchJobWidget::openPageOfCurrent()
 {
     const int row = currentRow();
-    if ((row < 0) && m_views->isGallery())
-        return m_viewer->show({.key = {}, .title = {}, .detail = {}, .note = ((m_status == Status::Ongoing) ? tr("Searching...") : tr("Nothing here")), .pictures = {}});
-    if (row < 0)
-        return m_viewer->hide();
+    const QString page = (row >= 0) ? m_searchListModel->index(row, SearchSortModel::DESC_LINK).data().toString() : QString();
+    if (isWebPage(page))
+        QDesktopServices::openUrl(QUrl(page));
+}
 
+PictureWindow *SearchJobWidget::pictureWindow()
+{
+    if (!m_window)
+    {
+        m_window = new PictureWindow(window());
+        connect(this, &QObject::destroyed, m_window.data(), &QObject::deleteLater);
+        connectPane(m_window->pane());
+    }
+    return m_window;
+}
+
+void SearchJobWidget::showLarge(const int picture)
+{
+    const int row = currentRow();
+    if (row < 0)
+        return;
+    PicturePane::Subject subject = subjectOf(row);
+    if (picture < 0)
+    {
+        const Path file = Titles::instance()->artFile(Titles::idOf(m_rowInfo.at(row).release), Titles::Art::Poster);
+        if (file.exists())
+        {
+            subject.pictures = {Picture {.small = QUrl::fromLocalFile(file.data()).toString(), .big = {}, .via = {}}};
+            subject.isArtwork = true;
+        }
+    }
+    if (!subject.pictures.isEmpty())
+        pictureWindow()->open(subject, picture);
+}
+
+void SearchJobWidget::showFiles()
+{
+    m_panel->showFiles();
+    findFiles(currentRow());
+}
+
+PicturePane::Subject SearchJobWidget::subjectOf(const int row) const
+{
     const auto cell = [this, row](const int column) { return m_searchListModel->index(row, column).data().toString(); };
     PicturePane::Subject subject;
     subject.key = QString::number(row);
@@ -3415,42 +3682,149 @@ void SearchJobWidget::fillViewer()
     const int seeds = m_searchListModel->index(row, SearchSortModel::SEEDS).data(SearchSortModel::UnderlyingDataRole).toInt();
     QStringList detail {cell(SearchSortModel::SIZE)};
     if (seeds >= 0)
-        detail.append((seeds == 1) ? tr("1 seed") : tr("%1 seeds").arg(seeds));
+        detail.append((seeds == 1) ? tr("1 seeder") : tr("%1 seeders").arg(QLocale().toString(seeds)));
     detail.append(cell(SearchSortModel::ENGINE_NAME));
-    subject.detail = detail.join(u" \u00B7 "_s);
-    QStringList quality;
     for (const int column : {SearchSortModel::RESOLUTION, SearchSortModel::HDR_FORMAT, SearchSortModel::SOURCE, SearchSortModel::AUDIO, SearchSortModel::CODEC})
     {
         if (const QString text = cell(column); !text.isEmpty() && (text != u"SDR"))
-            quality.append(text);
+            detail.append(text);
     }
-    if (!quality.isEmpty())
-        subject.detail += u'\n' + quality.join(u" \u00B7 "_s);
+    subject.detail = detail.join(u" \u00B7 "_s);
     subject.note = pictureHint(row);
     subject.pictures = picturesOf(row);
     subject.current = m_pictureList->current(subject.key);
     subject.isMusic = (PictureRow::kindOf(subject.title) == PictureRow::Kind::Music);
     subject.canSample = canSample(row);
     const QString page = m_rowInfo.at(row).pages.value(0);
-    const auto *stills = ResultStills::instance();
-    subject.canMakeStills = subject.canSample && !subject.isMusic && (stills->state(page) != ResultStills::State::Working);
+    subject.canMakeStills = subject.canSample && !subject.isMusic && (ResultStills::instance()->state(page) != ResultStills::State::Working);
     subject.canDownload = true;
     subject.canOpenPage = isWebPage(cell(SearchSortModel::DESC_LINK));
     subject.canLookUp = subject.canOpenPage && !m_detailsProcess;
+    return subject;
+}
+
+void SearchJobWidget::updatePanel()
+{
+    const int row = currentRow();
+    const auto *stills = ResultStills::instance();
+    const QString page = (row >= 0) ? m_rowInfo.at(row).pages.value(0) : QString();
+    const QString doing = ((row >= 0) && (stills->state(page) == ResultStills::State::Working)) ? stills->message(page) : QString();
+    if (m_views && m_views->isGallery())
+    {
+        PicturePane::Subject subject = (row >= 0) ? subjectOf(row) : PicturePane::Subject();
+        if ((row >= 0) && subject.pictures.isEmpty())
+            subject.pictures = picturesOrArt(row);
+        m_viewer->show((row >= 0) ? subject : PicturePane::Subject {.key = {}, .title = {}, .detail = {}
+            , .note = ((m_status == Status::Ongoing) ? tr("Searching...") : tr("Nothing here")), .pictures = {}});
+        if (!doing.isEmpty())
+            m_viewer->setBusy(doing);
+    }
+    if ((row >= 0) && m_window && m_window->isOpenFor(QString::number(row)) && !m_window->pane()->isArtwork())
+        m_window->pane()->show(subjectOf(row));
+    if (!m_panel->isOpen())
+        return m_filesTimer->stop();
+
+    fillAbout(row);
+    m_panel->setEmpty(row < 0);
+    if (row < 0)
+        return m_filesTimer->stop();
+    if (const BitTorrent::TorrentID title = Titles::idOf(m_rowInfo.at(row).release); title.isValid() && !Titles::instance()->isKnown(title))
+        m_titleTimer->start();
+    else
+        m_titleTimer->stop();
     const ResultStills::Wish wish = filesOf(row);
     const auto *contents = Contents::instance();
-    subject.hasFiles = true;
-    subject.filesState = contents->state(wish);
-    subject.filesNote = contents->message(wish);
-    subject.files = contents->files(wish);
-    m_viewer->show(subject);
+    m_panel->files()->show(QString::number(row), contents->state(wish), contents->message(wish), contents->files(wish));
     // by itself once somebody stays on it, like the stills
-    if ((subject.filesState == Contents::State::Unknown) && Pictures::instance()->areSearchStillsEnabled())
+    if ((contents->state(wish) == Contents::State::Unknown) && (Pictures::instance()->areSearchStillsEnabled() || m_panel->areFilesShown()))
         m_filesTimer->start();
     else
         m_filesTimer->stop();
-    if (stills->state(page) == ResultStills::State::Working)
-        m_viewer->setBusy(stills->message(page));
+}
+
+// Everything that's known of a result, in the order somebody asks for it
+void SearchJobWidget::fillAbout(const int row)
+{
+    AboutPanel *about = m_panel->about();
+    if (row < 0)
+        return about->setResult({});
+    const RowInfo &info = m_rowInfo.at(row);
+    const auto cell = [this, row](const int column) { return m_searchListModel->index(row, column).data().toString(); };
+    const auto number = [this, row](const int column) { return m_searchListModel->index(row, column).data(SearchSortModel::UnderlyingDataRole).toLongLong(); };
+    const PicturePane::Subject subject = subjectOf(row);
+    const QList<Contents::File> files = Contents::instance()->files(filesOf(row));
+
+    AboutPanel::Result result;
+    result.key = m_id + u'/' + subject.key;
+    result.name = subject.title;
+    const AboutFacts::Thing thing {.name = subject.title
+        , .files = [&files]
+        {
+            QStringList names;
+            for (const Contents::File &file : files)
+                names.append(file.path);
+            return names;
+        }
+        , .largest = [&files, &subject]
+        {
+            const auto most = std::ranges::max_element(files, {}, &Contents::File::size);
+            return (most != files.cend()) ? most->path.section(u'/', -1) : subject.title;
+        }};
+    result.release = info.release;
+    result.title = Titles::idOf(info.release);
+    const QJsonObject film = Titles::instance()->of(result.title);
+    result.head = AboutFacts::headOf(thing, film, info.release);
+    // its page knows more than its name does
+    QStringList quality;
+    for (const int column : {SearchSortModel::HDR_FORMAT, SearchSortModel::AUDIO, SearchSortModel::SOURCE})
+    {
+        static const QHash<QString, QString> spelled {{u"DV"_s, u"Dolby Vision"_s}, {u"Atmos"_s, u"Dolby Atmos"_s}};
+        if (const QString text = cell(column); info.fromPage.contains(column) && !text.isEmpty() && (text != u"SDR"))
+            quality.append(spelled.value(text, text));
+    }
+    for (const QString &badge : asConst(quality))
+    {
+        if (!result.head.badges.contains(badge))
+            result.head.badges.append(badge);
+    }
+
+    const auto add = [&result](const QString &key, const QString &label, const QString &text, const QString &link = {}, const int lines = 2)
+    {
+        if (!text.trimmed().isEmpty())
+            result.facts.append({.key = key, .label = label, .text = text.trimmed(), .link = link, .lines = lines});
+    };
+    add(u"size"_s, tr("Size"), cell(SearchSortModel::SIZE));
+    if (const qlonglong seeds = number(SearchSortModel::SEEDS); seeds >= 0)
+    {
+        const qlonglong leechers = number(SearchSortModel::LEECHES);
+        add(u"seeds"_s, tr("Seeders"), QLocale().toString(seeds) + ((leechers > 0) ? tr(", and %1 still downloading").arg(QLocale().toString(leechers)) : QString()));
+    }
+    add(u"owned"_s, tr("In Your Library"), cell(SearchSortModel::IN_PLEX));
+    add(u"warning"_s, tr("Be Careful"), cell(SearchSortModel::WARNING), {}, 3);
+    const QString page = cell(SearchSortModel::DESC_LINK);
+    add(u"site"_s, ((info.sources.size() > 1) ? tr("Sites") : tr("Site")), ((info.sources.size() > 1) ? info.sources.join(u", "_s) : cell(SearchSortModel::ENGINE_NAME)), (isWebPage(page) ? page : QString()));
+    if (const QDateTime date = m_searchListModel->index(row, SearchSortModel::PUB_DATE).data(SearchSortModel::UnderlyingDataRole).toDateTime(); date.isValid())
+        add(u"date"_s, tr("Added There"), QLocale().toString(date.toLocalTime().date(), u"MMM d, yyyy"_s));
+    add(u"user"_s, tr("From"), cell(SearchSortModel::USER), u"user:"_s);
+    result.facts.append(AboutFacts::factsOf(subject.title, film, info.release));
+    add(u"codec"_s, tr("Codec"), cell(SearchSortModel::CODEC));
+    add(u"files"_s, tr("Files"), files.isEmpty() ? QString() : QLocale().toString(files.size()));
+    add(u"name"_s, tr("Name"), subject.title, {}, 4);
+
+    result.uploaders = info.uploaders;
+    result.pictures = Pictures::instance()->isEnabled() ? subject.pictures : QList<Picture>();
+    const auto *stills = ResultStills::instance();
+    const QString first = info.pages.value(0);
+    const bool isAsked = std::ranges::any_of(asConst(m_detailsRows), [row](const QList<int> &rows) { return rows.contains(row); });
+    result.note = (isAsked && !m_detailsStatus.isEmpty()) ? m_detailsStatus : (stills->state(first) == ResultStills::State::Working) ? stills->message(first)
+        : (result.pictures.isEmpty() && Pictures::instance()->isEnabled()) ? subject.note : QString();
+    result.isMusic = subject.isMusic;
+    result.isHere = m_searchListModel->index(row, 0).data(LinkVisitedRole).toBool();
+    result.canSample = subject.canSample;
+    result.canMakeStills = subject.canMakeStills;
+    result.canLookUp = subject.canLookUp;
+    result.canOpenPage = subject.canOpenPage;
+    about->setResult(result);
 }
 
 // Where the list of its files can come from
@@ -3476,10 +3850,12 @@ void SearchJobWidget::playSample(const int file)
     const int row = currentRow();
     if (row < 0)
         return;
-    showViewer(true);
     Sample *sample = openSample(row);
     sample->play(file);
-    m_viewer->play(sample);
+    if (m_views->isGallery())
+        m_viewer->play(sample);
+    else
+        pictureWindow()->play(subjectOf(row), sample);
 }
 
 bool SearchJobWidget::canSample(const int row) const
@@ -3492,9 +3868,17 @@ Sample *SearchJobWidget::openSample(const int row)
 {
     auto *sample = new Sample(this);
     Contents::instance()->letGo(filesOf(row));
-    ResultStills::instance()->hold(m_rowInfo.at(row).pages.value(0), sample);
-    sample->openResult(m_searchListModel->index(row, SearchSortModel::ENGINE_NAME).data(SearchSortModel::UnderlyingDataRole).toString()
-        , m_searchListModel->index(row, SearchSortModel::DL_LINK).data().toString());
+    const QString page = m_rowInfo.at(row).pages.value(0);
+    ResultStills::instance()->hold(page, sample);
+    QString link = m_searchListModel->index(row, SearchSortModel::DL_LINK).data().toString();
+    QString engine = m_searchListModel->index(row, SearchSortModel::ENGINE_NAME).data(SearchSortModel::UnderlyingDataRole).toString();
+    // where the site has to be asked for it, another one that has the same torrent is quicker
+    if (const TwinFinder::Twin twin = TwinFinder::instance()->of(page); twin.isSame && !link.startsWith(u"magnet:", Qt::CaseInsensitive))
+    {
+        link = twin.link;
+        engine = twin.site;
+    }
+    sample->openResult(engine, link);
     return sample;
 }
 
@@ -3508,7 +3892,7 @@ void SearchJobWidget::makeStills(const int row)
         wish.link = m_searchListModel->index(row, SearchSortModel::DL_LINK).data().toString();
     ResultStills::instance()->makeNow(wish);
     if (row == currentRow())
-        updateViewer();
+        updatePanel();
 }
 
 void SearchJobWidget::showEvent(QShowEvent *event)
@@ -3530,17 +3914,25 @@ bool SearchJobWidget::eventFilter(QObject *watched, QEvent *event)
     if ((watched == m_ui->resultsBrowser) && (event->type() == QEvent::KeyPress) && Pictures::instance()->isEnabled())
     {
         const auto *key = static_cast<QKeyEvent *>(event);
-        if ((key->key() == Qt::Key_Space) && (key->modifiers() == Qt::NoModifier) && !m_viewer->isSampling() && !m_views->isGallery())
+        if (m_views->isGallery())
+        {
+            if (m_viewer->handleKey(key))
+                return true;
+        }
+        else if (!(key->modifiers() & ~Qt::KeypadModifier) && (currentRow() >= 0))
         {
             // like a quick look in the Finder
-            if (m_viewer->isHidden())
-                showViewer(true);
-            else
-                emit m_viewer->closeRequested();
-            return true;
+            if (key->key() == Qt::Key_Space)
+            {
+                showLarge(m_pictureList->current(QString::number(currentRow())));
+                return true;
+            }
+            if (((key->key() == Qt::Key_Left) || (key->key() == Qt::Key_Right)) && m_panel->about()->isVisible())
+            {
+                m_panel->about()->stepPicture((key->key() == Qt::Key_Left) ? -1 : 1);
+                return true;
+            }
         }
-        if (m_viewer->handleKey(key))
-            return true;
     }
     return QWidget::eventFilter(watched, event);
 }

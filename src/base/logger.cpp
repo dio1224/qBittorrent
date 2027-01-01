@@ -123,6 +123,16 @@ QList<Log::Peer> Logger::getPeers(const int lastKnownId) const
     return loadFromBuffer(m_peers, (size - diff));
 }
 
+void Logger::clear()
+{
+    QWriteLocker locker(&m_lock);
+    m_messages.clear();
+    m_peers.clear();
+    locker.unlock();
+
+    emit cleared();
+}
+
 void LogMsg(const QString &message, const Log::MsgType &type)
 {
     Logger::instance()->addMessage(message, type);

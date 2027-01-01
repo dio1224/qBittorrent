@@ -51,8 +51,27 @@ Look *Look::of(const Where where)
 Look::Look(const QString &name)
     : QObject(qApp)
     , m_store {name}
+    , m_placeStore {name + u"/Places"_s}
+    , m_places {QJsonDocument::fromJson(m_placeStore.get().toUtf8()).object()}
 {
     load(m_store.get());
+}
+
+void Look::setPlace(const QString &place)
+{
+    if (place == m_place)
+        return;
+    m_place = place;
+    const QString before = toText();
+    const Mode mode = m_mode;
+    const QString own = m_places[place].toString();
+    load((place.isEmpty() || own.isEmpty()) ? m_store.get() : own);
+    m_exact = 0;
+    if (toText() == before)
+        return;
+    emit changed();
+    if (mode != m_mode)
+        emit modeChanged();
 }
 
 void Look::load(const QString &text)
@@ -83,7 +102,15 @@ QString Look::toText() const
 
 void Look::change()
 {
-    m_store = toText();
+    if (m_place.isEmpty())
+    {
+        m_store = toText();
+    }
+    else
+    {
+        m_places[m_place] = toText();
+        m_placeStore = QString::fromUtf8(QJsonDocument(m_places).toJson(QJsonDocument::Compact));
+    }
     emit changed();
 }
 
@@ -198,4 +225,10 @@ void Look::useEverywhere()
     other->change();
     if (mode != other->m_mode)
         emit other->modeChanged();
+    for (Look *look : {this, other})
+    {
+        look->m_store = look->toText();
+        look->m_places = {};
+        look->m_placeStore = QString();
+    }
 }

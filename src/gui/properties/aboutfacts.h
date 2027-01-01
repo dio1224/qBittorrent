@@ -28,6 +28,8 @@
 
 #pragma once
 
+#include <functional>
+
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -114,6 +116,14 @@ namespace AboutFacts
         QList<Part> parts;
     };
 
+    // What it's about: a download, or a search result whose files may be known already
+    struct Thing
+    {
+        QString name;
+        std::function<QStringList ()> files;        // with their folders
+        std::function<QString ()> largest;          // of them
+    };
+
     const QList<Kind> &kinds();
     QString groupTitle(Group group);
 
@@ -123,6 +133,8 @@ namespace AboutFacts
     void showUsual();
 
     // About: see Titles::of()
+    Head headOf(const Thing &thing, const QJsonObject &about, const ReleaseInfo &release);
     Head headOf(const BitTorrent::Torrent *torrent, const QJsonObject &about, const ReleaseInfo &release);
+    QList<Fact> factsOf(const QString &torrentName, const QJsonObject &about, const ReleaseInfo &release);      // of the film, the album
     QList<Fact> factsOf(const BitTorrent::Torrent *torrent, const QJsonObject &about, const ReleaseInfo &release);
 }

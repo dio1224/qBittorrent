@@ -31,20 +31,22 @@
 
 #include <functional>
 
+#include <QPointer>
 #include <QtContainerFwd>
 #include <QTreeView>
 
 #include "base/bittorrent/infohash.h"
-#include "base/settingvalue.h"
 #include "guiapplicationcomponent.h"
+#include "pictures/picturepane.h"
 #include "search/morefrom.h"
 #include "transferlistmodel.h"
 
 class QMenu;
+class AboutPanel;
 class ListViews;
 class Path;
 class PictureList;
-class PicturePane;
+class PictureWindow;
 class TransferListSortModel;
 
 namespace BitTorrent
@@ -68,9 +70,8 @@ public:
     ~TransferListWidget() override;
     TransferListModel *getSourceModel() const;
 
-    // Dio: the large view of the pictures, for the window to put next to this list
-    PicturePane *viewer() const;
-    void showViewer(bool shown);
+    // Dio: what the panel under this list wants done
+    void setPanel(AboutPanel *panel);
     bool canSendToMediawright() const;
     // As icons, as this list, or as a gallery
     ListViews *views() const;
@@ -124,7 +125,6 @@ public slots:
 signals:
     void filesRequested();
     void currentTorrentChanged(BitTorrent::Torrent *torrent);
-    void viewerShown(bool shown);
     void moreRequested(const MoreFrom &more);
 
 protected:
@@ -135,6 +135,7 @@ private slots:
     void displayListMenu();
     void displayColumnHeaderMenu();
     void currentChanged(const QModelIndex &current, const QModelIndex &previous) override;
+    void selectionChanged(const QItemSelection &selected, const QItemSelection &deselected) override;
     void setSelectedTorrentsSuperSeeding(bool enabled) const;
     void setSelectedTorrentsSequentialDownload(bool enabled) const;
     void setSelectedFirstLastPiecePrio(bool enabled) const;
@@ -163,9 +164,16 @@ private:
     QList<BitTorrent::Torrent *> getVisibleTorrents() const;
     int visibleColumnsCount() const;
     void createPictures();
+    void connectPane(const PicturePane *pane);
+    void forCurrent(void (TransferListWidget::*act)(const QList<BitTorrent::TorrentID> &));
     void createViews();
+    QModelIndex shownIndex() const;
     BitTorrent::Torrent *currentTorrent() const;
+    void showChosen();
+    PicturePane::Subject subjectOf(const BitTorrent::Torrent *torrent) const;
     void updateViewer();
+    PictureWindow *pictureWindow();
+    void showLarge(int picture);            // -1: the artwork
     void playSample();
     void addPictureActions(QMenu *menu);
     void addSendAction(QMenu *menu);
@@ -176,7 +184,9 @@ private:
     TransferListModel *m_listModel = nullptr;
     TransferListSortModel *m_sortFilterModel = nullptr;
     PictureList *m_pictureList = nullptr;
-    PicturePane *m_viewer = nullptr;
+    PicturePane *m_viewer = nullptr;        // over the gallery
+    QPointer<PictureWindow> m_window;       // for one picture, or a sample
+    QPointer<AboutPanel> m_panel;
     ListViews *m_views = nullptr;
-    SettingValue<bool> m_storeViewerShown;
+    const BitTorrent::Torrent *m_shownTorrent = nullptr;
 };

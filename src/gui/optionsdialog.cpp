@@ -41,7 +41,11 @@
 #include <QDialogButtonBox>
 #include <QEvent>
 #include <QFileDialog>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QStyleFactory>
 #include <QSystemTrayIcon>
 
@@ -73,6 +77,7 @@
 #include "base/utils/sslkey.h"
 #include "advancedsettings.h"
 #include "banlistoptionsdialog.h"
+#include "forget.h"
 #include "interfaces/iguiapplication.h"
 #include "ipsubnetwhitelistoptionsdialog.h"
 #include "rss/automatedrssdownloader.h"
@@ -236,6 +241,18 @@ OptionsDialog::OptionsDialog(IGUIApplication *app, QWidget *parent)
         widget->installEventFilter(wheelEventEater);
 
     m_ui->tabSelection->setCurrentRow(m_storeLastViewedPage);
+
+    // Dio: everything that tells what was searched for or downloaded, with one click
+    auto *history = new QGroupBox(tr("History"), m_ui->scrollAreaWidgetContents);
+    auto *historyLine = new QHBoxLayout(history);
+    auto *historyText = new QLabel(tr("Everything that was searched for or downloaded, with the pictures, details and logs kept of it."), history);
+    historyText->setWordWrap(true);
+    auto *historyButton = new QPushButton(tr("Clear All History\u2026"), history);
+    historyButton->setAutoDefault(false);
+    connect(historyButton, &QPushButton::clicked, this, [this] { Forget::instance()->ask(this); });
+    historyLine->addWidget(historyText, 1);
+    historyLine->addWidget(historyButton);
+    m_ui->verticalLayout_9->insertWidget(0, history);
 
 #ifdef Q_OS_MACOS
     new SettingsLook(this, m_ui->tabSelection, m_ui->tabOption, m_ui->buttonBox, {

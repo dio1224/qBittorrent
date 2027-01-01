@@ -32,6 +32,7 @@
 #include <chrono>
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -111,6 +112,8 @@ Titles::Titles(QObject *parent)
 
 Titles::~Titles()
 {
+    for (const BitTorrent::TorrentID &id : asConst(QSet(m_results)))
+        forget(id);
     if (m_saveTimer->isActive())
         save();
     m_instance = nullptr;
@@ -177,6 +180,36 @@ void Titles::want(const BitTorrent::Torrent *torrent, const bool isShown)
     title.asked = QDateTime::currentSecsSinceEpoch();
     m_asking.insert(id);
     pictures->askAbout(id.toString(), torrent->name(), kind, files);
+}
+
+BitTorrent::TorrentID Titles::idOf(const ReleaseInfo &release)
+{
+    const ReleaseInfo::Names &names = release.names;
+    if (names.title.isEmpty() || (names.kind == ReleaseInfo::Kind::Other))
+        return {};
+    const QString what = QStringList {QString::number(static_cast<int>(names.kind)), names.title.toLower(), names.artist.toLower(), QString::number(names.year)
+        , QString::number(names.season), QString::number(names.episode)}.join(u'|');
+    return BitTorrent::TorrentID::fromString(QString::fromLatin1(QCryptographicHash::hash(what.toUtf8(), QCryptographicHash::Sha1).toHex()));
+}
+
+bool Titles::isKnown(const BitTorrent::TorrentID &id) const
+{
+    return m_titles.contains(id) && !m_asking.contains(id);
+}
+
+void Titles::wantResult(const QString &name, const ReleaseInfo &release)
+{
+    auto *pictures = Pictures::instance();
+    const BitTorrent::TorrentID id = idOf(release);
+    if (!id.isValid() || !pictures->isEnabled() || !pictures->isArtworkEnabled() || m_asking.contains(id))
+        return;
+    if (m_titles.contains(id))
+        return fetchArt(id);
+    const QString kind = kindOf(name);
+    m_results.insert(id);
+    m_titles.insert(id, {.about = {}, .kind = kind, .asked = QDateTime::currentSecsSinceEpoch(), .knewFiles = false, .rules = RULES});
+    m_asking.insert(id);
+    pictures->askAbout(id.toString(), name, kind, {});
 }
 
 void Titles::know(const QString &key, const QJsonObject &about, const bool isGood)
@@ -311,6 +344,7 @@ Path Titles::artFile(const BitTorrent::TorrentID &id, const Art art) const
 void Titles::forget(const BitTorrent::TorrentID &id)
 {
     m_asking.remove(id);
+    m_results.remove(id);
     if (!m_titles.remove(id))
         return;
     for (const Art art : ALL_ART)
@@ -322,6 +356,12 @@ void Titles::forget(const BitTorrent::TorrentID &id)
         QFile::remove(file);
     }
     saveSoon();
+}
+
+void Titles::forgetResults()
+{
+    for (const BitTorrent::TorrentID &id : asConst(QSet(m_results)))
+        forget(id);
 }
 
 void Titles::load()
@@ -361,6 +401,8 @@ void Titles::save()
     QJsonObject all;
     for (auto iter = m_titles.cbegin(); iter != m_titles.cend(); ++iter)
     {
+        if (m_results.contains(iter.key()))
+            continue;
         all[iter.key().toString()] = QJsonObject {{u"about"_s, iter->about}, {u"kind"_s, iter->kind}, {u"asked"_s, iter->asked}
             , {u"files"_s, iter->knewFiles}, {u"rules"_s, iter->rules}};
     }

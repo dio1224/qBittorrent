@@ -72,6 +72,7 @@ add_library(qbt_gui STATIC
     mainwindow.h
     optionsdialog.h
     phonedialog.h
+    pictures/artstage.h
     pictures/chromereader.h
     pictures/contents.h
     pictures/filetree.h
@@ -79,9 +80,12 @@ add_library(qbt_gui STATIC
     pictures/look.h
     pictures/phonepictures.h
     pictures/pagefinder.h
+    pictures/releasekey.h
+    pictures/twinfinder.h
     pictures/picturegrid.h
     pictures/picturelist.h
     pictures/picturepane.h
+    pictures/picturewindow.h
     pictures/picturerow.h
     pictures/pictures.h
     pictures/pictureswipe.h
@@ -129,6 +133,7 @@ add_library(qbt_gui STATIC
     search/plexlibrary.h
     search/releaseinfo.h
     search/searchsynonyms.h
+    search/resultpanel.h
     search/searchjobwidget.h
     search/searchpluginselectdialog.h
     search/searchpluginsourcedialog.h
@@ -152,6 +157,7 @@ add_library(qbt_gui STATIC
     statsdialog.h
     statusbar.h
     tomediawright.h
+    forget.h
     torrentcategorydialog.h
     torrentcontentfiltermodel.h
     torrentcontentitemdelegate.h
@@ -228,6 +234,7 @@ add_library(qbt_gui STATIC
     mainwindow.cpp
     optionsdialog.cpp
     phonedialog.cpp
+    pictures/artstage.cpp
     pictures/chromereader.cpp
     pictures/contents.cpp
     pictures/filetree.cpp
@@ -235,9 +242,11 @@ add_library(qbt_gui STATIC
     pictures/look.cpp
     pictures/phonepictures.cpp
     pictures/pagefinder.cpp
+    pictures/twinfinder.cpp
     pictures/picturegrid.cpp
     pictures/picturelist.cpp
     pictures/picturepane.cpp
+    pictures/picturewindow.cpp
     pictures/picturerow.cpp
     pictures/pictures.cpp
     pictures/pictureswipe.cpp
@@ -284,6 +293,7 @@ add_library(qbt_gui STATIC
     search/plexlibrary.cpp
     search/releaseinfo.cpp
     search/searchsynonyms.cpp
+    search/resultpanel.cpp
     search/searchjobwidget.cpp
     search/searchpluginselectdialog.cpp
     search/searchpluginsourcedialog.cpp
@@ -307,6 +317,7 @@ add_library(qbt_gui STATIC
     statsdialog.cpp
     statusbar.cpp
     tomediawright.cpp
+    forget.cpp
     torrentcategorydialog.cpp
     torrentcontentfiltermodel.cpp
     torrentcontentitemdelegate.cpp

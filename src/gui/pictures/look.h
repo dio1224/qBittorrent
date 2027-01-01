@@ -30,13 +30,14 @@
 
 #include <utility>
 
+#include <QJsonObject>
 #include <QObject>
 #include <QString>
 
 #include "base/settingvalue.h"
 
 // Dio: how a list is shown, like a folder in the Finder: as icons, as a list or as a gallery, how large, and in which
-// groups. Downloads and search results each have their own
+// groups. Downloads and search results each have their own, and so has each section of the downloads that was changed once
 class Look final : public QObject
 {
     Q_OBJECT
@@ -56,6 +57,9 @@ public:
     };
 
     static Look *of(Where where);
+
+    // The section of the sidebar that's shown, or nothing for all of them. What nobody has changed yet looks like all of them
+    void setPlace(const QString &place);
 
     Mode mode() const;
     void setMode(Mode mode);
@@ -78,7 +82,7 @@ public:
     QString group() const;              // empty: none
     void setGroup(const QString &group);
 
-    // The other list looks like this one from now on
+    // The other list and all the sections look like this one from now on
     void useEverywhere();
 
 signals:
@@ -93,6 +97,9 @@ private:
     void change();
 
     SettingValue<QString> m_store;
+    SettingValue<QString> m_placeStore;
+    QJsonObject m_places;               // section -> how it looks
+    QString m_place;
     Mode m_mode = Mode::List;
     int m_icons = 200;
     int m_list = 72;

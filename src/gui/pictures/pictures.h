@@ -111,11 +111,14 @@ public:
     void setPage(const QString &page, const QJsonArray &pictures);
     // The page as the browser shows it, so nothing has to be asked of its site
     void readGiven(const QString &page, const QString &html);
+    // And its pictures: some sites only hand them to whoever is on their pages
+    void takeGiven(const QString &address, const QByteArray &data);
     // All of the page's stills, in this order
     void setStills(const QString &page, const QList<Path> &files);
     Path stillFolder() const;
     // Their search is gone. What was saved of their pictures goes as well, unless a download shows it
     void forgetPages(const QStringList &pages);
+    void forgetSearches();                  // all of them, and what else isn't a download's
 
     // ---- Downloads
 
@@ -296,6 +299,7 @@ private:
     QList<BitTorrent::TorrentID> m_stillQueue;
     QHash<BitTorrent::TorrentID, Sample *> m_stillMakers;
     QSet<BitTorrent::TorrentID> m_stillsAsked;  // of those
+    QSet<QString> m_emptyStills;                // names of files with nothing to see, like the black between two scenes
     QHash<BitTorrent::TorrentID, LookUp> m_lookUps;
     QObject m_lookUpAsk;                // wants their pages
     QHash<BitTorrent::TorrentID, Note> m_notes;

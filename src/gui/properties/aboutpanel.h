@@ -35,13 +35,16 @@
 #include <QWidget>
 
 #include "base/bittorrent/infohash.h"
+#include "gui/pictures/pictures.h"
 #include "gui/search/lookfor.h"
 #include "gui/search/morefrom.h"
 #include "gui/search/releaseinfo.h"
 #include "aboutfacts.h"
 
+class QMenu;
 class QTimer;
 class QVariantAnimation;
+class ArtStage;
 class PanelButton;
 class PanelScroller;
 
@@ -51,22 +54,56 @@ namespace BitTorrent
 }
 
 // Dio: what a download is and how far it has come, on one page like that of a film or an album in the store: a wide picture, the
-// title's own lettering, what it's about, and only the figures that somebody wants to see. A right-click chooses those.
+// title's own lettering, what it's about, and only the figures that somebody wants to see. A right-click chooses those. The artwork
+// turns into the other pictures of it with its arrows. A search result has the same page, with what's known of it.
 class AboutPanel final : public QWidget
 {
     Q_OBJECT
     Q_DISABLE_COPY_MOVE(AboutPanel)
 
 public:
+    // A search result, by whoever found it
+    struct Result
+    {
+        QString key;                // empty: none
+        QString name;
+        BitTorrent::TorrentID title;        // where its artwork is, see Titles::idOf()
+        ReleaseInfo release;
+        QList<MoreFrom::Uploader> uploaders;
+        AboutFacts::Head head;
+        QList<AboutFacts::Fact> facts;
+        QList<Picture> pictures;
+        QString note;               // what's going on
+        bool isMusic = false;
+        bool isHere = false;        // it's among the downloads already
+        bool canSample = false;
+        bool canMakeStills = false;
+        bool canLookUp = false;
+        bool canOpenPage = false;
+    };
+
     explicit AboutPanel(QWidget *parent = nullptr);
     ~AboutPanel() override;
 
     void setTorrent(BitTorrent::Torrent *torrent);
     void refresh();         // figures change while it's downloaded
+    void setResult(const Result &result);
+    void setEmptyText(const QString &text);
+
+    int picture() const;                // that's shown, of its pictures. -1: the artwork
+    void showPicture(int picture);
+    void stepPicture(int by);
 
 signals:
     void playRequested(const BitTorrent::TorrentID &id);
     void folderRequested(const BitTorrent::TorrentID &id);
+    void downloadRequested();
+    void sampleRequested();
+    void stillsRequested();
+    void lookUpRequested();
+    void pageRequested();
+    void pictureRequested(int picture);     // large. -1: the artwork
+    void pictureTurned(int picture);
     void moreRequested(const MoreFrom &more);
     void lookRequested(const LookFor &look);
 
@@ -107,6 +144,13 @@ private:
     };
 
     BitTorrent::Torrent *torrent() const;
+    BitTorrent::TorrentID artID() const;
+    bool isThere() const;
+    QString key() const;
+    QList<Picture> pictures() const;
+    QList<PanelButton *> buttons() const;
+    void fillMore(QMenu *menu);
+    void startOver();
     void readContent();
     void readPictures();
     void arrange();
@@ -132,6 +176,8 @@ private:
     void showStory(const QPoint &globalPos);
 
     BitTorrent::TorrentID m_id;
+    Result m_result;
+    QString m_emptyText;
     ReleaseInfo m_release;
     AboutFacts::Head m_head;
     QList<AboutFacts::Fact> m_facts;
@@ -148,7 +194,8 @@ private:
     QPixmap m_oldGroundPixmap;
     QVariantAnimation *m_fade = nullptr;
     QTimer *m_groundTimer = nullptr;
-    QPixmap m_posterPixmap;
+    ArtStage *m_stage = nullptr;
+    int m_firstPicture = 0;             // the ones before are the artwork itself
 
     QRect m_artRect;
     QRect m_textRect;
@@ -167,7 +214,10 @@ private:
     PanelScroller *m_factsView = nullptr;
     PanelScroller *m_partsView = nullptr;
     PanelButton *m_playButton = nullptr;
-    PanelButton *m_folderButton = nullptr;
+    PanelButton *m_downloadButton = nullptr;
+    PanelButton *m_sampleButton = nullptr;
     PanelButton *m_sendButton = nullptr;
+    PanelButton *m_folderButton = nullptr;
+    PanelButton *m_moreButton = nullptr;
     QString m_note;                     // how far Mediawright is with it
 };

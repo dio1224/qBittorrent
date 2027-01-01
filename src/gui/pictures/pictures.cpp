@@ -794,6 +794,17 @@ void Pictures::readGiven(const QString &page, const QString &html)
     }
 }
 
+void Pictures::takeGiven(const QString &address, const QByteArray &data)
+{
+    if (!isEnabled() || !isOutside(QUrl(address)) || data.isEmpty() || (data.size() > LARGEST_PICTURE) || m_fetching.contains(address) || !smallFile(address).isEmpty())
+        return;
+    if (m_queued.remove(address))
+        m_toFetch.removeOne(address);
+    m_missing.remove(address);
+    m_fetching.insert(address);
+    store(address, data, (m_folder / Path(fileName(address) + u".img"_s)));
+}
+
 void Pictures::setStills(const QString &page, const QList<Path> &files)
 {
     PageInfo &info = m_pages[page];
@@ -834,6 +845,19 @@ void Pictures::forgetPages(const QStringList &pages)
         }
     }
     deleteUnused(addresses);
+}
+
+void Pictures::forgetSearches()
+{
+    m_pages.clear();
+    m_sources.clear();
+    m_toFetch.clear();
+    m_queued.clear();
+    m_missing.clear();
+    m_bigFound.clear();
+    m_pixmaps.clear();
+    // after what is being written right now
+    m_pool.start([folder = m_folder, needed = neededFiles()] { deleteAllBut(folder, needed); });
 }
 
 void Pictures::deleteUnused(const QSet<QString> &addresses)
@@ -1037,10 +1061,26 @@ void Pictures::stored(const QString &address, const bool isPicture)
             if (std::ranges::any_of(iter->pictures, [&address](const Picture &p) { return p.small == address; }))
                 emit pageChanged(iter.key());
         }
-        for (auto iter = m_torrents.cbegin(); iter != m_torrents.cend(); ++iter)
+        QList<TorrentID> without;
+        QList<TorrentID> shorter;
+        const QUrl url {address};
+        const QString name = url.isLocalFile() ? url.fileName() : QString();
+        for (auto iter = m_torrents.begin(); iter != m_torrents.end(); ++iter)
         {
-            if (std::ranges::any_of(iter->fromPage, [&address](const Picture &p) { return p.small == address; }) || (iter->artwork == address))
-                emit torrentChanged(iter.key());
+            // it isn't kept either, or it would be back for a moment each time the app starts
+            if (!name.isEmpty() && ((iter->stills.removeAll(name) + iter->own.removeAll(name)) > 0))
+                shorter.append(iter.key());
+            else if (std::ranges::any_of(iter->fromPage, [&address](const Picture &p) { return p.small == address; }) || (iter->artwork == address))
+                without.append(iter.key());
+        }
+        for (const TorrentID &id : asConst(without))
+            emit torrentChanged(id);
+        for (const TorrentID &id : asConst(shorter))
+            changed(id);
+        if (!shorter.isEmpty())
+        {
+            m_emptyStills.insert(name);
+            deleteUnused({address});
         }
     }
     fetchNext();
@@ -1302,7 +1342,7 @@ bool Pictures::takeOwn(BitTorrent::Torrent *torrent, TorrentPictures &entry)
         if (priorities.value(candidate.index) == BitTorrent::DownloadPriority::Ignored)
             continue;
         const QString name = u"%1-own-%2.img"_s.arg(torrent->id().toString(), QString::number(candidate.index));
-        if (entry.own.contains(name))
+        if (entry.own.contains(name) || m_emptyStills.contains(name))
             continue;
         if (progress.value(candidate.index) < 1)
         {
@@ -1470,13 +1510,16 @@ void Pictures::beginStills(BitTorrent::Torrent *torrent, const bool isAsked)
         const auto iter = m_torrents.find(id);
         if (iter == m_torrents.end())
             return;
-        if (const QString name = file.filename(); !made->contains(name))
+        const QString name = file.filename();
+        m_emptyStills.remove(name);
+        if (!made->contains(name))
         {
             made->append(name);
             made->sort();
         }
         iter->stills = *made + old;
         iter->stills.removeDuplicates();
+        iter->stills.removeIf([this](const QString &still) { return m_emptyStills.contains(still); });
         fetch(QUrl::fromLocalFile(file.data()).toString());
         changed(id);
     });

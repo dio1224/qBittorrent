@@ -1,4 +1,4 @@
-# VERSION: 1.08
+# VERSION: 1.09
 # Dio's build: what a download is. The film or the show with its cast, the album with its tracks, the audiobook with its
 # narrator, the book, the game. Only services that are open to everyone: Cinemeta and TVmaze (films and shows), AniList
 # (anime), Wikidata and IMDb's search box (who is in a film, and their faces), iTunes and Deezer (music), Audible's catalog (audiobooks), Open Library (books), Steam's shop (games). Nothing
@@ -213,6 +213,16 @@ def with_faces(out):
 
 
 def film(v):
+    found = film_called(v)
+    if not found and v["year"]:
+        # "Big Zay / Big Buck Bunny", "Big Buck Bunny 3D"
+        others = [t for t in re.split(r"\s+[/|]\s+", v["title"]) if fold(t)][::-1]
+        others = (others if len(others) > 1 else []) + ([v["title"][:-3]] if re.search(r"\w 3D$", v["title"]) else [])
+        found = next((f for f in (film_called(dict(v, title=t)) for t in others[:4]) if f), None)
+    return found
+
+
+def film_called(v):
     want = fold(v["title"])
     found = tried("https://v3-cinemeta.strem.io/catalog/movie/top/search=%s.json" % quote(v["title"], safe="")) or {}
     fits = []

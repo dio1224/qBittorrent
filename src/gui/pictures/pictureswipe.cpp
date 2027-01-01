@@ -79,6 +79,18 @@ void PictureSwipe::leave()
         m_on = {};
 }
 
+void PictureSwipe::turn(const On &on, const int index)
+{
+    begin(on);
+    goTo(index);
+}
+
+void PictureSwipe::stop()
+{
+    m_animation->stop();
+    m_isMoving = false;
+}
+
 void PictureSwipe::begin(const On &on)
 {
     if (m_animation->state() == QAbstractAnimation::Running)

@@ -90,7 +90,6 @@
 #include "lineedit.h"
 #include "optionsdialog.h"
 #include "pictures/listviews.h"
-#include "pictures/picturepane.h"
 #include "pictures/pictures.h"
 #include "pictures/viewbar.h"
 #include "phonedialog.h"
@@ -101,6 +100,7 @@
 #include "properties/proptabbar.h"
 #include "rss/rsswidget.h"
 #include "search/lookfor.h"
+#include "search/resultpanel.h"
 #include "search/searchwidget.h"
 #include "shell/ask.h"
 #include "shell/menus.h"
@@ -172,7 +172,8 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     m_uiLocked = pref->isUILocked();
     m_displaySpeedInTitle = pref->speedInTitleBar();
 #ifdef Q_OS_MACOS
-    m_statusItem->setVisible(pref->isMacOSMenuBarIconEnabled());
+    // a copy that's being tested has no business in the menu bar
+    m_statusItem->setVisible(pref->isMacOSMenuBarIconEnabled() && !qEnvironmentVariableIsSet("SHAREWRIGHT_TEST_DIR"));
 #else
     // Setting icons
     setWindowIcon(UIThemeManager::instance()->getIcon(u"qbittorrent"_s));
@@ -304,10 +305,8 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     m_propertiesWidget = new PropertiesWidget(hSplitter);
     connect(m_transferListWidget, &TransferListWidget::currentTorrentChanged, m_propertiesWidget, &PropertiesWidget::loadTorrentInfos);
     connect(m_transferListWidget, &TransferListWidget::filesRequested, m_propertiesWidget, [this] { m_propertiesWidget->tabBar()->setCurrentIndex(PropTabBar::FilesTab); });
-    const AboutPanel *about = m_propertiesWidget->aboutPanel();
-    connect(about, &AboutPanel::playRequested, m_transferListWidget, &TransferListWidget::play);
-    connect(about, &AboutPanel::moreRequested, m_transferListWidget, &TransferListWidget::moreRequested);
-    connect(about, &AboutPanel::lookRequested, this, &MainWindow::lookFor);
+    m_transferListWidget->setPanel(m_propertiesWidget->aboutPanel());
+    connect(m_propertiesWidget->aboutPanel(), &AboutPanel::lookRequested, this, &MainWindow::lookFor);
     // the same from Mediawright, where a name was clicked
     PhoneControl::setFindHandler([window = QPointer<MainWindow>(this)](const QJsonObject &body)
     {
@@ -321,11 +320,6 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
                 window->lookFor(look);
         }, Qt::QueuedConnection);
     });
-    connect(about, &AboutPanel::folderRequested, m_transferListWidget, [this](const BitTorrent::TorrentID &id)
-    {
-        if (const BitTorrent::Torrent *torrent = BitTorrent::Session::instance()->getTorrent(id))
-            m_transferListWidget->openDestinationFolder(torrent);
-    });
     connect(m_propertiesWidget, &PropertiesWidget::openAdvancedSettingsLinkActivated, this, [this]
     {
         on_actionOptions_triggered();
@@ -335,7 +329,8 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     hSplitter->addWidget(m_propertiesWidget);
     m_splitter->addWidget(hSplitter);
     m_splitter->setCollapsible(0, false);
-    createPictureViewer();
+    createPictureActions();
+    createDetailsAction();
     m_tabs->addTab(m_splitter,
 #ifndef Q_OS_MACOS
         UIThemeManager::instance()->getIcon(u"folder-remote"_s),
@@ -1023,45 +1018,57 @@ void MainWindow::updateViewBar()
     ListViews *views = (m_tabs->currentWidget() == m_splitter) ? m_transferListWidget->views()
         : (m_searchWidget && (m_tabs->currentWidget() == m_searchWidget)) ? m_searchWidget->currentViews() : nullptr;
     m_viewBar->setViews(views);
+    updateDetailsAction();
     m_viewBarAction->setVisible(!m_shell && views);
     if (m_shell)
         m_shell->pageChanged();
 }
 
-// Dio: the large view of a download's pictures, at the right of the list, and its switches in the View menu
-void MainWindow::createPictureViewer()
+// Dio: what's under the list, with one of its entries on it
+void MainWindow::createDetailsAction()
 {
-    PicturePane *viewer = m_transferListWidget->viewer();
-    m_splitter->addWidget(viewer);
-    m_splitter->setCollapsible(1, false);
-    m_splitter->setStretchFactor(0, 1);
-    m_splitter->setStretchFactor(1, 0);
-    connect(m_splitter, &QSplitter::splitterMoved, this, [this, viewer]
+    m_detailsAction = new QAction(this);
+    m_detailsAction->setObjectName(u"actionDetails"_s);
+    m_detailsAction->setShortcut(Qt::CTRL | Qt::ALT | Qt::Key_I);
+    connect(m_detailsAction, &QAction::triggered, this, [this]
     {
-        if (viewer->isVisible())
-            SettingValue<int> {u"Dio/DownloadsViewerWidth"_s} = viewer->width();
+        if (m_tabs->currentWidget() == m_splitter)
+            m_propertiesWidget->tabBar()->toggle();
+        else if (ResultPanel *panel = m_searchWidget ? m_searchWidget->currentPanel() : nullptr)
+            panel->setOpen(!panel->isOpen());
     });
+    connect(m_propertiesWidget->tabBar(), &PropTabBar::visibilityToggled, this, &MainWindow::updateDetailsAction);
+    updateDetailsAction();
+}
 
+void MainWindow::updateDetailsAction()
+{
+    if (!m_detailsAction)
+        return;
+    const bool isList = (m_tabs->currentWidget() == m_splitter);
+    const ResultPanel *panel = (!isList && m_searchWidget && (m_tabs->currentWidget() == m_searchWidget)) ? m_searchWidget->currentPanel() : nullptr;
+    const bool isOpen = isList ? (m_propertiesWidget->tabBar()->currentIndex() >= 0) : (panel && panel->isOpen());
+    m_detailsAction->setEnabled(isList || panel);
+    m_detailsAction->setText(isOpen ? tr("Hide Details") : tr("Show Details"));
+}
+
+// Dio: what there is to choose about pictures, in the View menu
+void MainWindow::createPictureActions()
+{
     auto *pictures = Pictures::instance();
     auto *inLists = new QAction(tr("&Pictures in Lists"), this);
     inLists->setCheckable(true);
     inLists->setChecked(pictures->isEnabled());
-    auto *large = new QAction(tr("Preview &Next to Downloads"), this);
-    large->setCheckable(true);
-    large->setEnabled(pictures->isEnabled());
-    auto *artwork = new QAction(tr("&Matching Covers for Downloads"), this);
+    auto *artwork = new QAction(tr("&Matching Covers and Posters"), this);
     artwork->setCheckable(true);
     artwork->setChecked(pictures->isArtworkEnabled());
     artwork->setEnabled(pictures->isEnabled());
-    artwork->setToolTip(tr("When a download brings no pictures of its own: the album's cover or the film's poster"));
+    artwork->setToolTip(tr("The album's cover or the film's poster, and what it's about"));
     connect(inLists, &QAction::toggled, pictures, &Pictures::setEnabled);
-    connect(inLists, &QAction::toggled, large, &QAction::setEnabled);
     connect(inLists, &QAction::toggled, artwork, &QAction::setEnabled);
-    connect(large, &QAction::triggered, m_transferListWidget, &TransferListWidget::showViewer);
     connect(artwork, &QAction::toggled, pictures, &Pictures::setArtworkEnabled);
     auto *stills = new QAction(tr("&Stills from the File in Search Results"), this);
     inLists->setObjectName(u"actionPicturesInLists"_s);
-    large->setObjectName(u"actionViewer"_s);
     artwork->setObjectName(u"actionArtwork"_s);
     stills->setObjectName(u"actionSearchStills"_s);
     stills->setCheckable(true);
@@ -1069,33 +1076,18 @@ void MainWindow::createPictureViewer()
     stills->setEnabled(pictures->isEnabled());
     stills->setToolTip(tr("When a result's page has no pictures. It joins the torrent for a moment, so others on it can see your address"));
     connect(stills, &QAction::toggled, pictures, &Pictures::setSearchStillsEnabled);
-    connect(pictures, &Pictures::switched, this, [pictures, inLists, large, artwork, stills]
+    connect(pictures, &Pictures::switched, this, [pictures, inLists, artwork, stills]
     {
         // it can be changed in the view options, too
         inLists->setChecked(pictures->isEnabled());
         stills->setChecked(pictures->areSearchStillsEnabled());
-        for (QAction *action : {large, artwork, stills})
+        for (QAction *action : {artwork, stills})
             action->setEnabled(pictures->isEnabled());
     });
     m_ui->menuView->insertActions(m_ui->actionSearchWidget, m_viewBar->menuActions());
     m_ui->menuView->insertSeparator(m_ui->actionSearchWidget);
-    m_ui->menuView->insertActions(m_ui->actionSearchWidget, {inLists, large, artwork, stills});
+    m_ui->menuView->insertActions(m_ui->actionSearchWidget, {inLists, artwork, stills});
     m_ui->menuView->insertSeparator(m_ui->actionSearchWidget);
-
-    connect(m_transferListWidget, &TransferListWidget::viewerShown, this, [this, viewer, large](const bool shown)
-    {
-        large->setChecked(shown);
-        if (!shown || viewer->isHidden() || (viewer->parentWidget() != m_splitter))
-            return;
-        // the list gives up the room for it
-        QList<int> sizes = m_splitter->sizes();
-        const qsizetype last = sizes.size() - 1;
-        const int width = std::clamp(SettingValue<int> {u"Dio/DownloadsViewerWidth"_s}.get(360), 260, std::max(260, (m_splitter->width() / 2)));
-        sizes[last - 1] = std::max(1, (sizes[last - 1] + sizes[last] - width));
-        sizes[last] = width;
-        m_splitter->setSizes(sizes);
-    });
-    m_transferListWidget->showViewer(SettingValue<bool> {u"Dio/DownloadsViewer"_s}.get(false));
 }
 
 void MainWindow::cleanup()
@@ -1626,9 +1618,7 @@ void MainWindow::showFiltersSidebar(const bool show)
         // according to the relative weight of the sizes.
         m_splitter->setStretchFactor(0, 0);
         m_splitter->setStretchFactor(1, 1);
-        m_splitter->setStretchFactor(2, 0);
-        const int viewerWidth = m_splitter->sizes().value(2);
-        m_splitter->setSizes({Preferences::instance()->getFiltersSidebarWidth(), 1, viewerWidth});
+        m_splitter->setSizes({Preferences::instance()->getFiltersSidebarWidth(), 1});
     }
     else if (!show && m_transferListFiltersWidget)
     {
@@ -1700,7 +1690,8 @@ void MainWindow::loadPreferences()
     // Clear dock badge immediately if speed display is disabled
     if (!pref->isSpeedInDockEnabled())
         m_badger->updateSpeed(0, 0);
-    m_statusItem->setVisible(pref->isMacOSMenuBarIconEnabled());
+    // a copy that's being tested has no business in the menu bar
+    m_statusItem->setVisible(pref->isMacOSMenuBarIconEnabled() && !qEnvironmentVariableIsSet("SHAREWRIGHT_TEST_DIR"));
 #endif
 
     qDebug("GUI settings loaded");

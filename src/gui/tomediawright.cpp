@@ -45,6 +45,7 @@
 #include "base/phonecontrol.h"
 #include "base/settingvalue.h"
 #include "base/torrentfilter.h"
+#include "forget.h"
 #include "pictures/pictures.h"
 
 #ifdef Q_OS_MACOS
@@ -259,6 +260,13 @@ void ToMediawright::look()
 
 QJsonObject ToMediawright::answer(const QJsonObject &body)
 {
+    // the history was cleared there, for both
+    if (body[u"do"_s].toString() == u"forget")
+    {
+        Forget::instance()->all(false);
+        return {{u"ok"_s, true}};
+    }
+
     m_asked.start();
     const QJsonObject lines = body[u"lines"_s].toObject();
     const QJsonObject refused = body[u"refused"_s].toObject();
@@ -313,7 +321,10 @@ QJsonObject ToMediawright::answer(const QJsonObject &body)
         keep();
     for (const BitTorrent::TorrentID &id : asConst(news))
         emit changed(id);
-    return {{u"ok"_s, true}, {u"send"_s, wanted}};
+    QJsonObject result {{u"ok"_s, true}, {u"send"_s, wanted}};
+    if (Forget::instance()->takeForMediawright())
+        result[u"forget"_s] = true;
+    return result;
 }
 
 // Those that Mediawright doesn't have yet are still wanted after a restart
