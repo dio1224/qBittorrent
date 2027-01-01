@@ -116,7 +116,7 @@ button.cell:active, a.cell:active, label.cell:has(.pick):active { background: va
 .cell .v svg, .cell > svg:last-child:not(:first-child) { width: 15px; height: 15px; color: var(--faint); }
 .cell > svg:last-child:not(:first-child) { margin-left: auto; }
 .cell p { font-size: .882rem; color: var(--soft); } .cell > div { min-width: 0; }
-.cell input:not([type=checkbox], .pick) { flex: 1; min-width: 0; min-height: 34px; text-align: right; }
+.cell input:not([type=checkbox], .pick) { flex: 1; min-width: 0; min-height: 34px; text-align: right; border-radius: 9px; padding: 0 5px; margin-right: -5px; } .cell input:not([type=checkbox], .pick):focus-visible { outline-offset: -1px; }
 .cell .ic { margin: -9px -12px -9px -6px; color: var(--faint); }
 .iconed .cell { --in: 52px; }
 /* one of several it could be: its picture, what it is, and its two buttons below with room for their words */

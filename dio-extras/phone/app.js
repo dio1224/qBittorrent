@@ -16,7 +16,7 @@ const I = {
   pause: solid("M7.200 5.500h3.300v13H7.200zM13.500 5.500h3.300v13h-3.300z"), play: solid("M7.500 5.200v13.600c0 .8.900 1.300 1.600.900l10.700-6.800c.700-.400.700-1.400 0-1.800L9.100 4.300c-.700-.400-1.600.100-1.600.900z"), stop: solid("M8 6.500h8A1.500 1.500 0 0 1 17.500 8v8a1.500 1.500 0 0 1-1.500 1.500H8A1.500 1.500 0 0 1 6.500 16V8A1.500 1.500 0 0 1 8 6.500z"), down: '<path d="M12 4.500v11m0 0-4.600-4.600M12 15.500l4.600-4.600M5.500 19.500h13"/>',
   t_down: solid(RING + "M11.100 7h1.800v6l2.150-2.150 1.250 1.250L12 16.450 7.700 12.100l1.250-1.250L11.100 13z"), t_done: solid(RING + "M16.900 9.250 15.600 8.050l-4.750 5.350-2.500-2.500-1.250 1.250 3.850 3.850z"), t_film: solid("M6 4.600h12a2.600 2.600 0 0 1 2.600 2.600v9.600a2.600 2.600 0 0 1-2.600 2.600H6a2.600 2.600 0 0 1-2.600-2.600V7.200A2.600 2.600 0 0 1 6 4.600zM5.200 7v2h1.900V7zM5.200 11v2h1.900v-2zM5.200 15v2h1.900v-2zM16.900 7v2h1.900V7zM16.900 11v2h1.900v-2zM16.900 15v2h1.900v-2zM8.900 11.250v1.500h6.200v-1.500z"), t_mag: solid("M4.800 3.600h5v3.600h-5zM14.200 3.600h5v3.600h-5zM4.800 8.700h5v4.100a2.200 2.200 0 0 0 4.400 0V8.700h5v4.300a7.200 7.200 0 0 1-14.400 0z"),
   t_page: solid("M6 3.600h12A2.400 2.400 0 0 1 20.400 6v12a2.400 2.400 0 0 1-2.400 2.400H6A2.400 2.400 0 0 1 3.600 18V6A2.400 2.400 0 0 1 6 3.600zM7.200 7.700v1.700h1.700V7.700zM10.400 7.700v1.700h6.400V7.700zM7.200 11.150v1.700h1.700v-1.700zM10.400 11.150v1.700h6.400v-1.700zM7.200 14.600v1.700h1.700v-1.700zM10.400 14.600v1.700h6.400v-1.700z"),
-  found: '<path d="m5 12.500 4.500 4.500L19 7.500"/>', ok: solid(RING + "M16.900 9.250 15.600 8.050l-4.750 5.350-2.500-2.500-1.250 1.250 3.850 3.850z"), alert: solid("M10.350 4.300 2.700 17.700A1.900 1.900 0 0 0 4.350 20.500h15.300a1.900 1.900 0 0 0 1.650-2.800L13.650 4.300a1.900 1.900 0 0 0-3.300 0zM11.100 9h1.800l-.250 5.300h-1.300zM12 15.600a1.050 1.050 0 1 1 0 2.100a1.050 1.050 0 1 1 0-2.100z"), ask: solid(RING + "M8.900 9.900C9 8.200 10.200 7.100 12.100 7.100c1.850 0 3.150 1.050 3.150 2.600 0 1.100-.550 1.800-1.550 2.450-.850.550-1.050.850-1.050 1.650h-1.500c-.050-1.450.350-2.050 1.350-2.700.750-.500 1.050-.850 1.050-1.350 0-.700-.600-1.200-1.450-1.200-.950 0-1.550.500-1.650 1.350zM11.900 15.200a1 1 0 1 1 0 2a1 1 0 1 1 0-2z"),
+  eye: '<path d="M2.800 12S6.200 5.800 12 5.800 21.200 12 21.200 12 17.800 18.200 12 18.200 2.800 12 2.800 12z"/><circle cx="12" cy="12" r="2.800"/>', found: '<path d="m5 12.500 4.500 4.500L19 7.500"/>', ok: solid(RING + "M16.900 9.250 15.600 8.050l-4.750 5.350-2.500-2.500-1.250 1.250 3.850 3.850z"), alert: solid("M10.350 4.300 2.700 17.700A1.900 1.900 0 0 0 4.350 20.500h15.300a1.900 1.900 0 0 0 1.650-2.800L13.650 4.300a1.900 1.900 0 0 0-3.300 0zM11.100 9h1.800l-.250 5.300h-1.300zM12 15.600a1.050 1.050 0 1 1 0 2.100a1.050 1.050 0 1 1 0-2.100z"), ask: solid(RING + "M8.900 9.900C9 8.200 10.200 7.100 12.100 7.100c1.850 0 3.150 1.050 3.150 2.600 0 1.100-.550 1.800-1.550 2.450-.850.550-1.050.850-1.050 1.650h-1.500c-.050-1.450.350-2.050 1.350-2.700.750-.500 1.050-.850 1.050-1.350 0-.700-.600-1.200-1.450-1.200-.950 0-1.550.500-1.650 1.350zM11.900 15.200a1 1 0 1 1 0 2a1 1 0 1 1 0-2z"),
   info: '<circle cx="12" cy="12" r="8.700"/><path d="M12 11.300v5M12 7.900h.01" stroke-width="2.100"/>', nope: solid(RING + "M9 7.700 7.700 9l3 3-3 3L9 16.300l3-3 3 3 1.300-1.300-3-3 3-3L15 7.700l-3 3z"), clock: '<circle cx="12" cy="12" r="8.700"/><path d="M12 7v5.300l3.300 2"/>', no: '<circle cx="12" cy="12" r="8"/><path d="M8.500 12h7"/>', name: '<path d="m12 4 2.400 5 5.400.700-4 3.800 1 5.400-4.800-2.700-4.800 2.700 1-5.400-4-3.800L9.600 9z" fill="currentColor"/>', star: '<path d="m12 3.500 2.600 5.300 5.800.800-4.200 4.100 1 5.800-5.200-2.750-5.200 2.750 1-5.800-4.200-4.100 5.800-.800z" fill="currentColor" stroke="none"/>',
   flame: '<path d="M12 3.500c.500 3.500 5.500 5 5.500 10.200A5.500 5.500 0 0 1 12 20.500a5.500 5.500 0 0 1-5.500-5.700c0-2.300 1.300-3.800 2.200-4.800.200 1.500.900 2.300 1.700 2.600C10.200 9.500 10.300 6 12 3.500z"/>', bolt: '<path d="M13 3.500 6 13.500h5l-1 7 7.500-10.500h-5.200z"/>', drive: '<rect x="3.500" y="4.500" width="17" height="6.500" rx="2"/><rect x="3.500" y="13" width="17" height="6.500" rx="2"/><path d="M7.300 7.750h.01M7.300 16.250h.01" stroke-width="2.600"/>', mac: '<rect x="5" y="5" width="14" height="9.700" rx="1.700"/><path d="M2.800 18h18.400"/>', rec: '<circle cx="12" cy="12" r="8.700"/><circle cx="12" cy="12" r="4.200" fill="currentColor" stroke="none"/>', wifi: '<path d="M3.500 9.500a12.500 12.500 0 0 1 17 0M6.600 13a8 8 0 0 1 10.800 0M9.600 16.400a3.700 3.700 0 0 1 4.800 0M12 19.300h.01"/>', cable: '<path d="M5 3.500v3.300a5 5 0 0 0 5 5h4a5 5 0 0 1 5 5v3.700M3 3.500h4M17 20.500h4"/>',
   film: '<rect x="3.500" y="5.500" width="17" height="13" rx="2.600"/><path d="M10.300 9.300v5.400l4.500-2.700z" fill="currentColor"/>', note: '<path d="M9.500 17V6.300l8-1.600v10.500"/><circle cx="7.200" cy="17" r="2.300" fill="currentColor"/><circle cx="15.200" cy="15.200" r="2.300" fill="currentColor"/>', file: '<path d="M7 3.800h6.700L18.500 8.600v10a1.600 1.600 0 0 1-1.600 1.600H7a1.600 1.600 0 0 1-1.500-1.600V5.400A1.600 1.600 0 0 1 7 3.800zM13.500 4v4.800h4.800"/>', people: '<circle cx="9" cy="8.700" r="3.200"/><path d="M3.200 19c.300-3.500 2.600-5.500 5.800-5.500s5.500 2 5.800 5.500M15.500 6a3 3 0 0 1 0 5.700M17 14c2.200.600 3.600 2.300 3.800 5"/>',
@@ -37,9 +37,9 @@ const keep = (k, v) => { try { v === undefined ? 0 : localStorage.setItem(k, v);
 // ---- What's known, and where we are
 
 // Beside a page in Chrome it's the same again, with the torrents of that page in front (extension/panel.js).
-const ONLY = root.dataset.only === "torrents", IN = root.dataset.in === "chrome", ICON = IN ? chrome.runtime.getURL("icon128.png") : "/icon.png", APP = ONLY ? "Sharewright" : "Mediawright", MAC = IN ? APP + " didn't answer" : "Your Mac didn't answer";
+const ONLY = root.dataset.only === "torrents", IN = root.dataset.in === "chrome", WHOLE = !!root.dataset.whole, ICON = IN ? chrome.runtime.getURL("icon128.png") : "/icon.png", APP = ONLY ? "Sharewright" : "Mediawright", MAC = IN ? APP + " didn't answer" : "Your Mac didn't answer";
 let S = ONLY ? { downloads: [], lookups: [], items: [] } : null, T = null, H = null, L = null;          // the Mac, its torrents, what has finished, the look-up that's open
-let tab = IN ? "page" : ONLY ? "torrents" : "downloads", open = null, panel = null, menu = null, anchor = null, scope = keep("scope") || "web";
+let tab = IN && !WHOLE ? "page" : ONLY ? "torrents" : "downloads", open = null, panel = null, menu = null, anchor = null, scope = keep("scope") || "web";
 let lost = 0, paired = true, hash = "", lookHash = "", bad = {}, filter = "", nasFind = "", nasShow = "all", pastFind = "", pastShow = "all", sound = false, to = keep("to") || "", steps = false, typing = {}, KINDS = {};
 if (ONLY) scope = "torrents";
 if (!("switch" in HTMLInputElement.prototype)) root.classList.add("old");
@@ -152,7 +152,7 @@ function draw() {
   if (!S && IN) return put(unanswered());
   if (!S) return put(`<div class="pairing" data-key="wait"><img src="/icon.png" alt=""><h1>${APP}</h1><p>${lost > 2 ? "Your Mac isn't answering. It has to be on, awake and on the same network." : "Connecting to your Mac…"}</p>${lost > 2 ? "" : SPIN}</div>`);
   const over = !!(open || V || W || panel), n = S.downloads.filter((d) => d.phase === "working" || d.phase === "saving").length + S.lookups.length, page = { page: here, downloads, nas, torrents, history: past, search }[tab]();
-  const tabs = ONLY ? [...(IN ? [["page", "Page", "t_page", 0]] : []), ["torrents", "Torrents", "t_mag", 0]] : [...(IN ? [["page", "Page", "t_page", 0]] : []), ["downloads", "Downloads", "t_down", n], ["nas", IN ? "NAS" : "Movies & TV", "t_film", 0], ["torrents", "Torrents", "t_mag", 0], ["history", "Finished", "t_done", 0]], at = tabs.findIndex((t) => t[0] === tab), can = !ONLY || !T || T.search;
+  const tabs = ONLY ? [...(IN && !WHOLE ? [["page", "Page", "t_page", 0]] : []), ["torrents", "Torrents", "t_mag", 0]] : [...(IN && !WHOLE ? [["page", "Page", "t_page", 0]] : []), ["downloads", "Downloads", "t_down", n], ["nas", IN ? "NAS" : "Movies & TV", "t_film", 0], ["torrents", "Torrents", "t_mag", 0], ["history", "Finished", "t_done", 0]], at = tabs.findIndex((t) => t[0] === tab), can = !ONLY || !T || T.search;
   const sheets = [open && sheet(), V && viewer(), panel && panels[panel](), W && folderSheet()].filter(Boolean);
   put(`<div data-key="page" ${over ? "inert" : ""}><div class="top"><div>${page.left || (ONLY ? "" : round("gear", "Settings", "panel", "settings"))}</div><b aria-hidden="true"><span>${esc(page.title)}</span></b><div class="end">${page.right || ""}</div></div>
     <main data-key="${tab}${F && tab === "search" ? F : ""}"><h1>${esc(page.title)}</h1>${lostNote()}${page.body}</main><div class="under ${page.bar ? "more" : ""}"></div>${page.bar || ""}
@@ -238,14 +238,18 @@ const pairing = () => IN ? `<div class="pairing" data-key="pairing"><img src="${
 
 const linkField = (style = "") => field("add", "text", "", "Paste a link or type a title", { icon: "link", type: "text", key: "go", go: "Find", label: "A link, or a title to look for", style });
 const lookups = () => group(S.lookups.map((w) => row({ key: "w" + w.id, id: w.id, tap: "look", name: w.title, P: /^(https?:|\/api\/)/.test(w.picture) && !bad[w.picture] ? [w.picture] : [], busy: w.busy, lines: [line(w.phase === "ready" && !w.busy ? "Ready. Tap to choose and download" : w.line || "Looking…", w.phase === "failed" ? "bad" : w.phase === "ready" && !w.busy ? "good" : "", w.busy ? SPIN : "")], ends: `<span class="ic dim">${svg("next")}</span>` })), "list").replace("<div", '<div style="--w:96px"');
+// What's new on the pages you follow, the newest page first
+const newOnes = (l = S.follows || []) => l.flatMap((p) => p.new.map((v) => ({ ...v, of: p })));
+const newOne = (v) => row({ key: "f" + v.key, id: v.of.id + " " + v.key, tap: "followGet", name: v.title, P: v.pic && !bad[v.pic] ? [v.pic] : [], menu: "followMenu", lines: [line([v.seconds ? clock(v.seconds) : "", v.of.title].filter(Boolean).join(" \u00b7 "))], ends: ic("down", "Download", "followGet", v.of.id + " " + v.key) });
 function downloads() {
-  const D = S.downloads, now = D.filter((d) => d.phase !== "done"), done = D.filter((d) => d.phase === "done");
-  return { title: "Downloads", right: pair(D.length && viewIcon("web"), (S.canPause || S.canResume || done.length) && ["more", "More", "webMenu"]), body: `${stand()}${linkField("margin-top:10px")}
+  const news = newOnes(), D = S.downloads, now = D.filter((d) => d.phase !== "done"), done = D.filter((d) => d.phase === "done");
+  return { title: "Downloads", right: pair(D.length && viewIcon("web"), ["more", "More", "webMenu"]), body: `${stand()}${linkField("margin-top:10px")}
     ${S.resting.length ? `<p class="foot">${esc(S.resting.join(" and "))} won't take more searches for now, so another search site is used.</p>` : ""}
-    ${S.lookups.length ? section("Looking Up", lookups()) : ""}
-    ${now.length ? section(S.lookups.length || done.length ? "Downloading" : "", `<div ${listOf("web")}>${now.map(download).join("")}</div>`) : ""}
+    ${S.lookups.length || S.many ? section("Looking Up", S.lookups.length ? lookups() : "", S.many ? link("Drop the Rest", "web.dropMany") : "", S.many ? `${count(S.many, "more video")} ${S.many === 1 ? "waits for its" : "wait for their"} turn.` : "") : ""}
+    ${news.length ? section("New on Your Pages", `<div ${listOf("web")}>${news.slice(0, 6).map(newOne).join("")}</div>`, link(news.length > 6 ? `Show All ${news.length}` : "Show Pages", "panel", "follows")) : ""}
+    ${now.length ? section(S.lookups.length || done.length || news.length ? "Downloading" : "", `<div ${listOf("web")}>${now.map(download).join("")}</div>`) : ""}
     ${done.length ? section("Done", `<div ${listOf("web")}>${done.map(download).join("")}</div>`, link("Clear", "web.clearFinished")) : ""}
-    ${D.length || S.lookups.length ? "" : nothing("No Downloads", "Paste the address of a page with a video, or type a title. It downloads on your Mac.")}` };
+    ${D.length || S.lookups.length || news.length ? "" : nothing("No Downloads", "Paste the address of a page with a video, or type a title. It downloads on your Mac.")}` };
 }
 const jobAct = (d) => d.live && d.phase === "working" ? ["Stop and Save", "job.stop", "stop"] : !d.live && (d.phase === "working" || d.phase === "waiting") ? ["Pause", "job.pause", "pause"] : d.phase === "paused" || d.phase === "failed" ? ["Resume", "job.resume", d.phase === "failed" ? "again" : "play"] : null;
 function download(d) {
@@ -313,6 +317,14 @@ function torrent(t) {
 // ---- One of them, large: its pictures, a sample, what it is, who's in it, what's inside
 
 let V = null;
+const timeOf = (t) => { const p = t.trim().replace(/,/g, ".").split(":"); return p.length < 4 && p.every((x) => /^\d+(\.\d+)?$/.test(x)) ? p.reduce((n, x) => n * 60 + +x, 0) : -1; };
+// Just a part of a video: from and to, as they're typed
+let piece = { on: false, from: "", to: "" };
+const pieceOf = () => piece.on ? [piece.from, piece.to].map((t) => t.trim() ? timeOf(t) : 0) : [];
+function pieceWrong(v) {
+  const [a, b] = pieceOf();
+  return !piece.on ? "" : a < 0 || b < 0 ? "Write times as 1:20" : v.seconds && a >= v.seconds ? `It's only ${clock(v.seconds)} long` : b && b - a < 1 ? "The end comes before the start" : !a && !b ? "Choose where it starts or ends" : "";
+}
 const clock = (s) => { s = Math.max(0, Math.floor(s || 0)); const m = Math.floor(s / 60), two = (n) => String(n).padStart(2, "0"); return (m >= 60 ? Math.floor(m / 60) + ":" + two(m % 60) : m) + ":" + two(s % 60); };
 const byId = (l, id) => l?.find((x) => x.id === id), rowOf = (r) => R?.rows.find((x) => x.row === +r) || (V?.from === "s" && V.id === +r ? V.last : null);
 const shown = () => ({ s: () => R?.rows.find((x) => x.row === V.id && x.name === V.name), t: () => T?.list?.find((x) => x.hash === V.id), j: () => byId(S.downloads, V.id), m: () => byId(S.items, V.id), h: () => byId(H, V.id) })[V.from]() || V.last;
@@ -406,6 +418,7 @@ const ask = async (what, body = {}) => { try { const r = await api("search", { d
 const ruleOf = (t) => { const p = t.split("|"); return { n: ++ruleN, f: +p[0], o: +p[1], u: +p[2], v: p.slice(3).join("|") }; };
 const texts = (l) => l.filter((x) => String(x.v).trim() !== "").map((x) => [x.f, x.o, x.u, x.v].join("|"));
 const kind = (x) => Q.words.fields.find((f) => f[0] === x.f)?.[2] || "text", inDays = (x) => Q.words.days.includes(x.o);
+const since = (s) => { const m = (Date.now() / 1000 - s) / 60; return m < 2 ? "just now" : m < 60 ? `${Math.round(m)} minutes ago` : m < 1410 ? `${count(Math.round(m / 60), "hour")} ago` : `${count(Math.round(m / 1440), "day")} ago`; };
 const ago = (t) => { const d = (Date.now() - new Date(t)) / 864e5; return !(d >= 0) ? "" : d < 1 ? "today" : d < 60 ? `${count(Math.floor(d), "day")} old` : d < 730 ? `${Math.floor(d / 30.4)} months old` : `${Math.floor(d / 365.25)} years old`; };
 const sitesOn = () => D.sites || Q.sites.filter((s) => s[2]).map((s) => s[0]);
 
@@ -433,6 +446,7 @@ function bar() {
 function here() {
   const P = globalThis.mwHere || {}, title = P.title || "This Page";
   if (P.id && R && Q) return results();
+  if (!P.id && !P.wait && !P.why && !ONLY && (P.videos?.length || P.player)) return besideVideos();
   return { title, body: P.wait ? waiting(P.wait) : P.why ? nothing(P.head || "That Didn't Work", esc(P.why), `<button class="plain" data-act="hereAgain">Try Again</button>`) : P.id ? waiting("Comparing them with what you have…") : nothing(P.saved ? "You Have This Video" : "No Torrents on This Page", P.saved ? esc(P.saved) : "Open a page that lists torrents. They show up here with pictures, their quality and what you already have.", `<div class="two">${ONLY ? "" : `<button class="main" data-act="hereVideo">${P.saved ? "Get It Again" : "Get This Page's Video"}</button>`}<button class="plain" data-act="hereAgain">Look Again</button></div>`) };
 }
 function results() {
@@ -492,21 +506,22 @@ function sheet() {
   if (k) keepPlace(k, P);
   return head(`barred ${P.length || wait ? "pictured" : ""}`, `${P.length || wait ? `<div class="stage" data-key="stage">${P.length ? swipe(P) : `<div class="empty" data-key="empty">${SPIN}</div>`}${far(P, k.at, wait && P.length)}</div>` : ""}<div class="body">${k ? thumbs(P, k.at) : ""}${L.all.length > 1 ? many() : one(v)}</div>`,
     `<footer><div class="pack even"><label class="pill gl" style="flex:1 1 0;min-width:0">${svg("folder")}<span style="overflow:hidden;text-overflow:ellipsis">${esc(l.find((p) => p.k === dest)?.t || "Downloads")}</span>${svg("chev")}<select class="pick" data-act="to" aria-label="Save to">${opts(l.map((p) => [p.k, p.t]), dest)}<option value="choose">Choose a Folder…</option></select></label><button class="pill gl" style="flex:none" data-act="sound" aria-pressed="${sound}">${svg("wave")}Sound Only</button></div>
-    <button class="main wide" data-act="get" ${L.chosen.length ? "" : "disabled"}>${svg("down")}Download${L.all.length > 1 ? ` ${count(L.chosen.length, "Video")}` : ""}</button></footer>`);
+    <button class="main wide" data-act="get" ${L.chosen.length && !(L.all.length === 1 && pieceWrong(v)) ? "" : "disabled"}>${svg("down")}Download${L.all.length > 1 ? ` ${count(L.chosen.length, "Video")}` : ""}</button></footer>`);
 }
 function one(v) {
   const same = copies(), more = otherOnes(), B = L.better, P = L.page, W2 = B.video, where = W2 ? [W2.detail.includes(W2.by) ? "" : "on " + W2.by, B.was ? `instead of ${B.longer ? "a cut in " : ""}${B.was}p` : ""].filter(Boolean).join(", ") : "";
   const W = L.what || { people: [] }, faces = W.people.some((x) => x[1]), day = /^\d{4}-\d\d-\d\d$/.test(W.date) ? new Date(W.date + "T12:00").toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" }) : W.date, short = (t) => plainly(t).replace(/full|video|hd/g, "");
   return `<div class="what" data-key="what"><h2>${esc(W.title || v.title)}</h2>${[W.show, W.by, day].some(Boolean) ? `<p>${esc([W.show, W.by, day, (W.genres || []).slice(0, 2).join(", ")].filter(Boolean).join(" · "))}</p>` : ""}${W.people.length && !faces ? `<p>With ${esc(W.people.slice(0, 6).map((x) => x[0]).join(", "))}</p>` : ""}<p class="ink">${esc(aboutIt(v))}</p>${L.typed && L.note ? `<p class="good sure">${svg("ok")}${esc(L.note)}</p>` : ""}${W.rating ? `<div class="badges"><b aria-label="Rated ${esc(W.rating)} of 10">${svg("star")}${esc(W.rating)}</b></div>` : ""}${L.typed && short(L.typed) !== short(W.title || v.title) ? `<p class="d">You searched for “${esc(L.typed)}”</p>` : ""}</div>
   ${v.choices.length > 1 || L.others.length || L.canMore ? `<section style="margin-top:14px">${group([version(v), same.length && choose("From", "from", [v, ...same].map((c) => [c.id, [siteOf(c.page) || c.by, c.height && c.height !== v.height ? c.height + "p" : ""].filter(Boolean).join(", ")]), v.id), (more.length || L.canMore) && cell("Not This One?", more.length ? count(more.length, "other") : "", { act: "others", next: true })])}</section>` : ""}
+  ${v.live || !(v.seconds > 5) ? "" : `<section data-key="piece">${group([flip("Just a Part", "piece", piece.on), ...(piece.on ? [["Starts At", "from", "0:00"], ["Ends At", "to", clock(v.seconds)]].map(([t, k, h]) => `<label class="cell" data-key="piece-${k}"><div>${t}</div><input type="text" data-act="pieceAt" data-id="${k}" value="${esc(piece[k])}" placeholder="${h}" aria-label="${t}" autocomplete="off"></label>`) : [])])}${piece.on ? `<p class="foot" ${pieceWrong(v) ? 'style="color:var(--bad)"' : ""}>${pieceWrong(v) || "It can start a few seconds early, where the picture can be cut without losing anything."}</p>` : ""}</section>`}
   ${[[v.live && "This is live. It records until you stop it or the stream ends.", "rec", "bad"], [L.refused && `This page also lists ${L.refused}p, but the site didn't hand it over.`, "info"], [L.unmet && `The page's download button also lists “${L.unmet}”, but no address for it could be found.`, "info"], [L.typed ? "" : L.note, "ok", "good"], [L.had, "ok", "good"], [L.before, "ok", "good"], [B.kind === "nothing" && (L.searched && L.comparing ? L.comparing : "No better version was found."), "info"]].filter((n) => n[0]).map((n, i, l) => `${i ? "" : '<div class="notes" data-key="notes">'}<p class="${n[2] || ""}">${svg(n[1])}<span>${esc(n[0])}</span></p>${i === l.length - 1 ? "</div>" : ""}`).join("")}
   ${W.story ? `<button class="story ${reel()?.long ? "long" : ""}" data-key="story" data-act="story"><span>${esc(W.story)}</span>${W.story.length > 170 ? `<i>${reel()?.long ? "LESS" : "MORE"}</i>` : ""}</button>` : ""}
-  ${faces ? `<section data-key="cast"><div class="head"><h2>Cast</h2></div><div class="who">${W.people.map((x) => `<button disabled><i aria-hidden="true">${esc(x[0].split(/\s+/).filter(Boolean).map((w) => w[0]).filter((_, i, l) => !i || i === l.length - 1).join("").toUpperCase())}${/^https?:/.test(x[1]) && !bad[x[1]] ? `<img src="${esc(x[1])}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}</i>${esc(x[0])}</button>`).join("")}</div></section>` : ""}
   ${L.person ? `<section><div class="card"><p class="ink">${L.age ? "This site asks how old you are first. With your birth date in the extension's settings, it answers that by itself." : "This site wants to check that you're a person first."}</p><button class="plain small" data-act="look.answerHere">Answer It in Chrome on the Mac</button></div></section>` : ""}
   ${B.kind === "looking" ? `<section data-key="better"><div class="card"><div class="notes" style="margin:0"><p>${SPIN}<span>${esc(L.searched ? L.comparing || "Searching…" : "Looking for a better version…")}</span></p></div>${L.left ? `<p>${esc(L.left)}</p>` : ""}<button class="plain small" data-act="look.enough">Stop Here</button></div></section>` : ""}
   ${B.kind === "found" ? `<section data-key="better"><div class="card"><h3>${B.longer ? (B.sure ? "This One Was Cut. Here Is the Whole Video" : "This May Be a Clip. A Longer One Was Found") : B.sure ? "Better Version Found. The Pictures Match" : "Probably the Same Video, in Better Quality"}</h3><p class="ink">${esc(W2.title)}</p><p>${esc(W2.detail)}</p>${where ? `<p>${esc(where[0].toUpperCase() + where.slice(1))}</p>` : ""}<div class="pack even"><button class="main small" data-act="look.better">Use This One</button><button class="plain small" data-act="page" data-id="${esc(W2.page)}">Open Page</button></div></div></section>` : ""}
   ${L.answer ? `<section><div class="card"><p class="ink">${esc(L.answer)}</p><button class="plain small" data-act="look.answer">Answer Them in Chrome on the Mac</button></div></section>` : ""}
   ${stepsBox()}
+  ${faces ? `<section data-key="cast"><div class="head"><h2>Cast</h2></div><div class="who">${W.people.map((x) => `<button disabled><i aria-hidden="true">${esc(x[0].split(/\s+/).filter(Boolean).map((w) => w[0]).filter((_, i, l) => !i || i === l.length - 1).join("").toUpperCase())}${/^https?:/.test(x[1]) && !bad[x[1]] ? `<img src="${esc(x[1])}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}</i>${esc(x[0])}</button>`).join("")}</div></section>` : ""}
   ${P && P.show ? `<section data-key="studio"><div class="group"><div class="cell"><div>${esc(P.line)}</div></div>${P.facts.map(([k, t]) => `<div class="cell"><div>${esc(k)}</div><span class="v"><span>${esc(t)}</span></span></div>`).join("")}${P.answer ? `<div class="cell"><div><p>${esc(P.answer)}</p></div></div>` : ""}<button class="cell act" data-act="page" data-id="${esc(P.url)}">Open Studio Page</button><button class="cell act" data-act="look.studio" ${P.asking || !P.login ? "disabled" : ""}>${P.asking ? SPIN : ""}<div>${P.asking ? "Asking…" : "Get It With My Login"}</div></button></div></section>` : ""}
   ${liveBox()}
   <section data-key="again">${group([L.names.length && '<button class="cell act" data-act="which">Which One Is It?</button>', '<button class="cell act" data-act="look.search">Search the Web</button>', L.hasNames && `<button class="cell act" data-act="look.names">${L.studio ? "Search by Studio and Actors" : "Search by Actors"}</button>`])}${L.next ? `<p class="foot">${esc(L.next)}</p>` : ""}</section>
@@ -572,6 +587,7 @@ const panels = {
     ${ONLY ? "" : `${section("NAS", `${group([cell("Connection", S.nasOK ? "Connected" : S.nasBusy ? "Connecting…" : "Not Connected", { icon: "drive" }), !S.nasOK && !/permission|denied/.test(S.nasWhy) && `<button class="cell act" data-act="nas.connect" ${S.nasBusy ? "disabled" : ""}>Connect Now</button>`], "iconed")}<div class="seg" role="group" aria-label="Way to the NAS" style="margin-top:12px;--n:2;--at:${S.route === "wifi" ? 0 : 1}">${[["wifi", "Wi-Fi", "wifi"], ["wired", "Cable", "cable"]].map(([k, t, i]) => `<button data-act="route" data-id="${k}" aria-pressed="${S.route === k}" ${S.switching ? "disabled" : ""}>${svg(i)}${t}</button>`).join("")}</div>`, "", S.switching ? "Switching. Copies wait and carry on." : "Which way your Mac goes to the NAS. Copies wait while it changes and carry on.")}
     ${section("Finding Videos", group([flip("Look for a Better Version", "better", S.settings.findBetter, "Searches other sites for the same video in better quality"), flip("Use My Chrome Login", "login", !!S.settings.login, "Only when a page needs it")]))}`}
     ${IN ? "" : section("This Phone", group([cell("Connected To", esc(S.name || "Your Mac"), { icon: "mac" })], "iconed"), "", `To use this away from home, turn on Tailscale on your Mac and this phone, then pair again with a new code. To keep it on your Home Screen, open it in Safari, tap Share, then Add to Home Screen. ${ONLY ? "" : "To remove this phone, use Settings, then Phone on the Mac."}`)}</div></section>`; },
+  follows: () => { const l = S.follows || []; return `<section class="sheet" data-key="follows" role="dialog" aria-modal="true" aria-label="Pages You Follow">${panelHead("Pages You Follow", `${l.length ? round("again", "Look Now", "follow.all") : ""}${round("plus", "Follow a Page", "followNew")}`)}<div class="body">${l.length ? l.map((p) => section(esc(p.title), `${p.new.length ? `<div ${listOf("web")} data-key="n${p.id}">${p.new.map((v) => newOne({ ...v, of: { ...p, title: "" } })).join("")}</div>` : ""}${group([p.trouble && `<div class="cell"><div><p style="color:var(--bad)">${esc(p.trouble)}</p></div></div>`, `<label class="cell"><div>Download New Ones Automatically</div><input type="checkbox" switch data-act="followAuto" data-id="${p.id}" ${p.auto ? "checked" : ""}></label>`, `<button class="cell act" data-act="follow.now" data-id="${p.id}" ${p.busy ? "disabled" : ""}>${p.busy ? SPIN : ""}<div>${p.busy ? "Looking\u2026" : "Look Now"}</div></button>`, `<button class="cell act" data-act="page" data-id="${esc(p.url)}">Open Page</button>`, `<button class="cell act red" data-act="follow.remove" data-id="${p.id}">Stop Following</button>`]).replace("<div", '<div style="margin-top:10px"')}`, p.new.length > 1 ? link(`Get All ${p.new.length}`, "follow.get", p.id) : "", esc(`${p.site}. ${p.looked ? "Looked at " + since(p.looked) : "Not looked at yet"}.`))).join("") : nothing("No Pages Yet", IN ? "On a channel, a studio's page or a search, choose Follow This Page from the menu beside it. It's looked at once a day." : "Follow a channel, a studio or a search. It's looked at once a day, and what's new on it shows up in Downloads.", '<button class="main" data-act="followNew">Follow a Page</button>')}</div></section>`; },
   sites: () => { const on = sitesOn(); return `<section class="sheet" data-key="sites" role="dialog" aria-modal="true" aria-label="Sites">${panelHead("Sites")}<div class="body"><section><div class="group">${Q.sites.map(([k, t]) => `<label class="cell tick" data-key="${esc(k)}"><input type="checkbox" data-act="site" data-id="${esc(k)}" ${on.includes(k) ? "checked" : ""}><div>${esc(t)}</div><span class="check">${svg("check")}</span></label>`).join("")}</div><p class="foot">For the next search you start here.</p></section></div></section>`; },
   filters: () => `<section class="sheet barred" data-key="filters" role="dialog" aria-modal="true" aria-label="Filters">${panelHead("Filters", rules.length ? round("bin", "Remove All Filters", "unrules") : "")}<div class="body"><section>${group([...rules.map(ruleBox), rules.length > 1 && choose("Match", "ruleAll", [["1", "Every filter"], ["", "Any one filter"]], anyRule ? "" : "1"), `<button class="cell act" data-act="rule">Add Filter</button>`, `<button class="cell act" data-act="presets">Presets</button>`])}</section>
     ${rules.some((x) => x.f === 0 && (x.o === 0 || x.o === 2)) ? `<section>${group([flip("Search the Sites for These Words Too", "send", D.send)])}</section>` : ""}
@@ -630,9 +646,13 @@ const does = {
   scope(s) { scope = s; keep("scope", s); draw(); tick(true); },
   nasShow(k) { glide(() => { nasShow = k; draw(); }); }, pastShow(k) { glide(() => { pastShow = k; draw(); }); },
   // everything in a list at once
-  webMenu() { const D = S.downloads; show(pick("", [S.canPause && ["Pause All", "web.pauseAll", "", icon("pause")], S.canResume && ["Resume All", "web.resumeAll", "", icon("play")], D.some((d) => d.phase === "done") && ["Clear Done", "web.clearFinished", "", icon("check")]])); },
+  webMenu() { const D = S.downloads; show(pick("", [S.canPause && ["Pause All", "web.pauseAll", "", icon("pause")], S.canResume && ["Resume All", "web.resumeAll", "", icon("play")], D.some((d) => d.phase === "done") && ["Clear Done", "web.clearFinished", "", icon("check")], (S.canPause || S.canResume || D.some((d) => d.phase === "done")) && LINE, ["Pages You Follow", "panel", "follows", icon("eye")]])); },
   nasMenu() { show(pick("", [S.paused ? ["Resume All", "nas.resume", "", icon("play")] : ["Pause All", "nas.pause", "", icon("pause")], S.items.some((i) => i.status === "waiting") && !S.busy && ["Check Now", "nas.check", "", icon("shield")], S.canCopy && ["Copy to NAS", "nas.copy", "", icon("send")], S.items.some((i) => arrived(i) && !gone.has(i.id)) && ["Clear Done", "clearDone", "", icon("check")], LINE, ["Way to the NAS", "panel", "settings", icon("drive")]])); },
   clearDone,
+  followNew() { askFor("Follow a Page", "Paste the address of a channel, a studio's page or a search. It's looked at once a day.", "Follow", "followAt", "", { hint: "https://\u2026" }); },
+  async followGet(k) { const [id, ...key] = k.split(" "); menu = null; if (await act("follow.get", { id, keys: [key.join(" ")] }, "Getting it")) tick(true); },
+  followMenu(k) { const [id, ...key] = k.split(" "), v = S.follows.find((p) => p.id === id)?.new.find((v) => v.key === key.join(" ")); if (v) show(pick(v.title, [["Download", "followGet", k, icon("down")], ["Open Page", "page", v.url, icon("link")], LINE, ["Not This One", "followDrop", k, icon("bin", true)]])); },
+  async followDrop(k) { const [id, ...key] = k.split(" "); menu = null; draw(); if (await act("follow.drop", { id, keys: [key.join(" ")] })) tick(true); },
   torsMenu() { show(pick("", [["Pause All", "tor.pause", "all", icon("pause")], ["Resume All", "tor.resume", "all", icon("play")]])); },
   resMenu() { show(pick("", [R.busy ? ["Stop Searching", "findStop", "", icon("stop")] : ["Search Again", "findAgain", "", icon("again")], ["Filters", "panel", "filters", icon("sliders")], R.rows.some(canPick) && ["Select Several", "pickSome", "", icon("check")], LINE, ["Close This Search", "closeThis", "", icon("bin", true)]])); },
   pastsMenu() { show(pick("Clear what was added in the", ["Last Hour", "Last 24 Hours", "Last 7 Days", "Last 30 Days", "Last Year", "All Time"].map((t) => [t, t === "All Time" ? "clearAll" : "clear", t, { bad: true }]))); },
@@ -704,7 +724,7 @@ const does = {
   async look(id) {
     const r = await Promise.race([api(`lookup?id=${id}&h=`).catch(() => null), new Promise((d) => setTimeout(d, 600))]), e = r?.d?.phase === "ready" && r.d.all.length === 1 ? zoomFrom("w" + id) : null;
     if (e) e.style.viewTransitionName = "hero";
-    go(() => { if (e) e.style.viewTransitionName = ""; open = id; L = r?.d || null; lookHash = r?.h || ""; filter = ""; steps = false; typing = {}; draw(); $(".sheet.last")?.scrollTo(0, 0); }, "rise", e ? "rises zooms" : "rises"); tick(true);
+    go(() => { if (e) e.style.viewTransitionName = ""; open = id; L = r?.d || null; lookHash = r?.h || ""; filter = ""; steps = false; typing = {}; piece = { on: false, from: "", to: "" }; piecesOf(L); draw(); $(".sheet.last")?.scrollTo(0, 0); }, "rise", e ? "rises zooms" : "rises"); tick(true);
   },
   back() { go(() => { open = null; draw(); }, "fall"); },
   async "look.close"() { const id = open; go(() => { open = null; S.lookups = S.lookups.filter((w) => w.id !== id); draw(); }, "fall"); act("look.close", { id }); },
@@ -714,7 +734,7 @@ const does = {
   which() { show(pick("Which one is it?", L.names.map((n) => [n, "really", n]))); }, really(n) { menu = null; act("look.really", { id: open, text: n }); },
   addField() { show(pick("Add a detail", L.more.map((k) => [k, "newField", k]))); }, newField(k) { menu = null; act("look.field", { id: open, field: k, text: "" }); }, unfield(k) { delete typing[k]; act("look.unfield", { id: open, field: k }); },
   all(on) { const l = L.all.filter((v) => fits(v.title + " " + v.by, filter)).map((v) => v.id); L.chosen = on ? [...new Set([...L.chosen, ...l])] : L.chosen.filter((x) => !l.includes(x)); draw(); act("look.choose", { id: open, videos: l, on: !!on }); },
-  async get() { const id = open, dest = S.places.some((p) => p.k === to) ? to : "downloads"; await flush(); if (await act("look.download", { id, to: dest, sound }, "Downloading on your Mac")) go(() => { open = null; sound = false; draw(); }, "fall"); },
+  async get() { const id = open, dest = S.places.some((p) => p.k === to) ? to : "downloads"; await flush(); if (await act("look.download", { id, to: dest, sound, part: pieceOf() }, "Downloading on your Mac")) go(() => { open = null; sound = false; draw(); }, "fall"); },
   folder(p) { browse(p); }, folderUp() { browse(W.r.up); }, folderEnd() { go(() => { W = null; draw(); }, "fall"); },
   folderNew() { askFor("New Folder", `In ${W.r.name}`, "Create", "folderName", "", { hint: "Name", caps: "words" }); },
   folderUse() { const p = W.r; if (!S.places.some((x) => x.k === p.at)) S.places.push({ k: p.at, t: p.name }); saveTo(p.at); go(() => { W = null; draw(); }, "fall"); },
@@ -732,9 +752,11 @@ const does = {
 };
 const saveTo = (k) => { to = k; keep("to", k); };
 let pendingField = null;
+// what was chosen in Chrome, with Start Here and End Here
+function piecesOf(l) { const [a, b] = l?.part || []; if (a || b) piece = { on: true, from: a ? clock(a) : "", to: b ? clock(b) : "" }; }
 async function flush() { if (pendingField) { const [k, v] = pendingField; pendingField = null; await act("look.field", { id: open, field: k, text: v }); } }
 
-const SAID = { "tor.nas": "On its way to the NAS", "tor.tonas": "On its way to the NAS", "tor.stills": "Your Mac is getting stills", "tor.lookup": "Your Mac is looking for its page", "job.remove": "Removed", "item.remove": "Removed from the list", "history.again": "Added to Downloads", "item.download": "Added to Downloads" };
+const SAID = { "tor.nas": "On its way to the NAS", "tor.tonas": "On its way to the NAS", "tor.stills": "Your Mac is getting stills", "tor.lookup": "Your Mac is looking for its page", "job.remove": "Removed", "item.remove": "Removed from the list", "history.again": "Added to Downloads", "follow.get": "Getting them", "follow.remove": "You don't follow it any more", "follow.all": "Looking at all of them", "item.download": "Added to Downloads" };
 async function run(a, id) {
   if (does[a]) return does[a](id);
   const goneFrom = { "job.remove": ["downloads", "j"], "item.remove": ["items", "m"], "history.remove": ["", "h"], "tor.remove": ["", "t"] }[a];
@@ -806,6 +828,7 @@ document.addEventListener("submit", async (e) => {
   if (a === "clear" || a.startsWith("tor.")) return run(a, id);
   if (a === "presetName" && text) { menu = null; draw(); if ((await ask("preset", { name: text, rows: texts(rules), all: !anyRule })).ok) { Q.presets[text] = { rules: texts(rules), matchAll: !anyRule }; say("Saved"); } return; }
   if (a === "pair") return pairWith(text);
+  if (a === "followAt" && text) { menu = null; draw(); if (await act("follow.add", { text }, "You follow this page now")) tick(true); return; }
   if (a === "folderName" && text) { menu = null; return browse(W.r.at, text); }
   if (!text) return box.focus();
   if (a === "name") { menu = null; draw(); return act("item.name", { id, text }, "Trying that name"); }
@@ -827,6 +850,7 @@ document.addEventListener("input", (e) => {
   if (b.type === "range") b.style.setProperty("--p", 100 * (b.value - b.min) / Math.max(1, b.max - b.min) + "%");
   if (a === "wide") { const l = LK[b.dataset.id]; l[l.way === "grid" ? "grid" : "list"] = +b.value; keepLooks(); draw(); }
   if (a === "spot") { V.sample.drag = +b.value; draw(); }
+  if (a === "pieceAt") { piece[b.dataset.id] = b.value; draw(); }
   if (a === "field") { typing[b.dataset.id] = b.value; pendingField = [b.dataset.id, b.value]; }
 });
 document.addEventListener("change", (e) => {
@@ -851,6 +875,8 @@ document.addEventListener("change", (e) => {
   if (a === "from") does.swap(b.value);
   if (a === "version") { flush(); act("look.version", { id: open, video: b.dataset.id, height: +b.value }); }
   if (a === "tick") { const id = b.dataset.id; L.chosen = b.checked ? [...L.chosen, id] : L.chosen.filter((x) => x !== id); draw(); act("look.choose", { id: open, videos: [id], on: b.checked }); }
+  if (a === "piece") { piece.on = b.checked; draw(); }
+  if (a === "followAuto") act("follow.auto", { id: b.dataset.id, on: b.checked });
   if (a === "better") act("set.findBetter", { on: b.checked }); if (a === "login") act("set.login", { text: b.checked ? "auto" : "" });
 });
 let frame = 0, resting = 0;
@@ -918,7 +944,7 @@ async function tick(now) {
       }
       if (open && paired) {
         const id = open, l = await api(`lookup?id=${id}&h=${L ? lookHash : ""}`);
-        if (id === open) { if (l.d) { L = l.d; lookHash = l.h; for (const f of L.fields) if (typing[f.k] === f.v) delete typing[f.k]; } else if (!l.same) { does.back(); L = null; } }
+        if (id === open) { if (l.d) { if (!L) piecesOf(l.d); L = l.d; lookHash = l.h; for (const f of L.fields) if (typing[f.k] === f.v) delete typing[f.k]; } else if (!l.same) { does.back(); L = null; } }
       }
       const torrentsShown = tab === "torrents" || tab === "search" && scope === "torrents" || tab === "page" && F;
       if (torrentsShown) { if (tab === "torrents" || !T || beat % 3 === 0) { const t = await api("torrents"); if ("on" in t) T = t; } if ((tab === "search" && T?.search || tab === "page") && paired) await readSearch(now); }
