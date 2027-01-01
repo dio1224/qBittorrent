@@ -28,6 +28,7 @@
 
 #pragma once
 
+#include <functional>
 #include <memory>
 
 #include <QList>
@@ -37,6 +38,7 @@
 
 class QAction;
 class QMenu;
+class QPoint;
 class QWidget;
 
 // The window's toolbar, the system's own one: with its glass, its menu for what doesn't fit, and its sheet for choosing what's in
@@ -85,6 +87,8 @@ public:
     void setSearchMenu(QMenu *menu);
     // For a window without one: its buttons stand as far from the corner as in the main window, and its name isn't written there
     static void makeRoom(QWidget *window);
+    // Where the bar at the top is empty a click goes through to the page under it. At the places that are free the window is moved instead
+    static void letMove(QWidget *window, const std::function<bool (const QPoint &)> &isFree);
 
     void focusSearch();
     bool isSearchFocused() const;

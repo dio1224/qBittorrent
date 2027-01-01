@@ -35,6 +35,6 @@ class QPoint;
 // draw one of its own
 namespace NativeMenus
 {
-    void install();
+    void install(bool isTest = false);
     void popUp(QMenu *menu, const QPoint &at);   // returns when it's closed again
 }

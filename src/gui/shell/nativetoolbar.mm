@@ -35,7 +35,9 @@
 #include <cmath>
 
 #include <QAction>
+#include <QApplication>
 #include <QMenu>
+#include <QPoint>
 #include <QPointer>
 #include <QTimer>
 #include <QWidget>
@@ -78,6 +80,8 @@
     return self;
 }
 - (BOOL)mouseDownCanMoveWindow { return YES; }
+// The words keep a click to themselves, and the window couldn't be moved by its own name
+- (NSView *)hitTest:(NSPoint)point { return [super hitTest:point] ? self : nil; }
 @end
 
 // Room that's as wide as it has to be
@@ -625,6 +629,41 @@ void NativeToolbar::makeRoom(QWidget *window)
     native.toolbarStyle = NSWindowToolbarStyleUnified;
     native.titleVisibility = NSWindowTitleHidden;
     native.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+}
+
+void NativeToolbar::letMove(QWidget *window, const std::function<bool (const QPoint &)> &isFree)
+{
+    const QPointer<QWidget> guard {window};
+    const std::function<bool (const QPoint &)> isFreeAt = isFree;
+    id monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown handler:^NSEvent *(NSEvent *event)
+    {
+        if (!guard || !guard->windowHandle() || (event.modifierFlags & NSEventModifierFlagControl) || QApplication::activePopupWidget())
+            return event;
+        NSView *page = (__bridge NSView *) reinterpret_cast<void *>(guard->winId());
+        NSWindow *native = page.window;
+        if (!native || (event.window != native) || native.attachedSheet || (native.styleMask & NSWindowStyleMaskFullScreen))
+            return event;
+        const NSPoint at = event.locationInWindow;
+        if (([page.superview hitTest:at] != page) || !isFreeAt({qRound(at.x), qRound(NSHeight(page.frame) - at.y)}))
+            return event;
+
+        if (event.clickCount == 2)
+        {
+            // as it's set for every window
+            NSString *what = [NSUserDefaults.standardUserDefaults stringForKey:@"AppleActionOnDoubleClick"];
+            if ([what isEqualToString:@"Minimize"])
+                [native performMiniaturize:nil];
+            else if (![what isEqualToString:@"None"])
+                [native performZoom:nil];
+            return nil;
+        }
+        if (!native.keyWindow && !(event.modifierFlags & NSEventModifierFlagCommand))
+            [native makeKeyAndOrderFront:nil];
+        [native performWindowDragWithEvent:event];
+        // the page never hears of it: the button's release doesn't come back from there
+        return nil;
+    }];
+    QObject::connect(window, &QObject::destroyed, qApp, [monitor] { [NSEvent removeMonitor:monitor]; });
 }
 
 bool NativeToolbar::isSearchFocused() const

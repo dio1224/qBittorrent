@@ -34,6 +34,12 @@
 
 #include "base/pathfwd.h"
 
+#ifdef __OBJC__
+@class NSWindow;
+#else
+class NSWindow;
+#endif
+
 class QColor;
 class QMenu;
 class QPixmap;
@@ -64,6 +70,7 @@ namespace MacUtils
     // "systemGreenColor", "controlAccentColor"..., as it is right now: light or dark, with more contrast or without
     QColor systemColor(const QString &name);
     bool isMotionReduced();
+    void settleMouseButtons(NSWindow *window);
     // Sugarclick's blue for the system's own controls as well, whatever accent color the Mac is set to. Before the application is there
     void wearOwnAccentColor();
 

@@ -39,6 +39,7 @@
 
 #include <QColor>
 #include <QCoreApplication>
+#include <QGuiApplication>
 #include <QHash>
 #include <QImage>
 #include <QMenu>
@@ -347,6 +348,30 @@ namespace MacUtils
     bool isMotionReduced()
     {
         return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+    }
+
+    // The system's own menus keep the button's release to themselves. Qt then believes that it's still held, and gives every click after
+    // that to the widget where it was pressed (Dio, Jan 1: after a right-click the tabs under the list did nothing)
+    void settleMouseButtons(NSWindow *window)
+    {
+        NSView *view = window.contentView;
+        const auto isStuck = [](const Qt::MouseButton button)
+        {
+            const NSUInteger bit = (button == Qt::LeftButton) ? 1 : 2;
+            return (QGuiApplication::mouseButtons() & button) && !(NSEvent.pressedMouseButtons & bit);
+        };
+        const auto letGo = [window](const NSEventType type)
+        {
+            return [NSEvent mouseEventWithType:type location:window.mouseLocationOutsideOfEventStream modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:0];
+        };
+        if (!view || ![view isKindOfClass:NSClassFromString(@"QNSView")])
+            return;
+        if (isStuck(Qt::RightButton))
+            [view rightMouseUp:letGo(NSEventTypeRightMouseUp)];
+        // also a right-click made with Control and the left button
+        if (isStuck(Qt::LeftButton) || isStuck(Qt::RightButton))
+            [view mouseUp:letGo(NSEventTypeLeftMouseUp)];
     }
 
     QPixmap qrCode(const QString &text, const int size)

@@ -30,6 +30,7 @@
 #include "gui/shell/nativemenus.h"
 
 #import <Cocoa/Cocoa.h>
+#import <objc/runtime.h>
 #include <dlfcn.h>
 #include <typeinfo>
 
@@ -38,6 +39,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QContextMenuEvent>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QGroupBox>
@@ -124,6 +126,28 @@ namespace
             return true;
         }
         return false;
+    }
+}
+
+namespace
+{
+    // how often a window was told to follow the pointer, and the buttons of the mouse that isn't there
+    int moves = 0;
+    NSUInteger held = 0;
+    bool isPointing = false;
+    NSPoint pointer = NSZeroPoint;
+
+    void pretendMouse()
+    {
+        static bool isPretending = false;
+        if (isPretending)
+            return;
+        isPretending = true;
+        method_setImplementation(class_getInstanceMethod(NSWindow.class, @selector(performWindowDragWithEvent:)), imp_implementationWithBlock(^(id, NSEvent *) { ++moves; }));
+        method_setImplementation(class_getClassMethod(NSEvent.class, @selector(pressedMouseButtons)), imp_implementationWithBlock(^(id) { return held; }));
+        const Method where = class_getClassMethod(NSEvent.class, @selector(mouseLocation));
+        const auto original = reinterpret_cast<NSPoint (*)(id, SEL)>(method_getImplementation(where));
+        method_setImplementation(where, imp_implementationWithBlock(^(id self) { return isPointing ? pointer : original(self, @selector(mouseLocation)); }));
     }
 }
 
@@ -389,6 +413,166 @@ QJsonObject TestHook::perform(const QJsonObject &step)
             , {u"occlusion"_s, occlusion}, {u"mask"_s, static_cast<int>(window.styleMask)}
             , {u"frame"_s, QString::fromNSString(NSStringFromRect(window.frame))}, {u"content"_s, QString::fromNSString(NSStringFromRect(window.contentView.frame))}
             , {u"opaque"_s, static_cast<bool>(window.opaque)}, {u"toolbar"_s, static_cast<bool>(window.toolbar != nil)}, {u"key"_s, static_cast<bool>(window.keyWindow)}};
+    }
+    if (what == u"top")
+    {
+        // who gets a click in the bar at the top, and does it move the window? With "press" it's really sent there
+        NSWindow *window = reinterpret_cast<NSView *>(widget->window()->winId()).window;
+        NSView *frame = window.contentView.superview;
+        pretendMouse();
+        QJsonArray list;
+        for (const QJsonValue &at : step[u"at"_s].toArray())
+        {
+            const NSPoint point = NSMakePoint(at.toArray()[0].toDouble(), (NSHeight(window.frame) - at.toArray()[1].toDouble()));
+            NSView *hit = [frame hitTest:point];
+            QJsonObject one {{u"at"_s, at}, {u"hit"_s, QString::fromNSString(NSStringFromClass(hit.class))}, {u"can"_s, static_cast<bool>(hit.mouseDownCanMoveWindow)}};
+            if (step[u"press"_s].toBool())
+            {
+                const int before = moves;
+                for (const NSEventType type : {NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp})
+                {
+                    [NSApp postEvent:[NSEvent mouseEventWithType:type location:point modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
+                        eventNumber:0 clickCount:(step[u"double"_s].toBool() ? 2 : 1) pressure:((type == NSEventTypeLeftMouseDown) ? 1 : 0)] atStart:NO];
+                }
+                QEventLoop loop;
+                QTimer::singleShot(60, &loop, &QEventLoop::quit);
+                loop.exec();
+                one[u"moves"_s] = moves - before;
+            }
+            list.append(one);
+        }
+        return {{u"ok"_s, true}, {u"list"_s, list}, {u"movable"_s, static_cast<bool>(window.movable)}, {u"byBackground"_s, static_cast<bool>(window.movableByWindowBackground)}};
+    }
+    if (what == u"menus")
+    {
+        // the system's own menus, as outside of the tests
+        NativeMenus::install(true);
+        return yes;
+    }
+    if (what == u"click")
+    {
+        // A click the way it really comes: through AppKit into the window, not straight to the widget. Who got what of it?
+        class Witness final : public QObject
+        {
+        public:
+            QJsonArray seen;
+            bool eventFilter(QObject *watched, QEvent *event) override
+            {
+                static const QHash<int, QString> wanted {{QEvent::MouseButtonPress, u"press"_s}, {QEvent::MouseButtonRelease, u"release"_s}, {QEvent::MouseButtonDblClick, u"double"_s}
+                    , {QEvent::ContextMenu, u"context"_s}, {QEvent::WindowActivate, u"activate"_s}, {QEvent::WindowDeactivate, u"deactivate"_s}, {QEvent::ApplicationStateChange, u"app state"_s}};
+                const bool isMenu = qobject_cast<QMenu *>(watched) && ((event->type() == QEvent::Show) || (event->type() == QEvent::Hide) || (event->type() == QEvent::Close));
+                if (wanted.contains(event->type()) || isMenu)
+                {
+                    const QString word = !isMenu ? wanted.value(event->type()) : (event->type() == QEvent::Show) ? u"menu shown"_s : (event->type() == QEvent::Hide) ? u"menu hidden"_s : u"menu closed"_s;
+                    seen.append(u"%1 %2/%3 %4"_s.arg(QString::number(m_clock.elapsed()), QString::fromLatin1(watched->metaObject()->className()), watched->objectName(), word));
+                }
+                return false;
+            }
+            Witness() { m_clock.start(); }
+            void note(const QString &what) { seen.append(u"%1 %2"_s.arg(QString::number(m_clock.elapsed()), what)); }
+        private:
+            QElapsedTimer m_clock;
+        };
+        const auto wait = [](const int ms)
+        {
+            QEventLoop loop;
+            QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+            loop.exec();
+        };
+        NSWindow *window = reinterpret_cast<NSView *>(widget->window()->winId()).window;
+        QPoint at = widget->mapTo(widget->window(), widget->rect().center());
+        if (step.contains(u"at"_s))
+            at = widget->mapTo(widget->window(), QPoint(step[u"at"_s].toArray()[0].toInt(), step[u"at"_s].toArray()[1].toInt()));
+        if (const auto *view = qobject_cast<QAbstractItemView *>(widget); view && step.contains(u"row"_s))
+        {
+            // in the first column that's there to be seen
+            QRect row;
+            for (int column = step[u"column"_s].toInt(); (row.width() < 60) && (column < view->model()->columnCount()); ++column)
+                row = view->visualRect(view->model()->index(step[u"row"_s].toInt(), column));
+            at = view->viewport()->mapTo(widget->window(), QPoint((row.left() + std::min(200, (row.width() / 2))), row.center().y()));
+        }
+        const NSPoint point = NSMakePoint(at.x(), (NSHeight(window.contentView.frame) - at.y()));
+        pointer = [window convertPointToScreen:point];
+        isPointing = true;
+        const bool isRight = step[u"right"_s].toBool();
+        const auto send = [&](const NSEventType type)
+        {
+            held = (type == NSEventTypeLeftMouseDown) ? 1 : (type == NSEventTypeRightMouseDown) ? 2 : 0;
+            [NSApp postEvent:[NSEvent mouseEventWithType:type location:point modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
+                eventNumber:0 clickCount:1 pressure:((type == NSEventTypeLeftMouseDown) ? 1 : 0)] atStart:NO];
+        };
+        // a menu of the system's own runs by itself until it's closed, so everything that follows has to come from a timer that runs meanwhile.
+        // Nobody has to see it either
+        pretendMouse();
+        const int before = moves;
+        Witness *witness = new Witness;
+        qApp->installEventFilter(witness);
+        __block NSMenu *shown = nil;
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        id begins = [center addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *note) { shown = note.object; witness->note(u"MENU OPEN"_s); }];
+        id ends = [center addObserverForName:NSMenuDidEndTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *) { shown = nil; witness->note(u"MENU GONE"_s); }];
+        const auto at_ = [](const double seconds, const bool repeats, void (^block)(NSTimer *))
+        {
+            NSTimer *timer = [NSTimer timerWithTimeInterval:seconds repeats:repeats block:block];
+            [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+            return timer;
+        };
+        const double hold = step[u"hold"_s].toInt(90) / 1000.0;
+        const double after = step[u"after"_s].toInt(400) / 1000.0;
+        NSTimer *cover = at_(0.004, true, ^(NSTimer *)
+        {
+            for (NSWindow *one in NSApp.windows)
+            {
+                if ((one.level >= NSPopUpMenuWindowLevel) && (one.alphaValue > 0))
+                    one.alphaValue = 0;
+            }
+        });
+        send(isRight ? NSEventTypeRightMouseDown : NSEventTypeLeftMouseDown);
+        if (!step[u"noup"_s].toBool())
+            at_(hold, false, ^(NSTimer *) { witness->note(u"let go"_s); send(isRight ? NSEventTypeRightMouseUp : NSEventTypeLeftMouseUp); });
+        // one of its entries, by how far down it is
+        if (step.contains(u"choose"_s))
+        {
+            const double down = step[u"choose"_s].toDouble();
+            at_((hold + 0.35), false, ^(NSTimer *)
+            {
+                for (NSWindow *one in NSApp.windows)
+                {
+                    if ((one.level < NSPopUpMenuWindowLevel) || !one.visible)
+                        continue;
+                    witness->note(u"menu window %1 x %2"_s.arg(NSWidth(one.frame)).arg(NSHeight(one.frame)));
+                    for (const NSEventType type : {NSEventTypeMouseMoved, NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp})
+                    {
+                        [NSApp postEvent:[NSEvent mouseEventWithType:type location:NSMakePoint(60, (NSHeight(one.frame) - down)) modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                            windowNumber:one.windowNumber context:nil eventNumber:0 clickCount:1 pressure:((type == NSEventTypeLeftMouseDown) ? 1 : 0)] atStart:NO];
+                    }
+                    break;
+                }
+            });
+        }
+        at_((hold + after), false, ^(NSTimer *)
+        {
+            if (shown)
+            {
+                witness->note(u"still open"_s);
+                [shown cancelTrackingWithoutAnimation];
+            }
+        });
+        wait(static_cast<int>((hold + after) * 1000) + 120);
+        [cover invalidate];
+        [center removeObserver:begins];
+        [center removeObserver:ends];
+        isPointing = false;
+        qApp->removeEventFilter(witness);
+        const QJsonArray seen = witness->seen;
+        delete witness;
+        QWidget *under = widget->window()->childAt(at);
+        QWidget *popup = QApplication::activePopupWidget();
+        return {{u"ok"_s, true}, {u"seen"_s, seen}, {u"moves"_s, (moves - before)}, {u"buttons"_s, static_cast<int>(QGuiApplication::mouseButtons())}, {u"at"_s, QJsonArray {at.x(), at.y()}}
+            , {u"under"_s, (under ? u"%1/%2"_s.arg(QString::fromLatin1(under->metaObject()->className()), under->objectName()) : u"-"_s)}
+            , {u"popup"_s, (popup ? QString::fromLatin1(popup->metaObject()->className()) : u"-"_s)}
+            , {u"grabber"_s, (QWidget::mouseGrabber() ? QString::fromLatin1(QWidget::mouseGrabber()->metaObject()->className()) : u"-"_s)}
+            , {u"active"_s, static_cast<bool>(NSApp.active)}, {u"key"_s, static_cast<bool>(window.keyWindow)}};
     }
     if (what == u"resize")
     {

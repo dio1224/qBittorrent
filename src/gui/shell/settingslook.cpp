@@ -273,6 +273,11 @@ SettingsLook::SettingsLook(QDialog *dialog, QListWidget *list, QStackedWidget *p
 #ifdef Q_OS_MACOS
     dialog->winId();
     NativeToolbar::makeRoom(dialog);
+    NativeToolbar::letMove(dialog, [dialog](const QPoint &pos)
+    {
+        const QWidget *under = dialog->childAt(pos);
+        return (pos.y() < HEAD) && (!under || (under->focusPolicy() == Qt::NoFocus));
+    });
 #endif
 }
 

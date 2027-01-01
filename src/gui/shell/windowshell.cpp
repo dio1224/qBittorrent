@@ -178,6 +178,9 @@ public:
 
     double edge() const { return m_width * m_open.now(); }
 
+    // in the bar at the top, with nothing of the page there
+    bool isBarAt(const QPoint &pos) const { return (pos.y() < std::max(m_top, 28)) && !childAt(pos); }
+
     void setTop(const int top)
     {
         if (top == m_top)
@@ -195,7 +198,7 @@ public:
         m_sidebar->setGeometry(left, (EDGE + 44), (m_width - EDGE), std::max(0, (height() - (2 * EDGE) - 44 - 6 - foot)));
         m_foot->setGeometry(left, (height() - EDGE - foot), (m_width - EDGE), foot);
         m_pages->setGeometry(x, m_top, (width() - x), std::max(0, (height() - m_top)));
-        m_handle->setGeometry((x - 3), 0, 7, height());
+        m_handle->setGeometry((x - 3), (EDGE + 44), 7, std::max(0, (height() - EDGE - 44)));
         m_handle->setVisible(x > 0);
         if (moved)
             moved(x);
@@ -317,6 +320,7 @@ WindowShell::WindowShell(const Parts &parts)
     parts.window->installEventFilter(this);
 
     m_toolbar = new NativeToolbar(parts.window);
+    NativeToolbar::letMove(parts.window, [this](const QPoint &pos) { return m_frame->isBarAt(m_frame->mapFrom(m_parts.window, pos)); });
     m_frame->moved = [this](const double x) { m_toolbar->setEdge(x); };
     showSidebar(m_frame->isOpen());
     update();
