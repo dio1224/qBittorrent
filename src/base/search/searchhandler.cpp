@@ -129,6 +129,7 @@ SearchHandler::SearchHandler(const QString &pattern, const QString &category, co
         }
     });
     connect(m_searchProcess, &QProcess::readyReadStandardOutput, this, &SearchHandler::readSearchOutput);
+    connect(m_searchProcess, &QProcess::readyReadStandardError, this, &SearchHandler::readSearchErrors);
     connect(m_searchProcess, qOverload<int, QProcess::ExitStatus>(&QProcess::finished)
             , this, &SearchHandler::processFinished);
 
@@ -161,6 +162,40 @@ void SearchHandler::cancelSearch()
     m_searchTimeout->stop();
 }
 
+// Dio's build: nova2.py adds one "DIO-STATUS" line per site the moment that site is done. They're told right away, so a site that
+// doesn't let the search in is named while the others still answer. Everything else is kept for the log
+void SearchHandler::readSearchErrors()
+{
+    QByteArray text = m_errorLineTruncated + m_searchProcess->readAllStandardError();
+    const qsizetype end = text.lastIndexOf('\n');
+    m_errorLineTruncated = text.sliced(end + 1);
+    if (end < 0)
+        return;
+
+    QList<SearchEngineStatus> statuses;
+    for (const QString &line : QString::fromUtf8(text.first(end)).split(u'\n'))
+    {
+        if (!line.startsWith(u"DIO-STATUS\t"))
+        {
+            m_errorLines.append(line);
+            continue;
+        }
+
+        const QStringList parts = line.split(u'\t');
+        if (parts.size() < 6)
+            continue;
+        SearchEngineStatus status;
+        status.plugin = parts[1];
+        status.name = parts[2];
+        status.results = parts[3].toInt();
+        status.state = parts[4];
+        status.message = parts.mid(5).join(u' ').trimmed();
+        statuses.append(status);
+    }
+    if (!statuses.isEmpty())
+        emit engineStatusesReported(statuses);
+}
+
 // Slot called when QProcess is Finished
 // QProcess can be finished for 3 reasons:
 // Error | Stopped by user | Finished normally
@@ -168,33 +203,9 @@ void SearchHandler::processFinished(const int exitcode)
 {
     m_searchTimeout->stop();
 
-    // Dio's build: nova2.py adds one "DIO-STATUS" line per site; take those out of the log text
-    QStringList errLines;
-    QList<SearchEngineStatus> statuses;
-    const QString stdErr = QString::fromUtf8(m_searchProcess->readAllStandardError());
-    for (const QString &line : stdErr.split(u'\n'))
-    {
-        if (line.startsWith(u"DIO-STATUS\t"))
-        {
-            const QStringList parts = line.split(u'\t');
-            if (parts.size() >= 6)
-            {
-                SearchEngineStatus status;
-                status.plugin = parts[1];
-                status.name = parts[2];
-                status.results = parts[3].toInt();
-                status.state = parts[4];
-                status.message = parts.mid(5).join(u' ').trimmed();
-                statuses.append(status);
-            }
-            continue;
-        }
-        errLines.append(line);
-    }
-    if (!statuses.isEmpty())
-        emit engineStatusesReported(statuses);
-
-    const auto errMsg = errLines.join(u'\n').trimmed();
+    readSearchErrors();
+    m_errorLines.append(QString::fromUtf8(m_errorLineTruncated));
+    const auto errMsg = m_errorLines.join(u'\n').trimmed();
     if (!errMsg.isEmpty())
     {
         qWarning("%s", qUtf8Printable(errMsg));

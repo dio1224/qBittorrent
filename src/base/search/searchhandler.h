@@ -92,6 +92,7 @@ signals:
 
 private:
     void readSearchOutput();
+    void readSearchErrors();
     void processFinished(int exitcode);
     bool parseSearchResult(QByteArrayView line, SearchResult &searchResult);
 
@@ -102,6 +103,8 @@ private:
     QProcess *m_searchProcess = nullptr;
     QTimer *m_searchTimeout = nullptr;
     QByteArray m_searchResultLineTruncated;
+    QByteArray m_errorLineTruncated;
+    QStringList m_errorLines;
     bool m_searchCancelled = false;
     QList<SearchResult> m_results;
 };

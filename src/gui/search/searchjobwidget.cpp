@@ -2415,6 +2415,8 @@ void SearchJobWidget::onEngineStatuses(const QList<SearchEngineStatus> &statuses
         else if (rank(status.state) > rank(it->state))
             *it = status;
     }
+    if (m_status == Status::Ongoing)
+        updateSiteStatus(false);
 }
 
 void SearchJobWidget::updateSiteStatus(const bool searchFinished)
