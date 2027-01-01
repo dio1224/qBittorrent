@@ -149,6 +149,14 @@ public:
     QString category() const;
     QStringList plugins() const;
 
+    // A list of torrents in the browser, taken over into this tab: the panel beside it shows them the way a search is shown.
+    // The browser reads the results' own pages, too: phoneState() says which, and gets them with takePage()
+    void takeList(const QString &address, const QString &pattern, const QList<SearchResult> &results);
+    void takePage(const QString &page, const QString &link, const QString &html);
+    QString listAddress() const;
+    qint64 sinceAsked() const;          // milliseconds since the panel last looked at it
+    void becomeSearch();                // from now on it's one like the others
+
     // As icons, as a list, or as a gallery
     ListViews *views() const;
 
@@ -190,6 +198,7 @@ private:
         QStringList pages;          // of every listing, the one used for downloading first; "link:..." when a site has none
         QHash<QString, QString> siteOfPage;
         QList<MoreFrom::Uploader> uploaders;
+        bool isLinkMissing = false; // only its page has it, and that wasn't read yet
     };
 
     void loadSettings();
@@ -248,6 +257,7 @@ private:
     QString bestPage(int row) const;
     QList<Picture> picturesOf(int row) const;
     QString pageToRead(int row) const;
+    void setLink(int row, const QString &link);
     bool hasStills(int row) const;                  // it's a video, so they can come from the file
     ResultStills::Wish filesOf(int row) const;
     void findFiles(int row);
@@ -287,6 +297,9 @@ private:
     QHash<QString, QString> m_phoneAdded;       // download link -> how adding it from the phone went
     QStringList m_askedPlugins;                 // the sites the search was for (a retry only asks some of them)
     QString m_searchPattern;
+    QString m_listAddress;                      // of the page in the browser it was taken from
+    QStringList m_wantedPages;                  // for the browser to read, the most important first
+    QSet<QString> m_takenPages;                 // the ones it has read
     QList<SearchResult> m_searchResults;
     Ui::SearchJobWidget *m_ui = nullptr;
     QList<SearchHandler *> m_searchHandlers;    // running

@@ -150,6 +150,7 @@ private:
     void updateHistory(const QString &newSearchPattern);
     // Searches made on the phone page. They are ordinary tabs here too
     QJsonObject answerPhone(const QJsonObject &request);
+    QJsonObject takeList(const QJsonObject &request);
     void saveSession();
 
     void createSearchPatternCompleter();
@@ -162,6 +163,7 @@ private:
     QAction *m_refreshAction = nullptr;
     QAction *m_closeAction = nullptr;
     QHash<QString, SearchJobWidget *> m_tabWidgets;
+    QHash<QString, SearchJobWidget *> m_lists;      // what the browser shows, taken over for the panel beside it; on no tab here
     SearchFilterBuilder *m_filterBuilder = nullptr;
     StartPage *m_startPage = nullptr;
     QMenu *m_extrasMenu = nullptr;

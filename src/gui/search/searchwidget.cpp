@@ -37,6 +37,7 @@
 
 #include <QAction>
 #include <QCompleter>
+#include <QDateTime>
 #include <QDebug>
 #include <QEvent>
 #include <QJsonArray>
@@ -57,6 +58,7 @@
 #include <QStringList>
 #include <QStringListModel>
 #include <QThread>
+#include <QUrl>
 
 #include "base/bittorrent/session.h"
 #include "base/bittorrent/torrent.h"
@@ -723,7 +725,7 @@ QString SearchWidget::generateTabID() const
     for (;;)
     {
         const QString tabID = QString::number(qHash(QDateTime::currentDateTimeUtc()));
-        if (!m_tabWidgets.contains(tabID))
+        if (!m_tabWidgets.contains(tabID) && !m_lists.contains(tabID))
             return tabID;
     }
 
@@ -1260,9 +1262,41 @@ QJsonObject SearchWidget::answerPhone(const QJsonObject &request)
         return (what == u"who") ? QJsonObject {{u"ok"_s, true}, {u"more"_s, labels}} : no(tr("That changed. Try again"));
     }
 
-    SearchJobWidget *tab = m_tabWidgets.value(request[u"id"_s].toString());
+    // The torrents of a web page, for the panel in the browser: shown, matched and added the way a search's are
+    if (what == u"take")
+        return takeList(request);
+
+    const QString tabID = request[u"id"_s].toString();
+    SearchJobWidget *tab = m_tabWidgets.value(tabID, m_lists.value(tabID));
     if (!tab)
         return {{u"ok"_s, false}, {u"gone"_s, true}, {u"why"_s, tr("That search was closed")}};
+
+    if (what == u"read")
+    {
+        tab->takePage(request[u"page"_s].toString(), request[u"link"_s].toString(), request[u"html"_s].toString());
+        return {{u"ok"_s, true}};
+    }
+    if (m_lists.contains(tabID))
+    {
+        if (what == u"close")
+        {
+            delete m_lists.take(tabID);
+            return {{u"ok"_s, true}};
+        }
+        if (what == u"keep")
+        {
+            // from now on it's a search like the others
+            m_lists.remove(tabID);
+            tab->becomeSearch();
+            const int index = addTab(tabID, tab);
+            m_ui->tabWidget->setTabToolTip(index, tab->statusTip());
+            m_ui->tabWidget->setTabIcon(index, UIThemeManager::instance()->getIcon(statusIconName(tab->status())));
+            m_ui->tabWidget->setCurrentIndex(index);
+            tabStatusChanged(tab);
+            saveSession();
+            return {{u"ok"_s, true}};
+        }
+    }
 
     if (what == u"files")
         return tab->phoneFiles(request[u"row"_s].toInt(-1));
@@ -1295,6 +1329,72 @@ QJsonObject SearchWidget::answerPhone(const QJsonObject &request)
         return no(tr("The results changed. Try again"));
     }
     return tab->phoneAct(what, request);
+}
+
+QJsonObject SearchWidget::takeList(const QJsonObject &request)
+{
+    const QUrl address {request[u"address"_s].toString()};
+    if (!address.scheme().startsWith(u"http"))
+        return {{u"ok"_s, false}, {u"why"_s, tr("That isn't a web page")}};
+
+    // nobody has looked at these for a while
+    for (auto it = m_lists.begin(); it != m_lists.end();)
+    {
+        if (it.value()->sinceAsked() > (20 * 60 * 1000))
+        {
+            delete it.value();
+            it = m_lists.erase(it);
+        }
+        else
+        {
+            ++it;
+        }
+    }
+
+    QString host = address.host().toLower();
+    if (host.startsWith(u"www."))
+        host.remove(0, 4);
+    const QString plugin = MoreFrom::Uploader::siteOf(address.toString());
+    QList<SearchResult> results;
+    for (const QJsonValue &value : request[u"rows"_s].toArray())
+    {
+        const QJsonObject row = value.toObject();
+        SearchResult result;
+        result.fileName = row[u"name"_s].toString().trimmed();
+        result.descrLink = row[u"page"_s].toString();
+        result.fileUrl = row[u"link"_s].toString();
+        if (result.fileUrl.isEmpty())
+            result.fileUrl = result.descrLink;          // its page knows where it is, and is read next
+        if (result.fileName.isEmpty() || result.fileUrl.isEmpty())
+            continue;
+        const auto number = [&row](const QString &key) { return row[key].isDouble() ? static_cast<qlonglong>(row[key].toDouble()) : -1; };
+        result.fileSize = (number(u"size"_s) > 0) ? number(u"size"_s) : -1;
+        result.nbSeeders = number(u"seeds"_s);
+        result.nbLeechers = number(u"leech"_s);
+        result.engineName = plugin.isEmpty() ? host : plugin;
+        result.siteUrl = address.scheme() + u"://" + address.authority();
+        result.pubDate = QDateTime::fromString(row[u"date"_s].toString(), Qt::ISODateWithMs);
+        result.uploader = row[u"user"_s].toString();
+        result.uploaderUrl = row[u"userPage"_s].toString();
+        results.append(result);
+        if (results.size() >= 500)
+            break;
+    }
+
+    // the same page again, or the next one of the same list
+    QString tabID = request[u"id"_s].toString();
+    SearchJobWidget *tab = m_lists.value(tabID);
+    if (!tab)
+    {
+        tabID = generateTabID();
+        tab = new SearchJobWidget(tabID, app(), this);
+        tab->hide();                                    // and it stays hidden, whatever happens to this window
+        m_lists.insert(tabID, tab);
+    }
+    NasLibrary::instance()->refreshIfStale();
+    const QString pattern = request[u"pattern"_s].toString().simplified();
+    tab->takeList(address.toString(), (pattern.isEmpty() ? host : pattern), results);
+    return {{u"ok"_s, true}, {u"id"_s, tabID}};
 }
 
 void SearchWidget::stopButtonClicked()

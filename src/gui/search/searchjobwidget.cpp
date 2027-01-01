@@ -39,6 +39,8 @@
 #include <QDialogButtonBox>
 #include <QSpinBox>
 #include <QDesktopServices>
+#include <QDir>
+#include <QFile>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -56,6 +58,7 @@
 #include <QSplitter>
 #include <QStandardItemModel>
 #include <QStyledItemDelegate>
+#include <QTemporaryFile>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -65,6 +68,9 @@
 #include <QJsonDocument>
 #include <QUrl>
 
+#include "base/bittorrent/infohash.h"
+#include "base/bittorrent/session.h"
+#include "base/bittorrent/torrentdescriptor.h"
 #include "base/logger.h"
 #include "base/path.h"
 #include "base/search/dioextras.h"
@@ -394,6 +400,15 @@ namespace
     bool isWebPage(const QString &page)
     {
         return page.startsWith(u"http", Qt::CaseInsensitive);
+    }
+
+    // Is it among the torrents already?
+    bool inSession(const QString &infoHash)
+    {
+        const auto *session = BitTorrent::Session::instance();
+        if (!session || (infoHash.size() != 40))
+            return false;
+        return session->findTorrent(BitTorrent::InfoHash(SHA1Hash::fromString(infoHash), SHA256Hash())) != nullptr;
     }
 
     // A result: its picture, and its whole name on two lines
@@ -840,6 +855,9 @@ void SearchJobWidget::runSearches(const QString &pattern, const QStringList &que
 
     m_searchPattern = pattern;
     setOnlyFrom(m_onlyFrom);
+    m_listAddress.clear();
+    m_wantedPages.clear();
+    m_takenPages.clear();
 
     m_sitesOf = sitesOf;
     m_queries = queries.isEmpty() ? QStringList {pattern} : queries;
@@ -1659,6 +1677,7 @@ void SearchJobWidget::addResultRow(const SearchResult &result, const QString &no
     info.sourceSeeds = {result.nbSeeders};
     info.listings = {result.engineName + u'\n' + result.fileUrl};
     info.release = parseRelease(result.fileName);
+    info.isLinkMissing = !m_listAddress.isEmpty() && (result.fileUrl == result.descrLink);
     m_rowInfo.append(info);
     rememberPage(row, (isWebPage(result.descrLink) ? result.descrLink : (u"link:"_s + result.fileUrl)), true);
 
@@ -1678,7 +1697,81 @@ void SearchJobWidget::addResultRow(const SearchResult &result, const QString &no
     updatePlexColumn(row);
     // its page may have been read for another tab
     if (const QJsonObject details = Pictures::instance()->pageDetails(result.descrLink); !details.isEmpty() && (m_rowsByPage.value(result.descrLink).size() == 1))
+    {
         addDetails(row, details, result.descrLink);
+        setLink(row, details[u"magnet"_s].toString());
+    }
+}
+
+// Its page said where the torrent is
+void SearchJobWidget::setLink(const int row, const QString &link)
+{
+    RowInfo &info = m_rowInfo[row];
+    if (!info.isLinkMissing || link.isEmpty())
+        return;
+    info.isLinkMissing = false;
+    info.listings.insert(info.engine + u'\n' + link);
+    m_searchListModel->setData(m_searchListModel->index(row, SearchSortModel::DL_LINK), link, Qt::DisplayRole);
+    m_searchListModel->setData(m_searchListModel->index(row, SearchSortModel::DL_LINK), link, SearchSortModel::UnderlyingDataRole);
+    if (const QString hash = infoHashOf(link); !hash.isEmpty() && info.infoHash.isEmpty())
+    {
+        info.infoHash = hash;
+        if (!m_rowByHash.contains(hash))
+            m_rowByHash.insert(hash, row);
+    }
+}
+
+void SearchJobWidget::takeList(const QString &address, const QString &pattern, const QList<SearchResult> &results)
+{
+    m_listAddress = address;
+    m_searchPattern = pattern;
+    m_queries = {pattern};
+    m_isFresh = true;
+    m_noSearchResults = results.isEmpty();
+    m_phoneAsked.start();
+
+    // the list may be read again, or go on with its next page
+    QSet<QString> had;
+    for (const SearchResult &result : asConst(m_searchResults))
+        had.insert(result.descrLink + u'\n' + result.fileName);
+    QList<SearchResult> added;
+    for (const SearchResult &result : results)
+    {
+        if (!had.contains(result.descrLink + u'\n' + result.fileName))
+            added.append(result);
+    }
+    appendSearchResults(added);
+    setStatus(m_searchResults.isEmpty() ? Status::NoResults : Status::Finished);
+    updateResultsCount();
+    readPagesSoon();
+}
+
+void SearchJobWidget::takePage(const QString &page, const QString &link, const QString &html)
+{
+    m_takenPages.insert(page);
+    m_wantedPages.removeAll(page);
+    for (const int row : m_rowsByPage.value(page))
+        setLink(row, link);
+    if (!html.isEmpty())
+        Pictures::instance()->readGiven(page, html);
+    readPagesSoon();
+}
+
+QString SearchJobWidget::listAddress() const
+{
+    return m_listAddress;
+}
+
+qint64 SearchJobWidget::sinceAsked() const
+{
+    return m_phoneAsked.isValid() ? m_phoneAsked.elapsed() : 0;
+}
+
+void SearchJobWidget::becomeSearch()
+{
+    m_listAddress.clear();
+    m_wantedPages.clear();
+    readPagesSoon();
 }
 
 int SearchJobWidget::findDuplicateRow(const QString &normName, const QString &infoHash, const qlonglong size) const
@@ -2494,7 +2587,11 @@ QJsonObject SearchJobWidget::phoneState(const int limit)
             {u"have"_s, cell(SearchSortModel::IN_PLEX, PhraseRole).toString()},
             {u"warning"_s, cell(SearchSortModel::WARNING, Qt::ToolTipRole).toString()},
             {u"page"_s, (page.startsWith(u"http") ? page : QString())},
-            {u"added"_s, m_phoneAdded.value(cell(SearchSortModel::DL_LINK).toString())}
+            {u"added"_s, m_phoneAdded.value(cell(SearchSortModel::DL_LINK).toString())},
+            {u"way"_s, !m_rowInfo.at(sourceRow).isLinkMissing},
+            {u"link"_s, (cell(SearchSortModel::DL_LINK).toString().startsWith(u"http") ? cell(SearchSortModel::DL_LINK).toString() : QString())},
+            {u"bytes"_s, m_rowInfo.at(sourceRow).size},
+            {u"mine"_s, inSession(m_rowInfo.at(sourceRow).infoHash)}
         });
     }
 
@@ -2535,6 +2632,9 @@ QJsonObject SearchJobWidget::phoneState(const int limit)
         {u"columns"_s, columns},
         {u"sort"_s, sort},
         {u"sortColumns"_s, sortColumns},
+        {u"list"_s, m_listAddress},
+        {u"wants"_s, QJsonArray::fromStringList(m_wantedPages.first(std::min<qsizetype>(m_wantedPages.size(), 24)))},
+        {u"left"_s, static_cast<int>(m_wantedPages.size())},
         {u"trouble"_s, (m_siteStatusBar->isHidden() ? QString() : m_siteStatusLabel->text())}
     };
 }
@@ -2629,6 +2729,10 @@ QJsonObject SearchJobWidget::phoneAct(const QString &what, const QJsonObject &re
         const QString engine = index.siblingAtColumn(SearchSortModel::ENGINE_NAME).data(SearchSortModel::UnderlyingDataRole).toString();
         if (link.isEmpty())
             return no(tr("This result has no download link"));
+        // the browser fetched it: only there it's signed in
+        const QByteArray file = QByteArray::fromBase64(request[u"file"_s].toString().toLatin1());
+        if (m_rowInfo.at(index.row()).isLinkMissing && file.isEmpty())
+            return no(tr("Its page didn't say where the torrent is"));
 
         // nobody is at the computer to answer a dialog
         const QString page = bestPage(index.row());
@@ -2641,6 +2745,18 @@ QJsonObject SearchJobWidget::phoneAct(const QString &what, const QJsonObject &re
         if (link.startsWith(u"magnet:", Qt::CaseInsensitive))
         {
             add(link);
+        }
+        else if (!file.isEmpty())
+        {
+            if (!BitTorrent::TorrentDescriptor::load(file))
+                return no(tr("The site didn't hand over the torrent"));
+            QTemporaryFile kept {QDir::temp().filePath(u"sharewright-XXXXXX.torrent"_s)};
+            kept.setAutoRemove(false);
+            if (!kept.open() || (kept.write(file) != file.size()))
+                return no(tr("The torrent file couldn't be kept"));
+            kept.close();
+            QTimer::singleShot(60s, qApp, [name = kept.fileName()] { QFile::remove(name); });      // it has been read by then
+            add(kept.fileName());
         }
         else
         {
@@ -2987,6 +3103,12 @@ QString SearchJobWidget::pageToRead(const int row) const
     const auto *pictures = Pictures::instance();
     // one that has pictures is enough
     const QStringList &pages = m_rowInfo.at(row).pages;
+    if (!m_listAddress.isEmpty())
+    {
+        const auto next = std::ranges::find_if(pages, [this](const QString &page) { return isWebPage(page) && !m_takenPages.contains(page); });
+        const bool isDone = !m_rowInfo.at(row).isLinkMissing && std::ranges::any_of(pages, [pictures](const QString &page) { return !pictures->ofPage(page).isEmpty(); });
+        return ((next == pages.cend()) || isDone) ? QString() : *next;
+    }
     if (std::ranges::any_of(pages, [pictures](const QString &page) { return !pictures->ofPage(page).isEmpty(); }))
         return {};
     QString last;
@@ -3111,6 +3233,17 @@ void SearchJobWidget::readPages()
     auto *stills = ResultStills::instance();
     const bool isOnPhone = m_phoneAsked.isValid() && !m_phoneAsked.hasExpired(30'000);
     const bool isInFront = isVisible() || isOnPhone;
+    const bool isList = !m_listAddress.isEmpty();
+    m_wantedPages.clear();
+    if (isList && !pictures->isEnabled())
+    {
+        for (int i = 0; i < m_proxyModel->rowCount(); ++i)
+        {
+            const RowInfo &info = m_rowInfo.at(m_proxyModel->mapToSource(m_proxyModel->index(i, 0)).row());
+            if (info.isLinkMissing && !m_takenPages.contains(info.pages.value(0)))
+                m_wantedPages.append(info.pages.value(0));
+        }
+    }
     if (!pictures->isEnabled() || (!isInFront && !m_isFresh))
     {
         pictures->readPages(this, {});
@@ -3181,6 +3314,13 @@ void SearchJobWidget::readPages()
     // the more people share it, the sooner it's there
     if (firstUnseen >= 0)
         std::ranges::stable_sort((wishes.begin() + firstUnseen), wishes.end(), std::ranges::greater(), &ResultStills::Wish::seeds);
+    if (isList)
+    {
+        // you're on that site already: the browser reads them, the way you would
+        m_wantedPages = pages + later;
+        pages.clear();
+        later.clear();
+    }
     pictures->readPages(this, (pages + later), isInFront);
     stills->want(this, wishes, isInFront);
 }
