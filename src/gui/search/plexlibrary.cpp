@@ -30,6 +30,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QProgressDialog>
+#include <QSet>
 #include <QThread>
 #include <QTimer>
 #include <QUrl>
@@ -773,6 +774,32 @@ bool PlexLibrary::bestMatch(const QList<Item> &items, const Index &index, const 
     return true;
 }
 
+PlexLibrary::Show PlexLibrary::lookupShow(const QString &title, const int year) const
+{
+    const QString name = normalizeTitle(title), dated = (year > 0) ? normalizeTitle(title + u' ' + QString::number(year)) : QString();
+    QSet<int> seasons;
+    QSet<std::pair<int, int>> episodes;
+    const auto count = [&](const QList<Item> &items)
+    {
+        for (const Item &item : items)
+        {
+            if (!item.episode || ((item.title != name) && (dated.isEmpty() || (item.title != dated))))
+                continue;
+            seasons.insert(item.season);
+            episodes.insert({item.season, item.number});
+        }
+    };
+    count(m_items);
+    count(m_nas);
+    Show show {.seasons = static_cast<int>(seasons.size()), .episodes = static_cast<int>(episodes.size())};
+    if (episodes.isEmpty())
+    {
+        count(m_downloads);
+        show = {.seasons = static_cast<int>(seasons.size()), .episodes = static_cast<int>(episodes.size()), .isDownloading = !episodes.isEmpty()};
+    }
+    return show;
+}
+
 PlexLibrary::Match PlexLibrary::lookup(const QString &releaseName, const ReleaseInfo &release) const
 {
     struct Copy
@@ -832,6 +859,8 @@ PlexLibrary::Match PlexLibrary::lookup(const QString &releaseName, const Release
         match.tooltip = m_items.isEmpty() ? tr("Not on your NAS and not in your downloads.")
             : m_nas.isEmpty() ? tr("Not in your Plex library and not in your downloads.") : tr("Not on your NAS, in your Plex library or in your downloads.");
     }
+
+    match.copy = owned.isThere ? owned.quality.text() : download.isThere ? download.quality.text() : QString();
 
     switch (match.state)
     {

@@ -78,6 +78,7 @@ public:
         int rank = 0;           // for sorting
         bool downloading = false;
         bool owned = false;     // the same or better
+        QString copy;           // what there is of it: "4K DV REMUX"
     };
 
     static PlexLibrary *instance();
@@ -93,6 +94,14 @@ public:
     void refreshIfStale();
 
     Match lookup(const QString &releaseName, const ReleaseInfo &release) const;
+    // A whole show: how many seasons and episodes of it there are, here or on their way
+    struct Show
+    {
+        int seasons = 0;
+        int episodes = 0;
+        bool isDownloading = false;
+    };
+    Show lookupShow(const QString &title, int year) const;
 
 signals:
     void indexChanged();

@@ -105,6 +105,9 @@
 
 #ifndef DISABLE_GUI
 #include "gui/desktopintegration.h"
+#ifdef Q_OS_MACOS
+#include "gui/macutilities.h"
+#endif
 #include "gui/mainwindow.h"
 #include "gui/pictures/phonepictures.h"
 #include "gui/pictures/pictures.h"
@@ -1072,6 +1075,19 @@ int Application::exec()
 #endif
     connect(BitTorrent::Session::instance(), &BitTorrent::Session::restored, this, [this]
     {
+#ifdef Q_OS_MACOS
+        // Dio: finished downloads are shown to Mediawright. It was called Movie Check when that was set up, and the last
+        // version under that name is still on the disk: every finished download opened it, and from then on two of them
+        // looked after the same folders and the same NAS
+        if (auto *pref = Preferences::instance(); pref->getAutoRunOnTorrentFinishedProgram().contains(u"\"Movie Check\""_s)
+            && MacUtils::isInstalled(u"app.mediawright.mac"_s))
+        {
+            const QString app = QFileInfo::exists(u"/Applications/Mediawright.app"_s) ? u"-a /Applications/Mediawright.app"_s : u"-b app.mediawright.mac"_s;
+            pref->setAutoRunOnTorrentFinishedProgram(u"/usr/bin/open -g %1 \"%F\""_s.arg(app));
+            LogMsg(tr("Finished downloads are shown to Mediawright, which was called Movie Check before."));
+        }
+#endif
+
         connect(BitTorrent::Session::instance(), &BitTorrent::Session::torrentAdded, this, &Application::torrentAdded);
         connect(BitTorrent::Session::instance(), &BitTorrent::Session::torrentFinished, this, &Application::torrentFinished);
         new BitTorrent::SeederSearch(this);      // Dio: keeps looking for seeders for stalled and slow downloads

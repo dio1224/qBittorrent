@@ -60,6 +60,7 @@
 #include <QThread>
 #include <QUrl>
 
+#include "base/bittorrent/infohash.h"
 #include "base/bittorrent/session.h"
 #include "base/bittorrent/torrent.h"
 #include "base/global.h"
@@ -1265,6 +1266,40 @@ QJsonObject SearchWidget::answerPhone(const QJsonObject &request)
     // The torrents of a web page, for the panel in the browser: shown, matched and added the way a search's are
     if (what == u"take")
         return takeList(request);
+
+    // What a page in the browser is about, or lists: is it here already?
+    if (what == u"have")
+    {
+        const auto *library = PlexLibrary::instance();
+        QJsonArray answers;
+        for (const QJsonValue &value : request[u"names"_s].toArray())
+        {
+            if (answers.size() >= 400)
+                break;
+            const QJsonObject asked = value.toObject();
+            const QString name = asked[u"n"_s].toString().left(400);
+            QJsonObject answer;
+            if (asked[u"show"_s].toBool())
+            {
+                const PlexLibrary::Show show = library->lookupShow(name, asked[u"y"_s].toInt());
+                if (show.episodes > 0)
+                {
+                    answer[u"rank"_s] = show.isDownloading ? 4 : 5;
+                    answer[u"have"_s] = (show.episodes == 1) ? tr("1 episode") : (show.seasons == 1) ? tr("%1 episodes").arg(show.episodes)
+                        : tr("%1 seasons, %2 episodes").arg(show.seasons).arg(show.episodes);
+                }
+            }
+            else
+            {
+                const PlexLibrary::Match match = library->lookup(name, parseRelease(name));
+                answer = {{u"rank"_s, match.rank}, {u"have"_s, match.copy}, {u"says"_s, match.phrase}, {u"tip"_s, match.tooltip}};
+                if (const QString hash = asked[u"h"_s].toString().toLower(); hash.size() == 40)
+                    answer[u"mine"_s] = (BitTorrent::Session::instance()->findTorrent(BitTorrent::InfoHash(SHA1Hash::fromString(hash), SHA256Hash())) != nullptr);
+            }
+            answers.append(answer);
+        }
+        return {{u"ok"_s, true}, {u"list"_s, answers}};
+    }
 
     const QString tabID = request[u"id"_s].toString();
     SearchJobWidget *tab = m_tabWidgets.value(tabID, m_lists.value(tabID));
