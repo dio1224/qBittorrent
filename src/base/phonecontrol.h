@@ -128,6 +128,7 @@ private:
     void writeLink() const;
     QString pair(const QString &typed, const QString &name);
     bool knows(const QString &key, const QHostAddress &client) const;
+    bool isBrowser(const QString &door, const QHostAddress &client) const;
     void saveDevices();
     QByteArray torrentList() const;
     QByteArray actForMediawright(const QString &what, const QString &hash);
@@ -154,4 +155,5 @@ private:
     QList<Device> m_devices;
     SettingValue<bool> m_storeEnabled;
     SettingValue<QString> m_storeDevices;
+    SettingValue<QString> m_storeDoor;  // the print of the browser's key
 };

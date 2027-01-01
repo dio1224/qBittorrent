@@ -190,6 +190,7 @@ PhoneControl::PhoneControl(AddTorrentManager *addTorrentManager, QObject *parent
     , m_linkKey {randomKey()}
     , m_storeEnabled {u"Dio/PhoneControl"_s}
     , m_storeDevices {u"Dio/PhoneDevices"_s}
+    , m_storeDoor {u"Dio/BrowserDoor"_s}
 {
     m_instance = this;
 
@@ -377,6 +378,13 @@ bool PhoneControl::knows(const QString &key, const QHostAddress &client) const
         return false;
     const QString print = fingerprint(key);
     return std::any_of(m_devices.cbegin(), m_devices.cend(), [&print](const Device &device) { return device.print == print; });
+}
+
+// The panel in this computer's own browser. Mediawright has paired with it and said what to know it by, so it goes on here while
+// Mediawright is closed
+bool PhoneControl::isBrowser(const QString &door, const QHostAddress &client) const
+{
+    return !door.isEmpty() && plain(client).isLoopback() && (fingerprint(door) == m_storeDoor.get());
 }
 
 bool PhoneControl::hasTailscale()
@@ -632,7 +640,7 @@ void PhoneControl::processRequest(const Http::Request &request, const Http::Envi
         if (const QString pair = cookie.trimmed(); pair.startsWith(u"sw="))
             key = pair.sliced(3);
     }
-    if (!knows(key, env.clientAddress))
+    if (!isBrowser(request.headers.value(u"x-mediawright-door"_s), env.clientAddress) && !knows(key, env.clientAddress))
         return answer(401, refusal(u"pair"_s));
 
     if (request.path == u"/api/torrents")
@@ -641,6 +649,8 @@ void PhoneControl::processRequest(const Http::Request &request, const Http::Envi
             return answer(200, torrentList());
         if (key == m_linkKey)
         {
+            if (const QString door = body[u"door"_s].toString(); !door.isEmpty() && (door != m_storeDoor.get()))
+                m_storeDoor = door;
             if (body[u"do"_s].toString() == u"push")
             {
                 const QString problem = addFromPage(body);
