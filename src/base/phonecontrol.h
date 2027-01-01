@@ -99,6 +99,9 @@ public:
     // Mediawright says how far it is with what it got, and gets what else there is for it
     using MovesHandler = std::function<QJsonObject (const QJsonObject &body)>;
     static void setMovesHandler(MovesHandler handler);
+    // All of it was here once. It still is complete while its videos leave for the NAS one by one,
+    // also after a restart that finds some of them gone
+    static bool wasComplete(const BitTorrent::Torrent *torrent);
     // A name that was clicked in Mediawright: the film, the show, whoever is in it
     using FindHandler = std::function<void (const QJsonObject &body)>;
     static void setFindHandler(FindHandler handler);

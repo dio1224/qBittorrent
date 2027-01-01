@@ -504,6 +504,11 @@ QString PhoneControl::act(const QString &what, const QString &hash, const QStrin
     return {};
 }
 
+bool PhoneControl::wasComplete(const BitTorrent::Torrent *torrent)
+{
+    return torrent->hasMissingFiles() ? (torrent->completedTime().isValid() || (torrent->finishedTime() > 0)) : torrent->isFinished();
+}
+
 // What only Mediawright on this computer may ask, never a phone: where a finished torrent's files are, and clearing the
 // torrent away with its files once Mediawright has confirmed its videos on the NAS. Empty when it's neither of these.
 QByteArray PhoneControl::actForMediawright(const QString &what, const QString &hash)
@@ -518,7 +523,7 @@ QByteArray PhoneControl::actForMediawright(const QString &what, const QString &h
 
     if (what == u"files")
     {
-        if (!torrent->isFinished())
+        if (!wasComplete(torrent))
             return refusal(tr("That torrent isn't finished yet"));
 
         QJsonArray files;

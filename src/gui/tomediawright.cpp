@@ -133,7 +133,7 @@ bool ToMediawright::isThere() const
 
 bool ToMediawright::isFit(const BitTorrent::Torrent *torrent)
 {
-    return torrent->isFinished() && torrent->hasMetadata() && !torrent->hasMissingFiles()
+    return torrent->hasMetadata() && PhoneControl::wasComplete(torrent)
         && std::ranges::any_of(asConst(torrent->filePaths()), [](const Path &path) { return Pictures::isVideoFile(path.data()); });
 }
 
