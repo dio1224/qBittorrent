@@ -50,16 +50,19 @@ namespace
     {
         static const QHash<QByteArray, QString> all {
             // what one does with a download
-            {"&Start", u"Resume"_s}, {"Sta&rt", u"Resume"_s}, {"Sto&p", u"Pause"_s}, {"Force Start", u"Resume Now"_s},
-            {"Start torrents", u"Resume All of These"_s}, {"Stop torrents", u"Pause All of These"_s}, {"Force start torrents", u"Resume All of These Now"_s},
+            {"&Start", u"Resume"_s}, {"Sta&rt", u"Resume"_s}, {"Sto&p", u"Pause"_s}, {"Force Start", u"Skip the Queue"_s},
+            {"Start torrents", u"Resume All of These"_s}, {"Stop torrents", u"Pause All of These"_s},
             {"Remove torrents", u"Remove All of These\u2026"_s},
             {"&Remove", u"Remove\u2026"_s},
             {"Force recheck", u"Check the Files Again"_s}, {"Force reannounce", u"Ask the Trackers Again"_s},
+            {"URL/Announce Endpoint", u"Tracker"_s}, {"Tier", u"Order"_s}, {"BT Protocol", u"Protocol"_s}, {"Times Downloaded", u"Downloaded"_s}, {"Leeches", u"Downloading"_s},
+            {"Next Announce", u"Asked Again In"_s}, {"Min Announce", u"At the Earliest In"_s}, {"Peer ID Client", u"Its Own Name"_s}, {"Client", u"App"_s}, {"IP/Address", u"Address"_s},
+            {"Country/Region", u"Country"_s},
             {"Force reannounce to selected trackers", u"Ask These Trackers Again"_s}, {"Force reannounce to all trackers", u"Ask All Trackers Again"_s},
-            {"Set location...", u"Move\u2026"_s}, {"Torrent options...", u"Options\u2026"_s}, {"Export .torrent...", u"Export Torrent File\u2026"_s},
+            {"Set location...", u"Move\u2026"_s}, {"Torrent options...", u"Limits and Folder\u2026"_s}, {"Export .torrent...", u"Export Torrent File\u2026"_s},
             {"Open destination folder", u"Show in Finder"_s}, {"Open Destination Folder", u"Show in Finder"_s}, {"Open Folder", u"Show in Finder"_s},
             {"Open containing folder", u"Show in Finder"_s},
-            {"Preview file...", u"Play a File\u2026"_s}, {"Manage content...", u"Choose and Arrange Files\u2026"_s},
+            {"Preview file...", u"Play\u2026"_s}, {"Manage content...", u"Rename and Move Files\u2026"_s},
             {"Super seeding mode", u"Super Seeding"_s},
             {"Magnet link", u"Magnet Link"_s},
             {"Top of Queue", u"Move to the Top"_s}, {"Bottom of Queue", u"Move to the Bottom"_s}, {"Move Up Queue", u"Move Up"_s}, {"Move Down Queue", u"Move Down"_s},
@@ -69,8 +72,8 @@ namespace
             {"Resize columns", u"Fit Columns to What\u2019s in Them"_s},
 
             // states
-            {"Stopped", u"Paused"_s}, {"Stalled", u"Waiting"_s}, {"[F] Downloading", u"Downloading Now"_s}, {"[F] Seeding", u"Seeding Now"_s},
-            {"Downloading metadata", u"Getting Details"_s}, {"[F] Downloading metadata", u"Getting Details Now"_s}, {"Checking resume data", u"Checking"_s},
+            {"Stopped", u"Paused"_s}, {"Stalled", u"Waiting"_s}, {"[F] Downloading", u"Downloading"_s}, {"[F] Seeding", u"Seeding"_s},
+            {"Downloading metadata", u"Getting Details"_s}, {"[F] Downloading metadata", u"Getting Details"_s}, {"Checking resume data", u"Checking"_s},
             {"Missing Files", u"Files Missing"_s}, {"Errored", u"With Problems"_s}, {"Stalled Uploading", u"Waiting to Upload"_s}, {"Stalled Downloading", u"Waiting to Download"_s},
 
             // the menu bar
@@ -100,7 +103,13 @@ namespace
             {"Let my phone control qBittorrent", u"Use Sharewright from my phone"_s}, {"Control From Phone", u"Use on Your Phone"_s},
             {"Torrent Category Properties", u"Category"_s}, {"Add torrent links", u"Links to Add"_s}, {"One link per line (HTTP links, Magnet links and info-hashes are supported)", u"One on each line: web links, magnet links or info hashes."_s},
             {"Select file/folder to share", u"What to Share"_s}, {"Ignore dotfiles", u"Leave out hidden files"_s},
-            {"RSS Downloader...", u"Automatic Downloads\u2026"_s}, {"Rss Downloader", u"Automatic Downloads"_s}, {"RSS Feeds", u"Feeds"_s},
+            {"RSS Downloader...", u"Automatic Downloads\u2026"_s}, {"RSS Downloader", u"Automatic Downloads"_s}, {"RSS Feeds", u"Feeds"_s},
+            {"Feed options...", u"Edit Feed\u2026"_s}, {"Copy feed URL", u"Copy Address"_s}, {"Mark items read", u"Mark as Read"_s},
+            {"RSS Feed Options", u"Feed"_s}, {"URL:", u"Address:"_s}, {"Refresh interval:", u"Update every:"_s},
+            {"Please choose a new name for this RSS feed", u"Rename Feed"_s}, {"New feed name:", u"Name:"_s}, {"Please choose a folder name", u"New Folder"_s}, {"Folder name:", u"Name:"_s},
+            {"New rule name", u"New Rule"_s}, {"Please type the name of the new download rule.", u"Name:"_s}, {"Rule renaming", u"Rename Rule"_s}, {"Please type the new rule name", u"Name:"_s},
+            {"Rule cloning", u"Copy the Rule"_s}, {"Please type the name for the clone of the download rule.", u"Name of the copy:"_s}, {"Rule name conflict", u"That Name Is Taken"_s},
+            {"A rule with this name already exists, please choose another name.", u"Another rule is called that. Choose a different name."_s},
 
             // the settings
             {"Changing Interface settings requires application restart", u"These change the next time the app opens."_s}, {"Transfer List", u"Downloads"_s},
@@ -215,13 +224,13 @@ namespace
             {"User statistics", u"Transfers"_s}, {"Cache statistics", u"Cache"_s}, {"Performance statistics", u"Performance"_s},
             {"Tracker statistics", u"Trackers"_s}, {"All-time upload:", u"Uploaded altogether:"_s}, {"All-time download:", u"Downloaded altogether:"_s},
             {"All-time share ratio:", u"Ratio:"_s}, {"Session waste:", u"Discarded this time:"_s}, {"Read cache hits:", u"Found in the cache:"_s},
-            {"Total buffer size:", u"Size:"_s}, {"Write cache overload:", u"Too much to write:"_s}, {"Read cache overload:", u"Too much to read:"_s},
+            {"Total buffer size:", u"Size:"_s}, {"Write cache overload:", u"Writing can\u2019t keep up:"_s}, {"Read cache overload:", u"Reading can\u2019t keep up:"_s},
             {"Queued I/O jobs:", u"Waiting for the disk:"_s}, {"Average time in queue:", u"For about:"_s},
             {"Total queued size:", u"Size of what\u2019s waiting:"_s}, {"Request latency:", u"Delay of a request:"_s},
             {"Queued tracker announces:", u"Waiting to be told:"_s},
 
             // the options of one download, and of rules
-            {"Match any limit", u"any of these"_s}, {"Match all the limits", u"all of these"_s}, {"Click [...] button to add/remove tags.", u"None"_s}, {"Save at", u"Folder"_s}, {"Remember last used save path", u"Use this folder the next time, too"_s}, {"Torrent options", u"Options"_s},
+            {"Match any limit", u"any of these"_s}, {"Match all the limits", u"all of these"_s}, {"Click [...] button to add/remove tags.", u"None"_s}, {"Save at", u"Folder"_s}, {"Remember last used save path", u"Use this folder the next time, too"_s}, {"Torrent options", u"Limits and Folder"_s},
             {"Set as default category", u"Use it the next time, too"_s}, {"Start torrent", u"Start right away"_s}, {"Start torrent:", u"Start right away:"_s},
             {"Stop condition:", u"Then pause it after:"_s}, {"Seed mode", u"Skip checking the files"_s},
             {"Download in sequential order", u"Download from beginning to end"_s}, {"Download first and last pieces first", u"First and last pieces first"_s},
@@ -233,7 +242,7 @@ namespace
             {"Disable PeX for this torrent", u"Don\u2019t ask other peers (PeX)"_s}, {"Disable LSD for this torrent", u"Don\u2019t look on my own network"_s},
             {"These will not exceed the global limits", u"The limits for everything still count."_s},
             {"Automatic Torrent Management", u"The category chooses the folder"_s}, {"Seeding time:", u"After seeding for:"_s},
-            {"Inactive seeding time:", u"After nobody wanted it for:"_s}, {"Ratio:", u"When the ratio reaches:"_s}, {"Mode:", u"It takes:"_s},
+            {"Inactive seeding time:", u"After nobody wanted it for:"_s}, {"Ratio:", u"When the ratio reaches:"_s}, {"Mode:", u"Stop at:"_s},
             {"Action when the limit is reached:", u"Then:"_s},
             {"Note: the current defaults are displayed for reference.", u"What\u2019s grayed out is what\u2019s set for everything."_s}, {"Set to", u"At"_s},
             {"Use Regular Expressions", u"These are regular expressions"_s}, {"Must Contain:", u"The name has:"_s}, {"Must Not Contain:", u"But not:"_s},

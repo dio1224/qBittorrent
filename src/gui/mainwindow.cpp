@@ -102,6 +102,7 @@
 #include "rss/rsswidget.h"
 #include "search/lookfor.h"
 #include "search/searchwidget.h"
+#include "shell/ask.h"
 #include "shell/menus.h"
 #include "shell/windowshell.h"
 #include "speedlimitdialog.h"
@@ -302,6 +303,7 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
     m_transferListWidget = new TransferListWidget(app, this);
     m_propertiesWidget = new PropertiesWidget(hSplitter);
     connect(m_transferListWidget, &TransferListWidget::currentTorrentChanged, m_propertiesWidget, &PropertiesWidget::loadTorrentInfos);
+    connect(m_transferListWidget, &TransferListWidget::filesRequested, m_propertiesWidget, [this] { m_propertiesWidget->tabBar()->setCurrentIndex(PropTabBar::FilesTab); });
     const AboutPanel *about = m_propertiesWidget->aboutPanel();
     connect(about, &AboutPanel::playRequested, m_transferListWidget, &TransferListWidget::play);
     connect(about, &AboutPanel::moreRequested, m_transferListWidget, &TransferListWidget::moreRequested);
@@ -519,6 +521,8 @@ MainWindow::MainWindow(IGUIApplication *app, const WindowState initialState, con
 
 #ifdef Q_OS_MACOS
     createShell();
+    // the shell has the window made anew, which forgets how large it was
+    loadSettings();
     if (initialState == WindowState::Normal)
     {
         show();
@@ -750,7 +754,7 @@ bool MainWindow::defineUILockPassword()
 {
     bool ok = false;
     const QString newPassword = AutoExpandableDialog::getText(this, tr("UI lock password")
-        , tr("Please type the UI lock password:"), QLineEdit::Password, {}, &ok);
+        , tr("Password for unlocking Sharewright:"), QLineEdit::Password, {}, &ok);
     if (!ok)
         return false;
 
@@ -766,9 +770,7 @@ bool MainWindow::defineUILockPassword()
 
 void MainWindow::clearUILockPassword()
 {
-    const QMessageBox::StandardButton answer = QMessageBox::question(this, tr("Clear the password")
-        , tr("Are you sure you want to clear the password?"), (QMessageBox::Yes | QMessageBox::No), QMessageBox::No);
-    if (answer == QMessageBox::Yes)
+    if (Shell::ask(this, tr("Remove the password?"), tr("Sharewright can't be locked without one."), tr("Remove Password")))
         Preferences::instance()->setUILockPassword({});
 }
 
@@ -1286,7 +1288,7 @@ bool MainWindow::unlockUI()
 
     bool ok = false;
     const QString password = AutoExpandableDialog::getText(this, tr("UI lock password")
-        , tr("Please type the UI lock password:"), QLineEdit::Password, {}, &ok);
+        , tr("Password for unlocking Sharewright:"), QLineEdit::Password, {}, &ok);
     if (!ok) return false;
 
     Preferences *const pref = Preferences::instance();
@@ -1463,24 +1465,15 @@ void MainWindow::closeEvent(QCloseEvent *e)
         {
             if (!isVisible())
                 show();
-            QMessageBox confirmBox(QMessageBox::Question, tr("Exiting qBittorrent"),
-                                   // Split it because the last sentence is used in the WebUI
-                                   tr("Some files are currently transferring.") + u'\n' + tr("Are you sure you want to quit qBittorrent?"),
-                                   QMessageBox::NoButton, this);
-            QPushButton *noBtn = confirmBox.addButton(tr("&No"), QMessageBox::NoRole);
-            confirmBox.addButton(tr("&Yes"), QMessageBox::YesRole);
-            QPushButton *alwaysBtn = confirmBox.addButton(tr("&Always Yes"), QMessageBox::YesRole);
-            confirmBox.setDefaultButton(noBtn);
-            confirmBox.exec();
-            if (!confirmBox.clickedButton() || (confirmBox.clickedButton() == noBtn))
+            bool isAlways = false;
+            if (!Shell::ask(this, tr("Quit Sharewright?"), tr("Some downloads are still running. They go on the next time it's open."), tr("Quit"), false, &isAlways))
             {
                 // Cancel exit
                 e->ignore();
                 m_forceExit = false;
                 return;
             }
-            if (confirmBox.clickedButton() == alwaysBtn)
-                // Remember choice
+            if (isAlways)
                 Preferences::instance()->setConfirmOnExit(false);
         }
     }

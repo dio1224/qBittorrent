@@ -27,7 +27,9 @@
  */
 #include "testhook.h"
 
+#include "gui/shell/controls.h"
 #include "gui/shell/nativemenus.h"
+#include "gui/shell/sidebar.h"
 
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>
@@ -36,13 +38,20 @@
 
 #include <QAbstractButton>
 #include <QAbstractItemView>
+#include <QAbstractSlider>
+#include <QAbstractSpinBox>
 #include <QAction>
+#include <QComboBox>
 #include <QApplication>
 #include <QContextMenuEvent>
+#include <QDialog>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
+#include <QFileOpenEvent>
 #include <QGroupBox>
+#include <QHeaderView>
+#include <QImage>
 #include <QHash>
 #include <QHelpEvent>
 #include <QJsonArray>
@@ -61,8 +70,10 @@
 #include <QSaveFile>
 #include <QLayout>
 #include <QPointer>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QStyleHints>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTextEdit>
 #include <QTimer>
@@ -137,6 +148,60 @@ namespace
     bool isPointing = false;
     NSPoint pointer = NSZeroPoint;
 
+    // what would have opened elsewhere on this Mac, questions that stopped everything until they were answered, and how the windows looked
+    // when they were last asked
+    QStringList sentAway;
+    QStringList questions;
+    // how the next one is answered, if not with Cancel
+    QJsonObject reply;
+    int questionCount = 0;
+    QHash<QWidget *, QImage> looks;
+
+    void pretendWorkspace()
+    {
+        static bool isPretending = false;
+        if (isPretending)
+            return;
+        isPretending = true;
+        const auto note = [](NSArray *urls, const QString &how)
+        {
+            for (NSURL *url in urls)
+                sentAway.append(how + u' ' + QString::fromNSString(url.absoluteString));
+        };
+        method_setImplementation(class_getInstanceMethod(NSWorkspace.class, @selector(activateFileViewerSelectingURLs:)), imp_implementationWithBlock(^(id, NSArray *urls) { note(urls, u"Finder"_s); }));
+        method_setImplementation(class_getInstanceMethod(NSWorkspace.class, @selector(openURL:)), imp_implementationWithBlock(^BOOL(id, NSURL *url) { note(@[url], u"open"_s); return YES; }));
+        method_setImplementation(class_getInstanceMethod(NSWorkspace.class, @selector(openURLs:withApplicationAtURL:configuration:completionHandler:))
+            , imp_implementationWithBlock(^(id, NSArray *urls, NSURL *, id, id) { note(urls, u"open"_s); }));
+    }
+
+    QString titlesOf(NSMenu *menu)
+    {
+        QStringList names;
+        for (NSMenuItem *item in menu.itemArray)
+        {
+            if (!item.hidden)
+                names.append(item.separatorItem ? u"-"_s : (QString::fromNSString(item.title) + (item.submenu ? u" >"_s : QString()) + (item.enabled ? QString() : u" (off)"_s)));
+        }
+        return names.join(u" | "_s);
+    }
+
+    // the system's buttons in the bar at the top
+    void findViewers(NSView *view, NSMutableArray<NSView *> *found)
+    {
+        for (NSView *one in view.subviews)
+        {
+            if ([NSStringFromClass(one.class) containsString:@"ToolbarItemViewer"])
+                [found addObject:one];
+            else
+                findViewers(one, found);
+        }
+    }
+
+    QString nameOfWindow(const QWidget *window)
+    {
+        return u"%1 \u201c%2\u201d %3x%4"_s.arg(QString::fromLatin1(window->metaObject()->className()), window->windowTitle()).arg(window->width()).arg(window->height());
+    }
+
     void pretendMouse()
     {
         static bool isPretending = false;
@@ -162,6 +227,53 @@ TestHook::TestHook(QObject *parent)
     auto *timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, [this] { look(); });
     timer->start(40);
+    // Some windows wait for their answer right where the click came in, and with them the step that made it. They're noted and sent away
+    NSTimer *watch = [NSTimer timerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *)
+    {
+        QWidget *modal = QApplication::activeModalWidget();
+        if (!m_isBusy || !modal || !m_since.isValid() || (m_since.elapsed() < 2200))
+            return;
+        QStringList words;
+        for (const QLabel *label : modal->findChildren<QLabel *>())
+        {
+            if (label->isVisible() && !label->text().isEmpty())
+                words.append(label->text());
+        }
+        for (const QAbstractButton *button : modal->findChildren<QAbstractButton *>())
+        {
+            if (button->isVisible())
+                words.append(u'[' + plain(button->text()) + u']');
+        }
+        const QString file = u"/private/tmp/walk/question %1.png"_s.arg(++questionCount);
+        modal->grab().save(file);
+        questions.append(nameOfWindow(modal) + u": "_s + words.join(u" | "_s) + u" ("_s + file.section(u'/', -1) + u')');
+        m_since.restart();
+        if (!reply.isEmpty())
+        {
+            // this one gets a real answer
+            const QJsonObject mine = std::exchange(reply, {});
+            for (QLineEdit *field : modal->findChildren<QLineEdit *>())
+            {
+                if (!field->isVisible() || !mine.contains(u"fill"_s))
+                    continue;
+                field->setText(mine[u"fill"_s].toString());
+                break;
+            }
+            for (QAbstractButton *button : modal->findChildren<QAbstractButton *>())
+            {
+                if (button->isVisible() && button->isEnabled() && (plain(button->text()) == mine[u"press"_s].toString()))
+                {
+                    button->click();
+                    return;
+                }
+            }
+        }
+        if (auto *dialog = qobject_cast<QDialog *>(modal))
+            dialog->reject();
+        else
+            modal->close();
+    }];
+    [NSRunLoop.mainRunLoop addTimer:watch forMode:NSRunLoopCommonModes];
 }
 
 // Somebody is working on this computer: they needn't see any of it
@@ -192,7 +304,10 @@ void TestHook::look()
     m_isBusy = true;
     QJsonArray answers;
     for (const QJsonValue &step : steps)
+    {
+        m_since.start();
         answers.append(perform(step.toObject()));
+    }
     m_isBusy = false;
     QSaveFile out {m_folder + u"/out.json"_s};
     if (out.open(QIODevice::WriteOnly))
@@ -233,6 +348,21 @@ QJsonObject TestHook::perform(const QJsonObject &step)
         QEventLoop loop;
         QTimer::singleShot(step[u"ms"_s].toInt(200), &loop, &QEventLoop::quit);
         loop.exec();
+        return yes;
+    }
+    if (what == u"split")
+    {
+        // what a video inside the window does to it: the lists become a view of their own, which has its own account of what's pressed
+        for (QWidget *top : QApplication::topLevelWidgets())
+        {
+            if (const auto *window = qobject_cast<QMainWindow *>(top); window && window->isVisible())
+                return {{u"ok"_s, (window->centralWidget()->winId() != 0)}};
+        }
+        return no(u"no window"_s);
+    }
+    if (what == u"reply")
+    {
+        reply = step;
         return yes;
     }
     if (what == u"quit")
@@ -280,6 +410,166 @@ QJsonObject TestHook::perform(const QJsonObject &step)
             }
         }
         return {{u"ok"_s, step[u"item"_s].toString().isEmpty()}, {u"items"_s, items}};
+    }
+
+    if (what == u"things")
+    {
+        // everything somebody could press in a window, and where
+        QWidget *window = find(step);
+        if (!window)
+            return no(u"no such window"_s);
+        window = window->window();
+        QJsonArray list;
+        const QRect all = window->rect();
+        const auto note = [&](const QWidget *w, const QString &kind, const QString &text, const QPoint &at, const bool isOn = true)
+        {
+            const QPoint there = w->mapTo(window, at);
+            // the rest of it may be scrolled away
+            const QWidget *on = window->childAt(there);
+            const bool isSeen = all.contains(there) && on && ((on == w) || w->isAncestorOf(on) || on->isAncestorOf(w));
+            list.append(QJsonObject {{u"kind"_s, kind}, {u"class"_s, QString::fromLatin1(w->metaObject()->className())}, {u"name"_s, w->objectName()}, {u"text"_s, text}, {u"at"_s, QJsonArray {there.x(), there.y()}}, {u"on"_s, isOn}, {u"seen"_s, isSeen}, {u"ticked"_s, (qobject_cast<const QAbstractButton *>(w) && static_cast<const QAbstractButton *>(w)->isChecked())}});
+        };
+        const auto wordsOf = [](const QWidget *w, const QString &text)
+        {
+            return !plain(text).isEmpty() ? plain(text) : !w->accessibleName().isEmpty() ? w->accessibleName() : (u"("_s + w->toolTip().left(60) + u')');
+        };
+        for (const QWidget *w : window->findChildren<QWidget *>())
+        {
+            if (!w->isVisible() || (w->window() != window))
+                continue;
+            const QPoint middle = w->rect().center();
+            const QString name = QString::fromLatin1(w->metaObject()->className());
+            if (const auto *button = qobject_cast<const QAbstractButton *>(w))
+                note(w, u"button"_s, wordsOf(w, button->text()), (button->isCheckable() && (w->width() > 60)) ? QPoint(12, middle.y()) : middle, w->isEnabled());
+            else if (const auto *tabs = qobject_cast<const QTabBar *>(w))
+                for (int i = 0; i < tabs->count(); ++i) note(w, u"tab"_s, tabs->tabText(i), tabs->tabRect(i).center(), tabs->isTabEnabled(i));
+            else if (const auto *header = qobject_cast<const QHeaderView *>(w))
+                for (int i = 0; i < header->count(); ++i) { if (!header->isSectionHidden(i) && (header->orientation() == Qt::Horizontal)) note(w, u"column"_s, header->model()->headerData(i, Qt::Horizontal).toString(), QPoint((header->sectionViewportPosition(i) + (header->sectionSize(i) / 2)), middle.y())); }
+            else if (const auto *view = qobject_cast<const QAbstractItemView *>(w))
+            {
+                for (int i = 0; i < std::min(view->model() ? view->model()->rowCount(view->rootIndex()) : 0, step[u"rows"_s].toInt(3)); ++i)
+                {
+                    const QModelIndex index = view->model()->index(i, 0, view->rootIndex());
+                    note(w, u"row"_s, index.data().toString().left(60), (view->viewport()->pos() + view->visualRect(index).center()));
+                }
+            }
+            else if (const auto *box = qobject_cast<const QComboBox *>(w))
+                note(w, u"choice"_s, box->currentText(), middle, w->isEnabled());
+            else if (qobject_cast<const QLineEdit *>(w) && !qobject_cast<const QAbstractSpinBox *>(w->parentWidget()))
+                note(w, u"field"_s, wordsOf(w, static_cast<const QLineEdit *>(w)->text().isEmpty() ? static_cast<const QLineEdit *>(w)->placeholderText() : static_cast<const QLineEdit *>(w)->text()), middle, w->isEnabled());
+            else if (qobject_cast<const QAbstractSpinBox *>(w))
+                note(w, u"number"_s, wordsOf(w, static_cast<const QAbstractSpinBox *>(w)->text()), middle, w->isEnabled());
+            else if (const auto *slider = qobject_cast<const QAbstractSlider *>(w); slider && !qobject_cast<const QScrollBar *>(w))
+                note(w, u"slider"_s, wordsOf(w, {}), middle, w->isEnabled());
+            else if (const auto *label = qobject_cast<const QLabel *>(w); label && label->text().contains(u"<a "_s))
+                note(w, u"link"_s, label->text().left(80), middle);
+            else if (const auto *bar = qobject_cast<const SegmentedBar *>(w))
+                for (const auto &[text, rect] : bar->places()) note(w, u"part"_s, text, rect.center());
+            else if (const auto *side = qobject_cast<const Sidebar *>(w))
+                for (const auto &[text, rect] : side->places()) note(w, u"place"_s, text, rect.center());
+        }
+        NSWindow *native = reinterpret_cast<NSView *>(window->winId()).window;
+        NSMutableArray<NSView *> *viewers = [[NSMutableArray new] autorelease];
+        findViewers(native.contentView.superview, viewers);
+        for (NSView *viewer in viewers)
+        {
+            const NSRect rect = [viewer convertRect:viewer.bounds toView:nil];
+            NSToolbarItem *item = nil;
+            @try { item = [viewer valueForKey:@"item"]; } @catch (NSException *) {}
+            const int count = [item isKindOfClass:NSToolbarItemGroup.class] ? static_cast<int>(static_cast<NSToolbarItemGroup *>(item).subitems.count) : 1;
+            for (int i = 0; i < count; ++i)
+            {
+                NSToolbarItem *part = (count > 1) ? static_cast<NSToolbarItemGroup *>(item).subitems[i] : item;
+                const QPoint there {static_cast<int>(NSMinX(rect) + (NSWidth(rect) * (i + 0.5) / count)), static_cast<int>(NSHeight(native.contentView.frame) - NSMidY(rect))};
+                list.append(QJsonObject {{u"kind"_s, u"bar"_s}, {u"class"_s, QString::fromNSString(NSStringFromClass(item.class))}, {u"name"_s, QString::fromNSString(item.itemIdentifier)}
+                    , {u"text"_s, QString::fromNSString((part.label.length > 0) ? part.label : (part.toolTip ? part.toolTip : @""))}, {u"at"_s, QJsonArray {there.x(), there.y()}}, {u"on"_s, static_cast<bool>(part.enabled)}, {u"seen"_s, !viewer.hidden && (NSWidth(rect) > 4)}});
+            }
+        }
+        return {{u"ok"_s, true}, {u"list"_s, list}, {u"window"_s, nameOfWindow(window)}};
+    }
+    if (what == u"look")
+    {
+        // what's different since the last time: windows that came or went, and how much of each one
+        pretendWorkspace();
+        QJsonArray came, went, changed;
+        QHash<QWidget *, QImage> now;
+        for (QWidget *top : QApplication::topLevelWidgets())
+        {
+            if (!top->isVisible() || (top->width() < 4))
+                continue;
+            __block QImage image;
+            [NSApp.effectiveAppearance performAsCurrentDrawingAppearance:^{ image = top->grab().toImage().scaled((top->size() / 2), Qt::IgnoreAspectRatio, Qt::FastTransformation).convertToFormat(QImage::Format_RGB32); }];
+            now.insert(top, image);
+            if (!looks.contains(top))
+            {
+                came.append(nameOfWindow(top));
+                continue;
+            }
+            const QImage before = looks.value(top);
+            int count = 0;
+            QRect where;
+            if (before.size() == image.size())
+            {
+                for (int y = 0; y < image.height(); ++y)
+                {
+                    const auto *a = reinterpret_cast<const QRgb *>(before.constScanLine(y));
+                    const auto *b = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+                    for (int x = 0; x < image.width(); ++x)
+                    {
+                        if (a[x] == b[x])
+                            continue;
+                        ++count;
+                        where |= QRect((x * 2), (y * 2), 2, 2);
+                    }
+                }
+            }
+            if ((count > 0) || (before.size() != image.size()))
+                changed.append(QJsonObject {{u"window"_s, nameOfWindow(top)}, {u"pixels"_s, count}, {u"where"_s, toArray(where)}});
+        }
+        for (auto it = looks.cbegin(); it != looks.cend(); ++it)
+        {
+            if (!now.contains(it.key()))
+                went.append(u"a window"_s);
+        }
+        looks = now;
+        const QJsonArray away = QJsonArray::fromStringList(sentAway);
+        sentAway.clear();
+        const QJsonArray asked = QJsonArray::fromStringList(questions);
+        questions.clear();
+        const QWidget *focus = QApplication::focusWidget();
+        return {{u"ok"_s, true}, {u"came"_s, came}, {u"went"_s, went}, {u"changed"_s, changed}, {u"away"_s, away}, {u"asked"_s, asked}, {u"windows"_s, static_cast<int>(now.size())}
+            , {u"focus"_s, (focus ? u"%1/%2"_s.arg(QString::fromLatin1(focus->metaObject()->className()), focus->objectName()) : u"-"_s)}};
+    }
+    if (what == u"close")
+    {
+        // every window but the first one, the way Escape does it
+        QJsonArray names;
+        for (int i = 0; i < 6; ++i)
+        {
+            QPointer<QWidget> top = QApplication::activePopupWidget() ? QApplication::activePopupWidget() : QApplication::activeModalWidget();
+            if (!top)
+            {
+                for (QWidget *one : QApplication::topLevelWidgets())
+                {
+                    if (one->isVisible() && !qobject_cast<QMainWindow *>(one) && (one->width() > 4))
+                        top = one;
+                }
+            }
+            if (!top || (QString::fromLatin1(top->metaObject()->className()) == step[u"keep"_s].toString()))
+                break;
+            names.append(nameOfWindow(top));
+            for (const QEvent::Type type : {QEvent::KeyPress, QEvent::KeyRelease})
+            {
+                QKeyEvent event {type, Qt::Key_Escape, Qt::NoModifier};
+                QCoreApplication::sendEvent(top, &event);
+            }
+            QEventLoop loop;
+            QTimer::singleShot(250, &loop, &QEventLoop::quit);
+            loop.exec();
+            if (top && top->isVisible() && (names.size() > 3))
+                top->close();
+        }
+        return {{u"ok"_s, true}, {u"closed"_s, names}};
     }
 
     if (what == u"native")
@@ -414,6 +704,39 @@ QJsonObject TestHook::perform(const QJsonObject &step)
             , {u"frame"_s, QString::fromNSString(NSStringFromRect(window.frame))}, {u"content"_s, QString::fromNSString(NSStringFromRect(window.contentView.frame))}
             , {u"opaque"_s, static_cast<bool>(window.opaque)}, {u"toolbar"_s, static_cast<bool>(window.toolbar != nil)}, {u"key"_s, static_cast<bool>(window.keyWindow)}};
     }
+    if (what == u"sheet")
+    {
+        // the system's own window that hangs on ours (the toolbar's, for one): what's in it, a picture, and a button of it pressed
+        NSWindow *sheet = reinterpret_cast<NSView *>(widget->window()->winId()).window.attachedSheet;
+        if (!sheet)
+            return {{u"ok"_s, true}, {u"open"_s, false}};
+        QJsonArray words;
+        NSMutableArray<NSView *> *all = [NSMutableArray arrayWithObject:sheet.contentView];
+        NSButton *wanted = nil;
+        for (NSUInteger i = 0; i < all.count; ++i)
+        {
+            [all addObjectsFromArray:all[i].subviews];
+            if ([all[i] isKindOfClass:NSButton.class])
+            {
+                NSButton *button = static_cast<NSButton *>(all[i]);
+                words.append(u"[%1]"_s.arg(QString::fromNSString(button.title)));
+                if (QString::fromNSString(button.title) == step[u"press"_s].toString())
+                    wanted = button;
+            }
+            else if ([all[i] isKindOfClass:NSTextField.class])
+                words.append(QString::fromNSString(static_cast<NSTextField *>(all[i]).stringValue));
+        }
+        bool isSaved = false;
+        if (const QString file = step[u"file"_s].toString(); !file.isEmpty())
+        {
+            NSBitmapImageRep *rep = [sheet.contentView bitmapImageRepForCachingDisplayInRect:sheet.contentView.bounds];
+            [sheet.contentView cacheDisplayInRect:sheet.contentView.bounds toBitmapImageRep:rep];
+            isSaved = [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:file.toNSString() atomically:YES];
+        }
+        if (wanted)
+            [wanted performClick:nil];
+        return {{u"ok"_s, true}, {u"open"_s, true}, {u"class"_s, QString::fromNSString(NSStringFromClass(sheet.class))}, {u"words"_s, words}, {u"saved"_s, isSaved}, {u"pressed"_s, (wanted != nil)}};
+    }
     if (what == u"top")
     {
         // who gets a click in the bar at the top, and does it move the window? With "press" it's really sent there
@@ -505,11 +828,12 @@ QJsonObject TestHook::perform(const QJsonObject &step)
         // Nobody has to see it either
         pretendMouse();
         const int before = moves;
+        const QPointer<QWidget> still {widget};         // "OK" closes its window, and everything in it is gone then
         Witness *witness = new Witness;
         qApp->installEventFilter(witness);
         __block NSMenu *shown = nil;
         NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-        id begins = [center addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *note) { shown = note.object; witness->note(u"MENU OPEN"_s); }];
+        id begins = [center addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *note) { shown = note.object; witness->note(u"MENU OPEN "_s + titlesOf(shown)); }];
         id ends = [center addObserverForName:NSMenuDidEndTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *) { shown = nil; witness->note(u"MENU GONE"_s); }];
         const auto at_ = [](const double seconds, const bool repeats, void (^block)(NSTimer *))
         {
@@ -530,6 +854,8 @@ QJsonObject TestHook::perform(const QJsonObject &step)
         send(isRight ? NSEventTypeRightMouseDown : NSEventTypeLeftMouseDown);
         if (!step[u"noup"_s].toBool())
             at_(hold, false, ^(NSTimer *) { witness->note(u"let go"_s); send(isRight ? NSEventTypeRightMouseUp : NSEventTypeLeftMouseUp); });
+        else        // let go as well, but nobody tells the app
+            at_(hold, false, ^(NSTimer *) { held = 0; });
         // one of its entries, by how far down it is
         if (step.contains(u"choose"_s))
         {
@@ -566,7 +892,7 @@ QJsonObject TestHook::perform(const QJsonObject &step)
         qApp->removeEventFilter(witness);
         const QJsonArray seen = witness->seen;
         delete witness;
-        QWidget *under = widget->window()->childAt(at);
+        QWidget *under = still ? still->window()->childAt(at) : nullptr;
         QWidget *popup = QApplication::activePopupWidget();
         return {{u"ok"_s, true}, {u"seen"_s, seen}, {u"moves"_s, (moves - before)}, {u"buttons"_s, static_cast<int>(QGuiApplication::mouseButtons())}, {u"at"_s, QJsonArray {at.x(), at.y()}}
             , {u"under"_s, (under ? u"%1/%2"_s.arg(QString::fromLatin1(under->metaObject()->className()), under->objectName()) : u"-"_s)}
@@ -643,6 +969,23 @@ QJsonObject TestHook::perform(const QJsonObject &step)
         const QModelIndex index = view->model()->index(step[u"row"_s].toInt(), step[u"column"_s].toInt());
         return {{u"ok"_s, index.isValid()}, {u"rect"_s, toArray(view->visualRect(index))}, {u"text"_s, index.data().toString()}
             , {u"rows"_s, view->model()->rowCount()}, {u"tip"_s, index.data(Qt::ToolTipRole).toString()}, {u"current"_s, view->currentIndex().row()}};
+    }
+    if (what == u"reveal")
+    {
+        // a long page is scrolled until it can be seen
+        for (QWidget *up = widget->parentWidget(); up; up = up->parentWidget())
+        {
+            if (auto *area = qobject_cast<QScrollArea *>(up))
+                area->ensureWidgetVisible(widget, 20, 90);
+        }
+        return yes;
+    }
+    if (what == u"open")
+    {
+        // as if it had been double-clicked in Finder
+        QFileOpenEvent event {QUrl(step[u"url"_s].toString())};
+        QCoreApplication::sendEvent(qApp, &event);
+        return yes;
     }
     if (what == u"select")
     {

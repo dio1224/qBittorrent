@@ -88,6 +88,7 @@
 #include "transferlistdelegate.h"
 #include "transferlistsortmodel.h"
 #include "tristateaction.h"
+#include "shell/ask.h"
 #include "uithememanager.h"
 #include "utils.h"
 #include "utils/keysequence.h"
@@ -375,10 +376,10 @@ void TransferListWidget::setSelectedTorrentsLocation()
     {
         QMessageBox box {QMessageBox::Warning
                 , tr("Not finished downloading", "", unfinished.size())
-                , tr("%n of the selected downloads isn't finished yet.", "", unfinished.size())
+                , ((torrents.size() == 1) ? tr("\u201c%1\u201d isn't finished yet.").arg(torrents.first()->name()) : tr("%n of the selected downloads isn't finished yet.", "", unfinished.size()))
                 , (QMessageBox::Cancel | QMessageBox::Yes), this};
         box.setInformativeText(tr("It will keep downloading in the new place, but parts of it are still missing. "
-                "Don't copy or watch it until qBittorrent says it's finished.") + u"\n\n"_s + unfinished.join(u'\n'));
+                "Don't copy or watch it until qBittorrent says it's finished.") + ((torrents.size() == 1) ? QString() : (u"\n\n"_s + unfinished.join(u'\n'))));
         box.button(QMessageBox::Yes)->setText(tr("Move Anyway"));
         box.setDefaultButton(QMessageBox::Cancel);
         if (box.exec() != QMessageBox::Yes)
@@ -700,8 +701,11 @@ void TransferListWidget::recheckSelectedTorrents()
 {
     if (Preferences::instance()->confirmTorrentRecheck())
     {
-        QMessageBox::StandardButton ret = QMessageBox::question(this, tr("Recheck confirmation"), tr("Are you sure you want to recheck the selected torrent(s)?"), QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
-        if (ret != QMessageBox::Yes) return;
+        bool isAlways = false;
+        if (!Shell::ask(this, tr("Check the files again?"), tr("It reads everything that's on this Mac already, which takes a while for large downloads. What's missing or damaged is downloaded again."), tr("Check"), false, &isAlways))
+            return;
+        if (isAlways)
+            Preferences::instance()->setConfirmTorrentRecheck(false);
     }
 
     for (BitTorrent::Torrent *const torrent : asConst(getSelectedTorrents()))
@@ -800,13 +804,8 @@ void TransferListWidget::setSelectedFirstLastPiecePrio(const bool enabled) const
 
 void TransferListWidget::setSelectedAutoTMMEnabled(const bool enabled)
 {
-    if (enabled)
-    {
-        const QMessageBox::StandardButton btn = QMessageBox::question(this, tr("Enable automatic torrent management")
-                , tr("Are you sure you want to enable Automatic Torrent Management for the selected torrent(s)? They may be relocated.")
-                , (QMessageBox::Yes | QMessageBox::No), QMessageBox::Yes);
-        if (btn != QMessageBox::Yes) return;
-    }
+    if (enabled && !Shell::ask(this, tr("Let the category choose the folder?"), tr("The files are moved there if they're somewhere else now."), tr("Move Them")))
+        return;
 
     for (BitTorrent::Torrent *const torrent : asConst(getSelectedTorrents()))
         torrent->setAutoTMMEnabled(enabled);
@@ -933,10 +932,7 @@ void TransferListWidget::exportTorrent()
 
 void TransferListWidget::confirmRemoveAllTagsForSelection()
 {
-    QMessageBox::StandardButton response = QMessageBox::question(
-        this, tr("Remove All Tags"), tr("Remove all tags from selected torrents?"),
-        QMessageBox::Yes | QMessageBox::No);
-    if (response == QMessageBox::Yes)
+    if (Shell::ask(this, tr("Remove all tags from the selected downloads?"), {}, tr("Remove Tags")))
         clearSelectionTags();
 }
 
@@ -949,7 +945,7 @@ TagSet TransferListWidget::askTagsForSelection(const QString &dialogTitle)
         bool ok = false;
         invalid = false;
         const QString tagsInput = AutoExpandableDialog::getText(
-            this, dialogTitle, tr("Comma-separated tags:"), QLineEdit::Normal, {}, &ok).trimmed();
+            this, dialogTitle, tr("Tags, with commas between them:"), QLineEdit::Normal, {}, &ok).trimmed();
         if (!ok || tagsInput.isEmpty())
             return {};
 
@@ -1045,7 +1041,10 @@ void TransferListWidget::displayListMenu()
     auto *actionStop = new QAction(UIThemeManager::instance()->getIcon(u"torrent-stop"_s, u"media-playback-pause"_s), tr("Sto&p", "Stop the torrent"), listMenu);
     connect(actionStop, &QAction::triggered, this, &TransferListWidget::stopSelectedTorrents);
     auto *actionForceStart = new QAction(UIThemeManager::instance()->getIcon(u"torrent-start-forced"_s, u"media-playback-start"_s), tr("Force Star&t", "Force Resume/start the torrent"), listMenu);
+    actionForceStart->setToolTip(tr("Starts even when as many as allowed are running already"));
     connect(actionForceStart, &QAction::triggered, this, &TransferListWidget::forceStartSelectedTorrents);
+    auto *actionLineUp = new QAction(tr("Back in the Queue"), listMenu);
+    connect(actionLineUp, &QAction::triggered, this, &TransferListWidget::startSelectedTorrents);
     auto *actionDelete = new QAction(UIThemeManager::instance()->getIcon(u"list-remove"_s), tr("&Remove", "Remove the torrent"), listMenu);
     connect(actionDelete, &QAction::triggered, this, &TransferListWidget::softDeleteSelectedTorrents);
     auto *actionPreviewFile = new QAction(UIThemeManager::instance()->getIcon(u"view-preview"_s), tr("Pre&view file..."), listMenu);
@@ -1102,7 +1101,8 @@ void TransferListWidget::displayListMenu()
     // End of actions
 
     // Enable/disable stop/start action given the DL state
-    bool needsStop = false, needsStart = false, needsForce = false, needsPreview = false;
+    bool needsStop = false, needsStart = false, needsPreview = false;
+    bool oneForced = false, oneLinedUp = false;
     bool allSameSuperSeeding = true;
     bool superSeedingMode = false;
     bool allSameSequentialDownloadMode = true, allSamePrioFirstlast = true;
@@ -1174,24 +1174,10 @@ void TransferListWidget::displayListMenu()
             }
         }
 
-        if (!torrent->isForced())
-            needsForce = true;
-        else
-            needsStart = true;
-
+        (torrent->isForced() ? oneForced : oneLinedUp) = true;
+        // each of them can be resumed or paused, never both. One in trouble has to be resumed to go on
         const bool isStopped = torrent->isStopped();
-        if (isStopped)
-            needsStart = true;
-        else
-            needsStop = true;
-
-        if (torrent->isErrored() || torrent->hasMissingFiles())
-        {
-            // If torrent is in "errored" or "missing files" state
-            // it cannot keep further processing until you restart it.
-            needsStart = true;
-            needsForce = true;
-        }
+        (isStopped || torrent->isErrored() || torrent->hasMissingFiles() ? needsStart : needsStop) = true;
 
         if (torrent->hasMetadata())
             needsPreview = true;
@@ -1204,43 +1190,47 @@ void TransferListWidget::displayListMenu()
         first = false;
 
         const bool rechecking = torrent->isChecking();
-        if (rechecking)
-        {
-            needsStart = true;
-            needsStop = true;
-        }
-
         const bool queued = torrent->isQueued();
         if (!isStopped && !rechecking && !queued)
             oneCanForceReannounce = true;
 
         if (oneHasMetadata && oneNotFinished && !allSameSequentialDownloadMode
             && !allSamePrioFirstlast && !allSameSuperSeeding && !allSameCategory
-            && needsStart && needsForce && needsStop && needsPreview && !allSameAutoTMM
+            && needsStart && needsStop && oneForced && oneLinedUp && needsPreview && !allSameAutoTMM
             && hasInfohashV1 && hasInfohashV2 && oneCanForceReannounce)
         {
             break;
         }
     }
 
+    // What's wanted most comes first. What only says something to somebody who knows torrents has a menu of its own (Dio, Jan 1: "what is the
+    // difference between Resume and Resume Now?")
+    // one that's finished only goes on for others
+    if (!oneNotFinished && oneHasMetadata)
+    {
+        actionStart->setText(tr("Seed"));
+        actionStart->setToolTip(tr("Shares it with others"));
+        actionStop->setText(tr("Stop Seeding"));
+    }
     if (needsStart)
         listMenu->addAction(actionStart);
     if (needsStop)
         listMenu->addAction(actionStop);
-    if (needsForce)
-        listMenu->addAction(actionForceStart);
-    listMenu->addSeparator();
-    listMenu->addAction(actionDelete);
+    if (needsPreview)
+        listMenu->addAction(actionPreviewFile);
+    addSendAction(listMenu);
+    listMenu->addAction(actionOpenDestinationFolder);
     listMenu->addSeparator();
     addPictureActions(listMenu);
     listMenu->addSeparator();
-    listMenu->addAction(actionSetTorrentPath);
     if (selectedIndexes.size() == 1)
     {
+        // where they can be ticked
+        if (oneHasMetadata)
+            listMenu->addAction(UIThemeManager::instance()->getIcon(u"checked-completed"_s), tr("Choose Files\u2026"), this, &TransferListWidget::filesRequested);
         listMenu->addAction(actionRename);
-        listMenu->addAction(actionManageContent);
     }
-    listMenu->addAction(actionEditTracker);
+    listMenu->addAction(actionSetTorrentPath);
 
     // Category Menu
     QStringList categories = BitTorrent::Session::instance()->categories();
@@ -1250,8 +1240,9 @@ void TransferListWidget::displayListMenu()
 
     categoryMenu->addAction(UIThemeManager::instance()->getIcon(u"list-add"_s), tr("&New...", "New category...")
         , this, &TransferListWidget::askNewCategoryForSelection);
-    categoryMenu->addAction(UIThemeManager::instance()->getIcon(u"edit-clear"_s), tr("&Reset", "Reset category")
-        , this, [this]() { setSelectionCategory(u""_s); });
+    QAction *noCategory = categoryMenu->addAction(tr("No Category"), this, [this]() { setSelectionCategory(u""_s); });
+    noCategory->setCheckable(true);
+    noCategory->setChecked(allSameCategory && firstCategory.isEmpty());
     categoryMenu->addSeparator();
 
     for (const QString &category : asConst(categories))
@@ -1272,7 +1263,7 @@ void TransferListWidget::displayListMenu()
 
     tagsMenu->addAction(UIThemeManager::instance()->getIcon(u"list-add"_s), tr("&Add...", "Add / assign multiple tags...")
         , this, &TransferListWidget::askAddTagsForSelection);
-    tagsMenu->addAction(UIThemeManager::instance()->getIcon(u"edit-clear"_s), tr("&Remove All", "Remove all tags")
+    QAction *noTags = tagsMenu->addAction(UIThemeManager::instance()->getIcon(u"edit-clear"_s), tr("&Remove All", "Remove all tags")
         , this, [this]()
     {
         if (Preferences::instance()->confirmRemoveAllTags())
@@ -1280,6 +1271,7 @@ void TransferListWidget::displayListMenu()
         else
             clearSelectionTags();
     });
+    noTags->setEnabled(!tagsInAny.isEmpty());
     tagsMenu->addSeparator();
 
     const TagSet tags = BitTorrent::Session::instance()->tags();
@@ -1303,66 +1295,61 @@ void TransferListWidget::displayListMenu()
         tagsMenu->addAction(action);
     }
 
-    actionAutoTMM->setCheckState(allSameAutoTMM
-        ? (firstAutoTMM ? Qt::Checked : Qt::Unchecked)
-        : Qt::PartiallyChecked);
-    listMenu->addAction(actionAutoTMM);
-
     listMenu->addSeparator();
-    listMenu->addAction(actionTorrentOptions);
-    if (!oneNotFinished && oneHasMetadata)
+    QMenu *expertMenu = listMenu->addMenu(tr("Advanced"));
+    expertMenu->setToolTipsVisible(true);
+    if (BitTorrent::Session::instance()->isQueueingSystemEnabled() && oneNotFinished)
     {
-        actionSuperSeedingMode->setCheckState(allSameSuperSeeding
-            ? (superSeedingMode ? Qt::Checked : Qt::Unchecked)
-            : Qt::PartiallyChecked);
-        listMenu->addAction(actionSuperSeedingMode);
+        expertMenu->addAction(actionTopQueuePos);
+        expertMenu->addAction(actionIncreaseQueuePos);
+        expertMenu->addAction(actionDecreaseQueuePos);
+        expertMenu->addAction(actionBottomQueuePos);
+        if (oneLinedUp)
+            expertMenu->addAction(actionForceStart);
+        if (oneForced)
+            expertMenu->addAction(actionLineUp);
+        expertMenu->addSeparator();
     }
-    listMenu->addSeparator();
-    bool addedPreviewAction = false;
-    if (needsPreview)
-    {
-        listMenu->addAction(actionPreviewFile);
-        addedPreviewAction = true;
-    }
+    if (oneHasMetadata)
+        expertMenu->addAction(actionForceRecheck);
+    // We can not force reannounce torrents that are stopped/errored/checking/missing files/queued.
+    // We may already have the tracker list from magnet url. So we can force reannounce torrents without metadata anyway.
+    actionForceReannounce->setEnabled(oneCanForceReannounce);
+    if (!oneCanForceReannounce)
+        actionForceReannounce->setToolTip(tr("Only while it's running"));
+    expertMenu->addAction(actionForceReannounce);
+    expertMenu->addSeparator();
+    expertMenu->addAction(actionTorrentOptions);
+    expertMenu->addAction(actionEditTracker);
+    if ((selectedIndexes.size() == 1) && oneHasMetadata)
+        expertMenu->addAction(actionManageContent);
+    expertMenu->addSeparator();
     if (oneNotFinished)
     {
         actionSequentialDownload->setCheckState(allSameSequentialDownloadMode
             ? (sequentialDownloadMode ? Qt::Checked : Qt::Unchecked)
             : Qt::PartiallyChecked);
-        listMenu->addAction(actionSequentialDownload);
+        expertMenu->addAction(actionSequentialDownload);
 
         actionFirstLastPiecePrio->setCheckState(allSamePrioFirstlast
             ? (prioritizeFirstLast ? Qt::Checked : Qt::Unchecked)
             : Qt::PartiallyChecked);
-        listMenu->addAction(actionFirstLastPiecePrio);
-
-        addedPreviewAction = true;
+        expertMenu->addAction(actionFirstLastPiecePrio);
     }
-
-    if (addedPreviewAction)
-        listMenu->addSeparator();
-    if (oneHasMetadata)
-        listMenu->addAction(actionForceRecheck);
-    // We can not force reannounce torrents that are stopped/errored/checking/missing files/queued.
-    // We may already have the tracker list from magnet url. So we can force reannounce torrents without metadata anyway.
-    listMenu->addAction(actionForceReannounce);
-    actionForceReannounce->setEnabled(oneCanForceReannounce);
-    if (!oneCanForceReannounce)
-        actionForceReannounce->setToolTip(tr("Can not force reannounce if torrent is Stopped/Queued/Errored/Checking"));
-    listMenu->addSeparator();
-    listMenu->addAction(actionOpenDestinationFolder);
-    if (BitTorrent::Session::instance()->isQueueingSystemEnabled() && oneNotFinished)
+    else if (oneHasMetadata)
     {
-        listMenu->addSeparator();
-        QMenu *queueMenu = listMenu->addMenu(
-            UIThemeManager::instance()->getIcon(u"queued"_s), tr("&Queue"));
-        queueMenu->addAction(actionTopQueuePos);
-        queueMenu->addAction(actionIncreaseQueuePos);
-        queueMenu->addAction(actionDecreaseQueuePos);
-        queueMenu->addAction(actionBottomQueuePos);
+        actionSuperSeedingMode->setCheckState(allSameSuperSeeding
+            ? (superSeedingMode ? Qt::Checked : Qt::Unchecked)
+            : Qt::PartiallyChecked);
+        expertMenu->addAction(actionSuperSeedingMode);
     }
+    actionAutoTMM->setCheckState(allSameAutoTMM
+        ? (firstAutoTMM ? Qt::Checked : Qt::Unchecked)
+        : Qt::PartiallyChecked);
+    expertMenu->addAction(actionAutoTMM);
+    expertMenu->addSeparator();
 
-    QMenu *copySubMenu = listMenu->addMenu(UIThemeManager::instance()->getIcon(u"edit-copy"_s), tr("&Copy"));
+    QMenu *copySubMenu = expertMenu->addMenu(UIThemeManager::instance()->getIcon(u"edit-copy"_s), tr("&Copy"));
     copySubMenu->addAction(actionCopyName);
     copySubMenu->addAction(actionCopyHash1);
     actionCopyHash1->setEnabled(hasInfohashV1);
@@ -1374,7 +1361,10 @@ void TransferListWidget::displayListMenu()
     copySubMenu->addAction(actionCopyContentPath);
 
     actionExportTorrent->setToolTip(tr("Exported torrent is not necessarily the same as the imported"));
-    listMenu->addAction(actionExportTorrent);
+    expertMenu->addAction(actionExportTorrent);
+
+    listMenu->addSeparator();
+    listMenu->addAction(actionDelete);
 
     listMenu->popup(QCursor::pos());
 }
@@ -1767,7 +1757,7 @@ void TransferListWidget::updateViewer()
     subject.detail = QStringList {row.siblingAtColumn(TransferListModel::TR_SIZE).data().toString(), row.siblingAtColumn(TransferListModel::TR_STATUS).data().toString()}.join(u" \u00B7 "_s);
     subject.pictures = Pictures::instance()->ofTorrent(torrent->id());
     subject.current = m_pictureList->current(subject.key);
-    subject.note = torrent->hasMetadata() ? tr("No pictures yet. They're taken from the video as soon as enough of it is here") : tr("Asking who shares it what's inside...");
+    subject.note = torrent->hasMetadata() ? tr("No pictures yet. They're taken from the video as soon as enough of it is here") : tr("Getting its details...");
     subject.isMusic = Pictures::instance()->isMusic(torrent->id());
     subject.canSample = Sample::isPossible() && torrentContainsPreviewableFiles(torrent);
     if (!subject.canSample && torrent->hasMetadata())
@@ -1782,6 +1772,16 @@ void TransferListWidget::updateViewer()
 }
 
 // What a right-click offers besides the usual
+void TransferListWidget::addSendAction(QMenu *menu)
+{
+    const ToMediawright *moves = ToMediawright::instance();
+    if (!moves || !moves->isThere() || !std::ranges::any_of(asConst(getSelectedTorrents()), &ToMediawright::isFit))
+        return;
+    QAction *send = menu->addAction(UIThemeManager::instance()->getIcon(u"upload"_s), tr("Send to Mediawright"), this, &TransferListWidget::sendToMediawright);
+    send->setToolTip(tr("It's checked, finished and copied to the NAS. Then the torrent and its files are deleted from this Mac"));
+    send->setEnabled(canSendToMediawright());
+}
+
 void TransferListWidget::addPictureActions(QMenu *menu)
 {
     auto *pictures = Pictures::instance();
@@ -1791,12 +1791,6 @@ void TransferListWidget::addPictureActions(QMenu *menu)
 
     const auto icon = [](const QString &name) { return UIThemeManager::instance()->getIcon(name); };
     const BitTorrent::Torrent *single = (torrents.size() == 1) ? torrents.first() : nullptr;
-    if (const ToMediawright *moves = ToMediawright::instance(); moves && moves->isThere() && std::ranges::any_of(torrents, &ToMediawright::isFit))
-    {
-        QAction *send = menu->addAction(icon(u"upload"_s), tr("Send to Mediawright"), this, &TransferListWidget::sendToMediawright);
-        send->setToolTip(tr("It's checked, finished and copied to the NAS. Then the torrent and its files are deleted from this Mac"));
-        send->setEnabled(canSendToMediawright());
-    }
     if (pictures->isEnabled())
     {
         QList<BitTorrent::TorrentID> videos;

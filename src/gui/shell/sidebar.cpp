@@ -187,6 +187,14 @@ double Sidebar::yOf(const int index) const
     return now(from.y, to.y) - verticalScrollBar()->value();
 }
 
+QList<std::pair<QString, QRect>> Sidebar::places() const
+{
+    QList<std::pair<QString, QRect>> list;
+    for (int i = 0; i < m_rows.size(); ++i)
+        list.append({m_rows[i].name, QRect(0, static_cast<int>(yOf(i)), viewport()->width(), heightOf(i))});
+    return list;
+}
+
 int Sidebar::at(const QPoint &pos) const
 {
     for (int i = 0; i < m_rows.size(); ++i)

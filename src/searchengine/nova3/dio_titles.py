@@ -1,4 +1,4 @@
-# VERSION: 1.07
+# VERSION: 1.08
 # Dio's build: what a download is. The film or the show with its cast, the album with its tracks, the audiobook with its
 # narrator, the book, the game. Only services that are open to everyone: Cinemeta and TVmaze (films and shows), AniList
 # (anime), Wikidata and IMDb's search box (who is in a film, and their faces), iTunes and Deezer (music), Audible's catalog (audiobooks), Open Library (books), Steam's shop (games). Nothing
@@ -120,6 +120,8 @@ def portrait(address, width=360):
 
 
 ONE_AT_A_TIME = threading.Lock()
+# what all the episodes of a show are called, as well: for a list that has many of them
+EVERY = False
 
 
 def wiki(question):
@@ -138,19 +140,28 @@ def wiki(question):
 
 
 def on_wikidata(imdb):
-    """The cast of a film, in the order it's listed there: [(name, IMDb's number, a picture)]."""
-    found = ((wiki("action=query&list=search&srlimit=1&srsearch=" + quote("haswbstatement:P345=" + imdb)).get("query") or {}).get("search")) or []
+    """The cast of a film, in the order it's listed there, [(name, IMDb's number, a picture)], and the series it belongs to: None when it couldn't be asked."""
+    answer = wiki("action=query&list=search&srlimit=1&srsearch=" + quote("haswbstatement:P345=" + imdb))
+    found = (answer.get("query") or {}).get("search") or []
     if not found:
-        return []
+        return [], [] if "query" in answer else None
 
     def values(claims, what):
         return [v for v in (((c.get("mainsnak") or {}).get("datavalue") or {}).get("value") for c in (claims or {}).get(what) or [] if c.get("rank") != "deprecated") if v]
 
-    film_ = (wiki("action=wbgetentities&props=claims&ids=" + found[0]["title"]).get("entities") or {}).get(found[0]["title"]) or {}
+    answer = wiki("action=wbgetentities&props=claims&ids=" + found[0]["title"])
+    if "entities" not in answer:
+        return [], None
+    film_ = answer["entities"].get(found[0]["title"]) or {}
     people = [v["id"] for v in values(film_.get("claims"), "P161") if isinstance(v, dict) and v.get("id")][:16]
-    if not people:
-        return []
-    known = wiki("action=wbgetentities&props=labels%7Cclaims&languages=en&ids=" + "%7C".join(people)).get("entities") or {}
+    parts = [v["id"] for v in values(film_.get("claims"), "P179") if isinstance(v, dict) and v.get("id")][:4]
+    if not people and not parts:
+        return [], []
+    answer = wiki("action=wbgetentities&props=labels%7Cclaims&languages=en&ids=" + "%7C".join(people + parts))
+    if "entities" not in answer:
+        return [], None
+    known = answer["entities"]
+    series = [n for n in (((known.get(q) or {}).get("labels") or {}).get("en", {}).get("value") for q in parts) if n]
     out = []
     for q in people:
         e = known.get(q) or {}
@@ -159,7 +170,7 @@ def on_wikidata(imdb):
         if name:
             out.append((name, next((v for v in values(e.get("claims"), "P345") if isinstance(v, str)), ""),
                         "https://commons.wikimedia.org/wiki/Special:FilePath/%s?width=360" % quote(picture) if picture else ""))
-    return out
+    return out, series
 
 
 def face_of(name, ident="", title=""):
@@ -186,7 +197,7 @@ def with_faces(out):
     """Who is in it, ten at most, and "faces": {name: picture}. This takes longer than all the rest, so it's a step of its own.
     The ones who come first stay first, the others in it follow."""
     cast = out.get("cast") or []
-    listed = on_wikidata(out["imdb"]) if out.get("imdb") else []
+    listed, series = on_wikidata(out["imdb"]) if out.get("imdb") else ([], None)
     known = {fold(n): (n, i, p) for n, i, p in reversed(listed)}
     everyone = [(n, *(known.get(fold(n)) or ("", "", ""))[1:]) for n in cast]
     everyone += [w for w in listed if fold(w[0]) not in {fold(n) for n in cast}]
@@ -196,6 +207,8 @@ def with_faces(out):
     out = dict(out, faces={w[0]: f or w[2] for w, f in zip(everyone, faces) if f or w[2]})
     if everyone:
         out["cast"] = [n for n, _, _ in everyone]
+    if out.get("kind") == "movie" and series is not None:
+        out["series"] = series          # empty when it belongs to none: then that's known
     return out
 
 
@@ -319,6 +332,8 @@ def show(v):
     if last >= 0:
         listed = sorted(((k, e) for k, e in episodes.items() if isinstance(k[0], int) and first <= k[0] <= last and k[1]), key=lambda i: i[0])
         out["episodes"] = [{x: e[x] for x in ("season", "number", "name", "aired", "runtime")} for _, e in listed][:300]
+    if EVERY:
+        out["every"] = [{"season": k[0], "number": k[1], "name": e["name"]} for k, e in sorted(((k, e) for k, e in episodes.items() if isinstance(k[0], int) and isinstance(k[1], int) and k[1]), key=lambda i: i[0])][:2500]
     if not v.get("whole"):
         out["season"] = season
     return {k: x for k, x in out.items() if x not in ("", [], None, 0) or k == "season"}

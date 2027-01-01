@@ -56,6 +56,7 @@
 #include "gui/autoexpandabledialog.h"
 #include "gui/filterpatternformatmenu.h"
 #include "gui/lineedit.h"
+#include "gui/shell/controls.h"
 #include "gui/trackerlist/trackerlistwidget.h"
 #include "gui/uithememanager.h"
 #include "gui/utils.h"
@@ -109,16 +110,23 @@ PropertiesWidget::PropertiesWidget(QWidget *parent)
 
     // Tracker list
     m_trackerList = new TrackerListWidget(this);
-    m_ui->trackerUpButton->setIcon(UIThemeManager::instance()->getIcon(u"go-up"_s));
-    m_ui->trackerUpButton->setIconSize(Utils::Gui::smallIconSize());
-    m_ui->trackerDownButton->setIcon(UIThemeManager::instance()->getIcon(u"go-down"_s));
-    m_ui->trackerDownButton->setIconSize(Utils::Gui::smallIconSize());
-    connect(m_ui->trackerUpButton, &QPushButton::clicked, m_trackerList, &TrackerListWidget::decreaseSelectedTrackerTiers);
-    connect(m_ui->trackerDownButton, &QPushButton::clicked, m_trackerList, &TrackerListWidget::increaseSelectedTrackerTiers);
+    // in the right-click menu of the tracker they're for
+    m_ui->trackerUpButton->hide();
+    m_ui->trackerDownButton->hide();
     m_ui->hBoxLayoutTrackers->insertWidget(0, m_trackerList);
     // Peers list
     m_peerList = new PeerListWidget(this);
     m_ui->vBoxLayoutPeerPage->addWidget(m_peerList);
+    // an empty list says why it is
+    const auto words = [this](QAbstractItemView *view, const QString &what, const QString &without)
+    {
+        m_words.append(new EmptyWords(view, [this, what, without] { return m_torrent ? without : tr("Select a download to see its %1").arg(what); }));
+    };
+    words(m_ui->filesList, tr("files"), tr("Its files are known as soon as it has its details"));
+    words(m_trackerList, tr("trackers"), tr("No trackers"));
+    words(m_peerList, tr("peers"), tr("Nobody is connected right now"));
+    words(m_ui->listWebSeeds, tr("web sources"), tr("No web sources. Right-click to add one"));
+    m_ui->contentFilterLayout->setContentsMargins(14, 6, 14, 4);
     // Tab bar
     m_tabBar = new PropTabBar(nullptr);
     m_tabBar->setContentsMargins(8, 6, 8, 6);
@@ -284,6 +292,8 @@ void PropertiesWidget::loadTorrentInfos(BitTorrent::Torrent *const torrent)
     m_about->setTorrent(m_torrent);
     m_trackerList->setTorrent(m_torrent);
     m_ui->filesList->setContentHandler(m_torrent);
+    for (EmptyWords *words : asConst(m_words))
+        words->look();
     if (!m_torrent)
         return;
 

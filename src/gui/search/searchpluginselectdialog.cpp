@@ -376,7 +376,7 @@ void SearchPluginSelectDialog::finishPluginUpdate()
     if ((m_pendingUpdates == 0) && !m_updatedPlugins.isEmpty())
     {
         m_updatedPlugins.sort(Qt::CaseInsensitive);
-        QMessageBox::information(this, tr("Search plugin update"), tr("Plugins installed or updated: %1").arg(m_updatedPlugins.join(u", ")));
+        QMessageBox::information(this, tr("Search plugin update"), tr("Updated: %1").arg(m_updatedPlugins.join(u", ")));
         m_updatedPlugins.clear();
     }
 }
@@ -483,7 +483,7 @@ void SearchPluginSelectDialog::checkForUpdatesFinished(const QHash<QString, Sear
     finishAsyncOp();
     if (updateInfo.isEmpty())
     {
-        QMessageBox::information(this, tr("Search plugin update"), tr("All your plugins are already up to date."));
+        QMessageBox::information(this, tr("Search plugin update"), tr("All your sites are up to date."));
         return;
     }
 

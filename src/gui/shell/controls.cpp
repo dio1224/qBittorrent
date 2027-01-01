@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include <QAbstractItemView>
 #include <QEnterEvent>
 #include <QKeyEvent>
 #include <QLayout>
@@ -408,6 +409,16 @@ QRectF SegmentedBar::placeOf(const int index) const
     return {left, 2, (metrics.horizontalAdvance(m_names.value(index)) + extra), 24};
 }
 
+QList<std::pair<QString, QRect>> SegmentedBar::places() const
+{
+    if (isFolded())
+        return {{m_names.value(std::max(0, m_current)), foldedPlace().toRect()}};
+    QList<std::pair<QString, QRect>> list;
+    for (int i = 0; i < m_names.size(); ++i)
+        list.append({m_names[i], placeOf(i).toRect()});
+    return list;
+}
+
 int SegmentedBar::at(const QPointF &pos) const
 {
     if (isFolded())
@@ -614,6 +625,52 @@ void Banner::paintEvent(QPaintEvent *)
     painter.setPen(Qt::NoPen);
     painter.setBrush(Shell::fill(palette()));
     painter.drawRoundedRect(QRectF(rect()), 10, 10);
+}
+
+// ---- EmptyWords
+
+EmptyWords::EmptyWords(QAbstractItemView *view, std::function<QString ()> words)
+    : QWidget(view->viewport())
+    , m_view {view}
+    , m_words {std::move(words)}
+{
+    setAttribute(Qt::WA_TransparentForMouseEvents);
+    view->viewport()->installEventFilter(this);
+    const QAbstractItemModel *model = view->model();
+    connect(model, &QAbstractItemModel::modelReset, this, &EmptyWords::look);
+    connect(model, &QAbstractItemModel::rowsInserted, this, &EmptyWords::look);
+    connect(model, &QAbstractItemModel::rowsRemoved, this, &EmptyWords::look);
+    look();
+}
+
+void EmptyWords::look()
+{
+    // on its way out it's only a plain object any more
+    if (!qobject_cast<QAbstractItemView *>(static_cast<QObject *>(m_view)))
+        return;
+    const bool isEmpty = m_view->model()->rowCount(m_view->rootIndex()) == 0;
+    setGeometry(m_view->viewport()->rect().adjusted(20, 0, -20, 0));
+    setVisible(isEmpty);
+    if (isEmpty)
+        update();
+}
+
+void EmptyWords::paintEvent(QPaintEvent *)
+{
+    const QString words = m_words();
+    if (accessibleName() != words)
+        setAccessibleName(words);
+    QPainter painter {this};
+    painter.setFont(Shell::font(13));
+    painter.setPen(Shell::faded(Shell::ink(m_view->palette()), 0.5));
+    painter.drawText(rect(), (Qt::AlignCenter | Qt::TextWordWrap), words);
+}
+
+bool EmptyWords::eventFilter(QObject *watched, QEvent *event)
+{
+    if ((event->type() == QEvent::Resize) || (event->type() == QEvent::Show))
+        look();
+    return QWidget::eventFilter(watched, event);
 }
 
 // ---- EmptyState

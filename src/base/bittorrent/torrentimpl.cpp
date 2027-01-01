@@ -2017,6 +2017,7 @@ void TorrentImpl::stop()
     {
         m_stopCondition = StopCondition::None;
         m_isStopped = true;
+        updateState();      // it says so at once, not with the next round of news from libtorrent
         deferredRequestResumeData();
         m_session->handleTorrentStopped(this);
     }
@@ -2052,6 +2053,7 @@ void TorrentImpl::start(const TorrentOperatingMode mode)
     if (m_isStopped)
     {
         m_isStopped = false;
+        updateState();
         deferredRequestResumeData();
         m_session->handleTorrentStarted(this);
     }

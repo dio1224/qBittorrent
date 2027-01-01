@@ -58,6 +58,8 @@
 #include "base/preferences.h"
 #include "base/utils/misc.h"
 #include "base/utils/string.h"
+#include "gui/shell/ask.h"
+#include "gui/shell/roomycolumn.h"
 #include "gui/uithememanager.h"
 #include "gui/utils/keysequence.h"
 #include "peerlistsortmodel.h"
@@ -189,6 +191,7 @@ PeerListWidget::PeerListWidget(PropertiesWidget *parent)
     connect(header(), &QHeaderView::sectionResized, this, &PeerListWidget::saveSettings);
     connect(header(), &QHeaderView::sortIndicatorChanged, this, &PeerListWidget::saveSettings);
     handleSortColumnChanged(header()->sortIndicatorSection());
+    new RoomyColumn(this, PeerListColumns::CLIENT, 180, RoomyColumn::FitWhatsInThem, u"Peers"_s);
     const auto *copyHotkey = new QShortcut(QKeySequence::Copy, this, nullptr, nullptr, Qt::WidgetShortcut);
     connect(copyHotkey, &QShortcut::activated, this, &PeerListWidget::copySelectedPeers);
     const auto *deleteHotkey = new QShortcut(Utils::KeySequence::deleteItem(), this, nullptr, nullptr, Qt::WidgetShortcut);
@@ -352,9 +355,8 @@ void PeerListWidget::banSelectedPeers()
     }
 
     // Confirm before banning peer
-    const QMessageBox::StandardButton btn = QMessageBox::question(this, tr("Ban peer permanently")
-        , tr("Are you sure you want to permanently ban the selected peers?"));
-    if (btn != QMessageBox::Yes) return;
+    if (!Shell::ask(this, tr("Never connect to these addresses again?"), tr("They can be taken off the list in Settings, under Connection."), tr("Ban Them"), true))
+        return;
 
     for (const QString &ip : selectedIPs)
     {

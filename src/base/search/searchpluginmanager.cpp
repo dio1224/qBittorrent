@@ -747,7 +747,8 @@ void SearchPluginManager::parseVersionInfo(const QByteArray &info)
 bool SearchPluginManager::isUpdateNeeded(const QString &pluginName, const SearchPluginVersion &newVersion) const
 {
     const SearchPluginInfo *plugin = pluginInfo(pluginName);
-    if (!plugin) return true;
+    // looking for updates doesn't bring sites that nobody asked for
+    if (!plugin) return false;
 
     SearchPluginVersion oldVersion = plugin->version;
     return (newVersion > oldVersion);

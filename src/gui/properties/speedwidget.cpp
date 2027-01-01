@@ -58,7 +58,7 @@ SpeedWidget::SpeedWidget(PropertiesWidget *parent)
     : QWidget(parent)
 {
     m_layout = new QVBoxLayout(this);
-    m_layout->setContentsMargins(0, 0, 0, 0);
+    m_layout->setContentsMargins(16, 6, 14, 10);
     m_layout->setSpacing(3);
 
     m_hlayout = new QHBoxLayout();

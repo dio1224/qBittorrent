@@ -28,6 +28,9 @@
 
 #pragma once
 
+#include <functional>
+#include <utility>
+
 #include <QAbstractButton>
 #include <QFrame>
 #include <QPointer>
@@ -37,6 +40,7 @@
 
 #include "motion.h"
 
+class QAbstractItemView;
 class QColor;
 class QLayout;
 class QMenu;
@@ -125,6 +129,7 @@ public:
 
     int current() const;
     void setCurrent(int index);         // -1: none of them
+    QList<std::pair<QString, QRect>> places() const;
 
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
@@ -191,6 +196,26 @@ public:
 
 protected:
     void paintEvent(QPaintEvent *event) override;
+};
+
+// A few words in the middle of a list that's empty: why it is
+class EmptyWords final : public QWidget
+{
+    Q_OBJECT
+    Q_DISABLE_COPY_MOVE(EmptyWords)
+
+public:
+    EmptyWords(QAbstractItemView *view, std::function<QString ()> words);
+
+    void look();
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    QAbstractItemView *m_view;
+    std::function<QString ()> m_words;
 };
 
 // What stands where there's nothing yet: a picture, what this place is for, and the way to begin

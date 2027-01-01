@@ -109,10 +109,10 @@ void PropTabBar::setCurrentIndex(int index)
 {
     if (index >= tabs().size())
         index = 0;
-    // If asked to hide or if the currently selected tab is clicked
-    const bool isAway = (index < 0) || (m_currentIndex == index);
-    if (isAway && (m_currentIndex < 0))
+    // A click on the one that's open leaves it open. The button at the end puts the panel away
+    if (index == m_currentIndex)
         return;
+    const bool isAway = index < 0;
     const bool wasAway = m_currentIndex < 0;
     m_currentIndex = isAway ? -1 : index;
     if (!isAway)

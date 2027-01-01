@@ -71,6 +71,7 @@ namespace MacUtils
     QColor systemColor(const QString &name);
     bool isMotionReduced();
     void settleMouseButtons(NSWindow *window);
+    void settleMouseButtons(NSWindow *window, unsigned long held);      // the buttons that really are
     // Sugarclick's blue for the system's own controls as well, whatever accent color the Mac is set to. Before the application is there
     void wearOwnAccentColor();
 

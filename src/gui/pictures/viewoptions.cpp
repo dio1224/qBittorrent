@@ -69,6 +69,8 @@ ViewOptions::ViewOptions(QWidget *parent)
     , m_stills {new QCheckBox(tr("Get stills from the file when\nthe page has no pictures"), this)}
     , m_everywhere {new QPushButton(tr("Use as Defaults"), this)}
 {
+    for (const QKeySequence &key : {QKeySequence(Qt::Key_Escape), QKeySequence(QKeySequence::Close)})
+        connect(new QShortcut(key, this), &QShortcut::activated, this, &QWidget::close);
     setObjectName(u"viewOptions"_s);
     const auto line = [this]
     {

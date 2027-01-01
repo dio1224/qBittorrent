@@ -42,6 +42,7 @@ class QPushButton;
 class QTreeView;
 
 class AboutPanel;
+class EmptyWords;
 class LineEdit;
 class PeerListWidget;
 class PropTabBar;
@@ -117,6 +118,7 @@ private:
     QWidget *m_speedWidget = nullptr;
     QList<int> m_slideSizes;
     AboutPanel *m_about = nullptr;
+    QList<EmptyWords *> m_words;
     PropTabBar *m_tabBar = nullptr;
     LineEdit *m_contentFilterLine = nullptr;
     int m_handleWidth = -1;

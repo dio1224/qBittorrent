@@ -1,4 +1,4 @@
-# VERSION: 1.03
+# VERSION: 1.04
 # Dio's build: artwork for a download that has no pictures of its own: the album's cover, the show's or film's poster, or
 # the episode's own still. Only services that are open to everyone: iTunes and Deezer (albums), TVmaze (shows), AniList
 # (anime), Cinemeta and Wikipedia (films). Nothing comes back unless the title, and the year when there is one, fit.
@@ -62,6 +62,10 @@ def video_name(name):
             title = title[:year.start()]
         title = re.sub(r"\b(complete|the complete series|mini ?series)\b.*$", "", title, flags=re.I).strip(" -([")
         return {"title": title, "year": int(year.group(1)) if year and year.start() > 0 else 0, "season": season, "episode": episode, "anime": False} if title else None
+    # counted through all its seasons: "Dragon Ball Kai 2009 026 1080p". A year and then another number make no film
+    count = re.match(r"^(?P<title>\S.*?)\s+\(?(?P<year>19[1-9]\d|20[0-4]\d)\)?\s+(?:-\s+)?(?:e(?:p(?:isode)?)?\s?)?(?!(?:19|20)\d\d\b)(?P<episode>\d{2,4})(?:v\d)?\s+[\[(]?(?:%s)\b" % VIDEO, n, re.I)
+    if count and int(count.group("episode")) and fold(count.group("title")):
+        return {"title": count.group("title").strip(" -.(["), "year": int(count.group("year")), "season": 1, "episode": int(count.group("episode")), "anime": True}
     # everything there is of a show: "Dragon Ball Z Complete Series", "Seinfeld - All Seasons"
     whole = re.search(r"\b(?:the )?(?:complete|entire|full|whole) (?:tv |animated |original )?(?:series|show)\b|\b(?:the )?(?:complete|all) (?:\d+ )?(?:seasons|episodes)\b", n, re.I)
     if whole and whole.start() > 0:

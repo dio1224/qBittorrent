@@ -45,6 +45,7 @@
 #include "base/torrentfilter.h"
 #include "base/utils/compare.h"
 #include "base/utils/fs.h"
+#include "gui/shell/ask.h"
 #include "gui/transferlistwidget.h"
 #include "gui/uithememanager.h"
 
@@ -550,8 +551,6 @@ void TrackersFilterWidget::showMenu()
 
     menu->addAction(UIThemeManager::instance()->getIcon(u"torrent-start"_s, u"media-playback-start"_s), tr("Start torrents")
         , transferList(), &TransferListWidget::startVisibleTorrents);
-    menu->addAction(UIThemeManager::instance()->getIcon(u"torrent-start-forced"_s, u"media-playback-start"_s), tr("Force start torrents")
-        , transferList(), &TransferListWidget::forceStartVisibleTorrents);
     menu->addAction(UIThemeManager::instance()->getIcon(u"torrent-stop"_s, u"media-playback-pause"_s), tr("Stop torrents")
         , transferList(), &TransferListWidget::stopVisibleTorrents);
     menu->addAction(UIThemeManager::instance()->getIcon(u"list-remove"_s), tr("Remove torrents")
@@ -682,19 +681,12 @@ void TrackersFilterWidget::onRemoveTrackerTriggered()
         return;
     }
 
-    auto *confirmBox = new QMessageBox(QMessageBox::Question, tr("Removal confirmation")
-        , tr("Are you sure you want to remove tracker \"%1\" from all torrents?").arg(tracker)
-        , (QMessageBox::Yes | QMessageBox::No), this);
-    confirmBox->setCheckBox(new QCheckBox(tr("Don't ask me again.")));
-    confirmBox->setAttribute(Qt::WA_DeleteOnClose);
-    connect(confirmBox, &QDialog::accepted, this, [this, confirmBox, tracker]
-    {
-        removeTracker(tracker);
-
-        if (confirmBox->checkBox()->isChecked())
-            Preferences::instance()->setConfirmRemoveTrackerFromAllTorrents(false);
-    });
-    confirmBox->open();
+    bool isAlways = false;
+    if (!Shell::ask(this, tr("Remove the tracker \u201C%1\u201D from all downloads?").arg(tracker), {}, tr("Remove"), true, &isAlways))
+        return;
+    if (isAlways)
+        Preferences::instance()->setConfirmRemoveTrackerFromAllTorrents(false);
+    removeTracker(tracker);
 }
 
 QString TrackersFilterWidget::trackerFromRow(int row) const

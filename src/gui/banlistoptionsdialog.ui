@@ -11,7 +11,7 @@
    </rect>
   </property>
   <property name="windowTitle">
-   <string>List of banned IP addresses</string>
+   <string>Addresses I Blocked</string>
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
    <item>
@@ -25,14 +25,8 @@
        <verstretch>0</verstretch>
       </sizepolicy>
      </property>
-     <property name="autoFillBackground">
-      <bool>true</bool>
-     </property>
      <property name="frameShape">
-      <enum>QFrame::Shape::Panel</enum>
-     </property>
-     <property name="frameShadow">
-      <enum>QFrame::Shadow::Raised</enum>
+      <enum>QFrame::Shape::NoFrame</enum>
      </property>
      <property name="lineWidth">
       <number>1</number>
@@ -72,19 +66,23 @@
       <item>
        <layout class="QHBoxLayout" name="horizontalLayout_18">
         <item>
-         <widget class="QLineEdit" name="txtIP"/>
+         <widget class="QLineEdit" name="txtIP">
+          <property name="placeholderText">
+           <string>IP address</string>
+          </property>
+         </widget>
         </item>
         <item>
          <widget class="QPushButton" name="buttonBanIP">
           <property name="text">
-           <string>Ban IP</string>
+           <string>Block</string>
           </property>
          </widget>
         </item>
         <item>
          <widget class="QPushButton" name="buttonDeleteIP">
           <property name="text">
-           <string>Delete</string>
+           <string>Unblock</string>
           </property>
          </widget>
         </item>

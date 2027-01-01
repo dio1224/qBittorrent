@@ -28,6 +28,8 @@
 
 #include "autoexpandabledialog.h"
 
+#include <algorithm>
+
 #include "base/path.h"
 #include "ui_autoexpandabledialog.h"
 #include "utils.h"
@@ -82,7 +84,8 @@ void AutoExpandableDialog::showEvent(QShowEvent *e)
 
     // Show dialog and resize textbox to fit the text
     // NOTE: For unknown reason QFontMetrics gets more accurate when called from showEvent.
-    int wd = m_ui->textEdit->fontMetrics().horizontalAdvance(m_ui->textEdit->text()) + 4;
+    // names are long, and the field has its own margins
+    int wd = std::clamp((m_ui->textEdit->fontMetrics().horizontalAdvance(m_ui->textEdit->text()) + 36), 400, 900);
 
     if (!windowTitle().isEmpty())
     {

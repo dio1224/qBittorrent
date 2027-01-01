@@ -30,6 +30,8 @@
 
 #import <AppKit/AppKit.h>
 
+#include <utility>
+
 #include <QApplication>
 #include <QEvent>
 #include <QMenu>
@@ -160,5 +162,14 @@ void NativeMenus::install(const bool isTest)
     // the tests look into a menu without anybody opening it
     if (!isTest && qEnvironmentVariableIsSet("SHAREWRIGHT_TEST_DIR"))
         return;
+    static bool isInstalled = false;
+    if (std::exchange(isInstalled, true))
+        return;
     qApp->installEventFilter(new Opener(qApp));
+    // Whatever else may have kept a release to itself: it's over with the next press, before that is handed out
+    [NSEvent addLocalMonitorForEventsMatchingMask:(NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown) handler:^NSEvent *(NSEvent *event)
+    {
+        MacUtils::settleMouseButtons(event.window, (NSEvent.pressedMouseButtons & ~((event.type == NSEventTypeLeftMouseDown) ? 1UL : 2UL)));
+        return event;
+    }];
 }

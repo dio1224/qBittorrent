@@ -485,6 +485,8 @@ SearchWidget::SearchWidget(IGUIApplication *app, QWidget *parent)
     searchButton->setProminent(true);
     searchButton->setFixedSize(92, 42);
     connect(searchButton, &QAbstractButton::clicked, m_ui->searchButton, &QPushButton::click);
+    searchButton->setEnabled(!m_ui->lineEditSearchPattern->text().trimmed().isEmpty());
+    connect(m_ui->lineEditSearchPattern, &QLineEdit::textChanged, searchButton, [searchButton](const QString &text) { searchButton->setEnabled(!text.trimmed().isEmpty()); });
     m_ui->searchButton->hide();
     m_startPage = new StartPage({.field = m_ui->lineEditSearchPattern, .button = searchButton, .categories = m_ui->comboCategory, .sites = m_ui->selectPlugin
         , .filters = m_filterBuilder, .below = {sitesButton, extrasButton}}, this);
@@ -1118,7 +1120,7 @@ void SearchWidget::searchButtonClicked()
     // No search pattern entered
     if (pattern.isEmpty())
     {
-        QMessageBox::critical(this, tr("Empty search pattern"), tr("Please type a search pattern first"));
+        m_ui->lineEditSearchPattern->setFocus(Qt::OtherFocusReason);
         return;
     }
 

@@ -66,12 +66,25 @@ if __name__ == "__main__":
     print("choosing the first entry:", json.dumps(o["seen"][4:]), o["buttons"])
     t = click(**TAB, at=[40, 14])
     check("   the next click goes to the tab", got(t) == ["SegmentedBar"], got(t))
-    for name, at, moves in (("the top over the sidebar", [60, 12], True), ("beside the lights", [100, 6], True), ("the title", [225, 20], True), ("beside the title", [300, 20], True),
-                            ("the gap before the views", [400, 14], True), ("below the buttons", [700, 48], True), ("the list", [400, 200], False), ("a view button", [500, 16], False)):
+    # a release that somebody else kept to himself: over with the next click
+    for first, second, name in ((dict(ITEM, right=False), TAB, "SegmentedBar"), (dict(TAB, at=[190, 14]), ITEM, None)):
+        o = click(**first, noup=True, after=100)
+        t = click(**dict(second, **({"at": [40, 14]} if second is TAB else {})))
+        check("after a release that got lost the next click goes where it's made", t["buttons"] == 0 and o["buttons"] == 1 and (name is None or got(t) == [name]), (o["buttons"], t["buttons"], got(t)))
+    for name, at, moves in (("the top over the sidebar", [60, 12], True), ("beside the lights", [100, 6], True), ("the title", [280, 20], True), ("beside the title", [420, 20], True),
+                            ("the gap before the buttons", [440, 14], True), ("below the buttons", [700, 48], True), ("the list", [400, 200], False), ("a view button", [500, 16], False)):
         steps([{"do": "wait", "ms": 600}])      # two clicks in a row are something else
         o = click(at=at)
         check(f"the window follows at {name}: {'yes' if moves else 'no'}", (o["moves"] > 0) == moves, o["moves"])
         check("   no button is stuck", o["buttons"] == 0, o["buttons"])
+    # with the lists as a view of their own inside the window (Jan 1: after a right-click there every click went nowhere)
+    print(steps([{"do": "split"}, {"do": "wait", "ms": 500}])[0])
+    for n in range(2):
+        o = click(**ITEM, right=True, hold=100, after=450)
+        check("split: right-click, the menu stays", any("still open" in s for s in o["seen"]))
+        for at in (190, 40):
+            t = click(**TAB, at=[at, 14])
+            check("   the next click goes to the tab, and nothing sticks", got(t) == ["SegmentedBar"] and t["buttons"] == 0, (got(t), t["buttons"]))
     t = click(**TAB, at=[190, 14])
     check("the tab still takes a click after that", got(t) == ["SegmentedBar"] and t["buttons"] == 0, (got(t), t["buttons"]))
     print("BAD:", bad)

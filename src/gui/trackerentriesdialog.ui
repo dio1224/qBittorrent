@@ -17,12 +17,10 @@
    <item>
     <widget class="QLabel" name="label">
      <property name="text">
-      <string>One tracker URL per line.
-
-- You can split the trackers into groups by inserting blank lines.
-- All trackers within the same group will belong to the same tier.
-- The group on top will be tier 0, the next group tier 1 and so on.
-- Below will show the common subset of trackers of the selected torrents.</string>
+      <string>One address on each line. After an empty line a new group begins, which is only asked when the one above it doesn't answer.</string>
+     </property>
+     <property name="wordWrap">
+      <bool>true</bool>
      </property>
     </widget>
    </item>

@@ -60,6 +60,8 @@
 #include "ui_automatedrssdownloader.h"
 
 #ifdef Q_OS_MACOS
+#include "gui/shell/ask.h"
+#include "gui/shell/controls.h"
 #include "gui/shell/formlook.h"
 #endif
 
@@ -107,6 +109,20 @@ AutomatedRssDownloader::AutomatedRssDownloader(QWidget *parent)
     m_ui->ruleList->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_ui->matchingArticlesTree->setSortingEnabled(true);
     m_ui->matchingArticlesTree->sortByColumn(0, Qt::AscendingOrder);
+#ifdef Q_OS_MACOS
+    new EmptyWords(m_ui->ruleList, [] { return tr("No Rules"); });
+    new EmptyWords(m_ui->matchingArticlesTree, [this]
+    {
+        if (m_ui->ruleList->selectedItems().isEmpty())
+            return tr("Select a rule to see what it finds");
+        for (int i = 0; i < m_ui->listFeeds->count(); ++i)
+        {
+            if (m_ui->listFeeds->item(i)->checkState() != Qt::Unchecked)
+                return tr("Nothing in the feeds fits this rule");
+        }
+        return tr("Tick the feeds it should look in");
+    });
+#endif
     m_ui->mainSplitter->setCollapsible(0, false);
     m_ui->mainSplitter->setCollapsible(1, false);
     m_ui->mainSplitter->setCollapsible(2, true); // Only the preview list is collapsible
@@ -455,11 +471,8 @@ void AutomatedRssDownloader::onRemoveRuleBtnClicked()
     if (selection.isEmpty()) return;
 
     // Ask for confirmation
-    const QString confirmText = ((selection.count() == 1)
-                                 ? tr("Are you sure you want to remove the download rule named '%1'?")
-                                   .arg(selection.first()->text())
-                                 : tr("Are you sure you want to remove the selected download rules?"));
-    if (QMessageBox::question(this, tr("Rule deletion confirmation"), confirmText, QMessageBox::Yes, QMessageBox::No) != QMessageBox::Yes)
+    const QString confirmText = (selection.count() == 1) ? tr("Delete the rule \u201C%1\u201D?").arg(selection.first()->text()) : tr("Delete the selected rules?");
+    if (!Shell::ask(this, confirmText, {}, tr("Delete"), true))
         return;
 
     for (const QListWidgetItem *item : selection)
@@ -654,13 +667,7 @@ void AutomatedRssDownloader::handleRuleCheckStateChange(QListWidgetItem *ruleIte
 
 void AutomatedRssDownloader::clearSelectedRuleDownloadedEpisodeList()
 {
-    const QMessageBox::StandardButton reply = QMessageBox::question(
-                this,
-                tr("Clear downloaded episodes"),
-                tr("Are you sure you want to clear the list of downloaded episodes for the selected rule?"),
-                QMessageBox::Yes | QMessageBox::No);
-
-    if (reply == QMessageBox::Yes)
+    if (Shell::ask(this, tr("Forget which episodes this rule has downloaded?"), tr("It may download them again when they're still in the feed."), tr("Forget Them")))
     {
         m_currentRule.setPreviouslyMatchedEpisodes(QStringList());
         handleRuleDefinitionChanged();

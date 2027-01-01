@@ -136,7 +136,9 @@ add_library(qbt_gui STATIC
     search/searchwidget.h
     search/shelf.h
     search/startpage.h
+    shell/ask.h
     shell/controls.h
+    shell/roomycolumn.h
     shell/motion.h
     shell/readerlook.h
     shell/formlook.h
@@ -289,7 +291,9 @@ add_library(qbt_gui STATIC
     search/searchwidget.cpp
     search/shelf.cpp
     search/startpage.cpp
+    shell/ask.cpp
     shell/controls.cpp
+    shell/roomycolumn.cpp
     shell/motion.cpp
     shell/readerlook.cpp
     shell/formlook.cpp

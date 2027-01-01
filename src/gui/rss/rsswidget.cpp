@@ -33,10 +33,12 @@
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDesktopServices>
+#include <QDialogButtonBox>
 #include <QDragMoveEvent>
 #include <QHeaderView>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QShortcut>
 #include <QShowEvent>
@@ -54,6 +56,7 @@
 #include "gui/autoexpandabledialog.h"
 #include "gui/interfaces/iguiapplication.h"
 #include "gui/lineedit.h"
+#include "gui/shell/ask.h"
 #include "gui/shell/controls.h"
 #include "gui/shell/readerlook.h"
 #include "gui/shell/shellstyle.h"
@@ -309,6 +312,11 @@ RSSWidget::~RSSWidget()
     saveFoldersOpenState();
     saveFeedListState();
 
+    // the lists go after this does, and tell it that they're empty now: switching Feeds off ended the app
+    disconnect(m_ui->articleListWidget->model(), nullptr, this, nullptr);
+    disconnect(m_ui->articleListWidget, nullptr, this, nullptr);
+    disconnect(m_ui->feedListWidget, nullptr, this, nullptr);
+
     delete m_ui;
 }
 
@@ -465,6 +473,9 @@ void RSSWidget::on_newFeedButton_clicked()
     RSS::Feed *newFeed = nullptr;
     RSSFeedDialog dialog {this};
     dialog.setFeedURL(defaultURL);
+    dialog.setWindowTitle(tr("Subscribe to a Feed"));
+    if (auto *buttons = dialog.findChild<QDialogButtonBox *>())
+        buttons->button(QDialogButtonBox::Ok)->setText(tr("Subscribe"));
     while (!newFeed && (dialog.exec() == RSSFeedDialog::Accepted))
     {
         const QString feedURL = dialog.feedURL().trimmed();
@@ -496,11 +507,11 @@ void RSSWidget::deleteSelectedItems()
     if ((selectedItems.size() == 1) && m_ui->feedListWidget->isStickyItem(selectedItems.first()))
         return;
 
-    QMessageBox::StandardButton answer = QMessageBox::question(
-                this, tr("Deletion confirmation"), tr("Are you sure you want to delete the selected RSS feeds?")
-                , QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-    if (answer == QMessageBox::No)
+    if (!Shell::ask(this, ((selectedItems.size() == 1) ? tr("Delete \u201C%1\u201D?").arg(selectedItems.first()->text(0)) : tr("Delete the selected feeds?"))
+        , tr("Its articles are deleted with it. Nothing you've downloaded is touched."), tr("Delete"), true))
+    {
         return;
+    }
 
     for (QTreeWidgetItem *item : selectedItems)
     {

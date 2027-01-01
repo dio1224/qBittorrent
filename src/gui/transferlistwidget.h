@@ -122,6 +122,7 @@ public slots:
     void renameSelectedTorrent();
 
 signals:
+    void filesRequested();
     void currentTorrentChanged(BitTorrent::Torrent *torrent);
     void viewerShown(bool shown);
     void moreRequested(const MoreFrom &more);
@@ -167,6 +168,7 @@ private:
     void updateViewer();
     void playSample();
     void addPictureActions(QMenu *menu);
+    void addSendAction(QMenu *menu);
     void makeStills(const QList<BitTorrent::TorrentID> &ids);
     void lookUpPages(const QList<BitTorrent::TorrentID> &ids);
     void openPage(const BitTorrent::TorrentID &id);

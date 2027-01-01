@@ -27,6 +27,7 @@
  */
 #pragma once
 
+#include <QElapsedTimer>
 #include <QObject>
 #include <QString>
 
@@ -48,4 +49,5 @@ private:
 
     QString m_folder;
     bool m_isBusy = false;
+    QElapsedTimer m_since;      // the step that's being done
 };

@@ -51,6 +51,7 @@
 #include "base/global.h"
 #include "base/preferences.h"
 #include "gui/autoexpandabledialog.h"
+#include "gui/shell/roomycolumn.h"
 #include "gui/trackersadditiondialog.h"
 #include "gui/uithememanager.h"
 #include "gui/utils/keysequence.h"
@@ -113,6 +114,7 @@ TrackerListWidget::TrackerListWidget(QWidget *parent)
     connect(copyHotkey, &QShortcut::activated, this, &TrackerListWidget::copyTrackerUrl);
 
     connect(this, &QAbstractItemView::doubleClicked, this, &TrackerListWidget::editSelectedTracker);
+    new RoomyColumn(this, TrackerListModel::COL_URL, 240, RoomyColumn::FitWhatsInThem, u"Trackers"_s);
 }
 
 TrackerListWidget::~TrackerListWidget()
@@ -373,6 +375,8 @@ void TrackerListWidget::showTrackerListMenu()
                 , this, &TrackerListWidget::deleteSelectedTrackers);
         menu->addAction(UIThemeManager::instance()->getIcon(u"edit-copy"_s), tr("Copy tracker URL")
                 , this, &TrackerListWidget::copyTrackerUrl);
+        menu->addAction(UIThemeManager::instance()->getIcon(u"go-up"_s), tr("Ask It Earlier"), this, &TrackerListWidget::decreaseSelectedTrackerTiers);
+        menu->addAction(UIThemeManager::instance()->getIcon(u"go-down"_s), tr("Ask It Later"), this, &TrackerListWidget::increaseSelectedTrackerTiers);
         if (!torrent()->isStopped())
         {
             menu->addAction(UIThemeManager::instance()->getIcon(u"reannounce"_s, u"view-refresh"_s), tr("Force reannounce to selected trackers")

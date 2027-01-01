@@ -44,6 +44,7 @@
 #include "base/utils/misc.h"
 #include "previewlistdelegate.h"
 #include "ui_previewselectdialog.h"
+#include "shell/roomycolumn.h"
 #include "utils.h"
 
 #define SETTINGS_KEY(name) u"PreviewSelectDialog/" name
@@ -62,10 +63,9 @@ PreviewSelectDialog::PreviewSelectDialog(QWidget *parent, const BitTorrent::Torr
 {
     m_ui->setupUi(this);
 
-    m_ui->label->setText(tr("The following files from torrent \"%1\" support previewing, please select one of them:")
-        .arg(m_torrent->name()));
+    m_ui->label->setText(tr("Which file do you want to play?"));
 
-    m_ui->buttonBox->button(QDialogButtonBox::Ok)->setText(tr("Preview"));
+    m_ui->buttonBox->button(QDialogButtonBox::Ok)->setText(tr("Play"));
     connect(m_ui->buttonBox, &QDialogButtonBox::accepted, this, &PreviewSelectDialog::previewButtonClicked);
     connect(m_ui->buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(m_ui->previewList, &QAbstractItemView::doubleClicked, this, &PreviewSelectDialog::previewButtonClicked);
@@ -117,6 +117,7 @@ PreviewSelectDialog::PreviewSelectDialog(QWidget *parent, const BitTorrent::Torr
     // Restore dialog state
     loadWindowState();
     m_ui->previewList->hideColumn(FILE_INDEX);
+    new RoomyColumn(m_ui->previewList, NAME, 200, RoomyColumn::FitWhatsInThem, u"Play"_s);
 }
 
 PreviewSelectDialog::~PreviewSelectDialog()

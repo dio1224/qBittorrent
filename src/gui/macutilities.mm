@@ -34,6 +34,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <UserNotifications/UserNotifications.h>
 #include <objc/message.h>
+#include <objc/runtime.h>
 
 #include <cmath>
 
@@ -354,24 +355,43 @@ namespace MacUtils
     // that to the widget where it was pressed (Dio, Jan 1: after a right-click the tabs under the list did nothing)
     void settleMouseButtons(NSWindow *window)
     {
-        NSView *view = window.contentView;
-        const auto isStuck = [](const Qt::MouseButton button)
-        {
-            const NSUInteger bit = (button == Qt::LeftButton) ? 1 : 2;
-            return (QGuiApplication::mouseButtons() & button) && !(NSEvent.pressedMouseButtons & bit);
-        };
+        settleMouseButtons(window, NSEvent.pressedMouseButtons);
+    }
+
+    void settleMouseButtons(NSWindow *window, const unsigned long held)
+    {
+        NSView *content = window.contentView;
+        const Class qtView = NSClassFromString(@"QNSView");
+        if (!content || !qtView || ![content isKindOfClass:qtView])
+            return;
+        // Since a sample was played, the lists are a view of their own inside the window's, and each of them keeps its own account of what's
+        // held: the one with the lists stayed stuck, and every click after that went nowhere again (Jan 1)
+        NSMutableArray<NSView *> *views = [NSMutableArray arrayWithObject:content];
+        for (NSUInteger i = 0; i < views.count; ++i)
+            [views addObjectsFromArray:views[i].subviews];
+        const Ivar account = class_getInstanceVariable(qtView, "m_buttons");
         const auto letGo = [window](const NSEventType type)
         {
             return [NSEvent mouseEventWithType:type location:window.mouseLocationOutsideOfEventStream modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
                 windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:0];
         };
-        if (!view || ![view isKindOfClass:NSClassFromString(@"QNSView")])
-            return;
-        if (isStuck(Qt::RightButton))
-            [view rightMouseUp:letGo(NSEventTypeRightMouseUp)];
-        // also a right-click made with Control and the left button
-        if (isStuck(Qt::LeftButton) || isStuck(Qt::RightButton))
-            [view mouseUp:letGo(NSEventTypeLeftMouseUp)];
+        for (NSView *view in views)
+        {
+            if (![view isKindOfClass:qtView])
+                continue;
+            const auto isStuck = [view, account, held](const Qt::MouseButton button)
+            {
+                const Qt::MouseButtons mine = account
+                    ? Qt::MouseButtons::fromInt(*reinterpret_cast<const int *>(reinterpret_cast<const char *>((__bridge const void *) view) + ivar_getOffset(account)))
+                    : QGuiApplication::mouseButtons();
+                return (mine & button) && !(held & ((button == Qt::LeftButton) ? 1 : 2));
+            };
+            if (isStuck(Qt::RightButton))
+                [view rightMouseUp:letGo(NSEventTypeRightMouseUp)];
+            // also a right-click made with Control and the left button
+            if (isStuck(Qt::LeftButton) || isStuck(Qt::RightButton))
+                [view mouseUp:letGo(NSEventTypeLeftMouseUp)];
+        }
     }
 
     QPixmap qrCode(const QString &text, const int size)

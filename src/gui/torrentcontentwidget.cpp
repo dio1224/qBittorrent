@@ -47,6 +47,7 @@
 #include "base/utils/string.h"
 #include "autoexpandabledialog.h"
 #include "raisedmessagebox.h"
+#include "shell/roomycolumn.h"
 #include "torrentcontentfiltermodel.h"
 #include "torrentcontentitemdelegate.h"
 #include "torrentcontentlayoutdialog.h"
@@ -110,6 +111,7 @@ TorrentContentWidget::TorrentContentWidget(QWidget *parent)
     connect(renameFileHotkey, &QShortcut::activated, this, &TorrentContentWidget::renameSelectedFile);
 
     connect(model(), &QAbstractItemModel::modelReset, this, &TorrentContentWidget::expandRecursively);
+    new RoomyColumn(this, TorrentContentModelItem::COL_NAME, 260, RoomyColumn::FitWhatsInThem, u"Files"_s);
 }
 
 void TorrentContentWidget::setContentHandler(BitTorrent::TorrentContentHandler *contentHandler)

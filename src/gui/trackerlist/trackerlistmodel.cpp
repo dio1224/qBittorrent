@@ -306,9 +306,9 @@ void TrackerListModel::populate()
     m_items->get<ByName>().reserve(trackers.size() + STICKY_ROW_COUNT);
 
     const QString &privateTorrentMessage = m_torrent->isPrivate() ? tr(STR_PRIVATE_MSG) : u""_s;
-    itemsByPos.emplace_back(std::make_shared<Item>(u"** [DHT] **", privateTorrentMessage));
-    itemsByPos.emplace_back(std::make_shared<Item>(u"** [PeX] **", privateTorrentMessage));
-    itemsByPos.emplace_back(std::make_shared<Item>(u"** [LSD] **", privateTorrentMessage));
+    itemsByPos.emplace_back(std::make_shared<Item>(u"Without a tracker (DHT)", privateTorrentMessage));
+    itemsByPos.emplace_back(std::make_shared<Item>(u"From other peers (PeX)", privateTorrentMessage));
+    itemsByPos.emplace_back(std::make_shared<Item>(u"On this network (LSD)", privateTorrentMessage));
 
     m_torrent->fetchPeerInfo().then(this, [this, &itemsByPos, torrent = QPointer(m_torrent)](const QList<BitTorrent::PeerInfo> &peers)
     {

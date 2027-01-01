@@ -28,6 +28,8 @@
 
 #pragma once
 
+#include <utility>
+
 #include <QAbstractScrollArea>
 #include <QHash>
 #include <QIcon>
@@ -70,6 +72,7 @@ public:
 
     void setRows(const QList<Row> &rows);
     void reveal(const QString &id);         // scrolls there
+    QList<std::pair<QString, QRect>> places() const;
 
 signals:
     void activated(const QString &id, Qt::KeyboardModifiers modifiers);
