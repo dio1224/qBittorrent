@@ -43,6 +43,7 @@ class QTimer;
 namespace BitTorrent
 {
     class Torrent;
+    enum class TorrentState;
 }
 
 // Dio: hands finished videos over to Mediawright on this Mac. It checks and finishes them and copies them to the NAS. When every
@@ -63,6 +64,8 @@ public:
     static bool isFit(const BitTorrent::Torrent *torrent);              // finished, with a video in it
     bool isPossible(const BitTorrent::Torrent *torrent) const;          // that, and it isn't on its way yet
     bool isOnItsWay(const BitTorrent::TorrentID &id) const;
+    // How it stands: one whose files are leaving for the NAS is moving, not broken
+    static BitTorrent::TorrentState stateOf(const BitTorrent::Torrent *torrent);
     QString line(const BitTorrent::TorrentID &id) const;                // how far it is, or what's wrong
 
     // Asks first, until somebody doesn't want to be asked any more. Without a window it was asked elsewhere

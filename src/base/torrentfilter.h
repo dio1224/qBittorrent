@@ -28,6 +28,7 @@
 
 #pragma once
 
+#include <functional>
 #include <optional>
 
 #include <QSet>
@@ -93,6 +94,9 @@ public:
     bool setAnnounceStatus(const std::optional<BitTorrent::TorrentAnnounceStatus> &announceStatus);
 
     bool match(const BitTorrent::Torrent *torrent) const;
+
+    // Dio: one whose files have been taken on by somebody else isn't broken because they aren't here any more
+    static void setExcused(std::function<bool (const BitTorrent::Torrent *)> isExcused);
 
 private:
     bool matchStatus(const BitTorrent::Torrent *torrent) const;

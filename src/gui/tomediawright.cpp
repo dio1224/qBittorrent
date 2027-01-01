@@ -44,6 +44,7 @@
 #include "base/global.h"
 #include "base/phonecontrol.h"
 #include "base/settingvalue.h"
+#include "base/torrentfilter.h"
 #include "pictures/pictures.h"
 
 #ifdef Q_OS_MACOS
@@ -92,6 +93,7 @@ ToMediawright::ToMediawright(QObject *parent)
             m_moves.insert(id, {});
     }
     PhoneControl::setMovesHandler([this](const QJsonObject &body) { return answer(body); });
+    TorrentFilter::setExcused([](const BitTorrent::Torrent *torrent) { return stateOf(torrent) != torrent->state(); });
     connect(BitTorrent::Session::instance(), &BitTorrent::Session::torrentAboutToBeRemoved, this, [this](const BitTorrent::Torrent *torrent)
     {
         if (m_moves.remove(torrent->id()))
@@ -105,6 +107,7 @@ ToMediawright::ToMediawright(QObject *parent)
 ToMediawright::~ToMediawright()
 {
     PhoneControl::setMovesHandler({});
+    TorrentFilter::setExcused({});
     m_instance = nullptr;
 }
 
@@ -146,6 +149,13 @@ bool ToMediawright::isOnItsWay(const BitTorrent::TorrentID &id) const
 {
     const auto iter = m_moves.constFind(id);
     return (iter != m_moves.cend()) && iter->trouble.isEmpty();
+}
+
+BitTorrent::TorrentState ToMediawright::stateOf(const BitTorrent::Torrent *torrent)
+{
+    const BitTorrent::TorrentState state = torrent->state();
+    return ((state == BitTorrent::TorrentState::MissingFiles) && m_instance && m_instance->isOnItsWay(torrent->id()))
+        ? BitTorrent::TorrentState::Moving : state;
 }
 
 QString ToMediawright::line(const BitTorrent::TorrentID &id) const

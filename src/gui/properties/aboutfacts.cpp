@@ -53,6 +53,7 @@
 #include "gui/pictures/pictures.h"
 #include "gui/search/plexlibrary.h"
 #include "gui/search/releaseinfo.h"
+#include "gui/tomediawright.h"
 
 using namespace AboutFacts;
 using Media = ReleaseInfo::Kind;
@@ -254,7 +255,7 @@ namespace
         case TorrentState::Moving:
             return tr("Moving");
         case TorrentState::MissingFiles:
-            return tr("Missing Files");
+            return (ToMediawright::stateOf(torrent) == TorrentState::Moving) ? tr("Going to the NAS") : tr("Files Missing");
         case TorrentState::Error:
             return tr("Error");
         default:

@@ -31,6 +31,7 @@
 
 #include <QListWidgetItem>
 #include <QMenu>
+#include <QTimer>
 
 #include "base/bittorrent/session.h"
 #include "base/global.h"
@@ -38,6 +39,7 @@
 #include "base/torrentfilter.h"
 #include "gui/transferlistwidget.h"
 #include "gui/uithememanager.h"
+#include "gui/tomediawright.h"
 
 StatusFilterWidget::StatusFilterWidget(QWidget *parent, TransferListWidget *transferList)
     : BaseFilterWidget(parent, transferList)
@@ -90,6 +92,18 @@ StatusFilterWidget::StatusFilterWidget(QWidget *parent, TransferListWidget *tran
     update(torrents);
     connect(BitTorrent::Session::instance(), &BitTorrent::Session::torrentsUpdated
             , this, &StatusFilterWidget::update);
+    // Dio: one that Mediawright has taken on isn't broken any more, and the other way round
+    QTimer::singleShot(0, this, [this]
+    {
+        if (const ToMediawright *moves = ToMediawright::instance())
+        {
+            connect(moves, &ToMediawright::changed, this, [this](const BitTorrent::TorrentID &id)
+            {
+                if (BitTorrent::Torrent *torrent = BitTorrent::Session::instance()->getTorrent(id))
+                    update({torrent});
+            });
+        }
+    });
 
     const Preferences *const pref = Preferences::instance();
     connect(pref, &Preferences::changed, this, &StatusFilterWidget::configure);

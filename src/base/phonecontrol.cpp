@@ -191,6 +191,7 @@ PhoneControl::PhoneControl(AddTorrentManager *addTorrentManager, QObject *parent
     , m_storeEnabled {u"Dio/PhoneControl"_s}
     , m_storeDevices {u"Dio/PhoneDevices"_s}
     , m_storeDoor {u"Dio/BrowserDoor"_s}
+    , m_storeForPhone {u"Dio/ForPhone"_s}
     , m_lineTimer {new QTimer(this)}
     , m_lineName {randomKey().left(12)}
 {
@@ -205,11 +206,80 @@ PhoneControl::PhoneControl(AddTorrentManager *addTorrentManager, QObject *parent
         m_devices.append({o[u"name"_s].toString(), o[u"print"_s].toString(), o[u"added"_s].toInteger()});
     }
 
+    for (const QString &entry : asConst(m_storeForPhone.get()))
+    {
+        if (const auto id = BitTorrent::TorrentID::fromString(entry.section(u' ', 0, 0)); id.isValid())
+            m_forPhone.insert(id, entry.section(u' ', 1));
+    }
+    const auto take = [this](const QString &source, const BitTorrent::Torrent *torrent)
+    {
+        if (const QString device = m_sourcesForPhone.take(source); !device.isEmpty())
+            setForPhone(torrent->id(), device);
+    };
+    connect(m_addTorrentManager, &AddTorrentManager::torrentAdded, this, take);
+    connect(m_addTorrentManager, &AddTorrentManager::duplicateTorrentDetected, this, take);
+    connect(m_addTorrentManager, &AddTorrentManager::addTorrentFailed, this, [this](const QString &source) { m_sourcesForPhone.remove(source); });
+    const auto *session = BitTorrent::Session::instance();
+    connect(session, &BitTorrent::Session::torrentAboutToBeRemoved, this, [this](const BitTorrent::Torrent *torrent) { setForPhone(torrent->id(), {}); });
+    // one that was added by half of its name gets the whole of it with what's in it
+    connect(session, &BitTorrent::Session::torrentMetadataReceived, this, [this](const BitTorrent::Torrent *torrent)
+    {
+        const auto before = BitTorrent::TorrentID::fromSHA1Hash(torrent->infoHash().v1());
+        if (const QString device = m_forPhone.value(before); !device.isEmpty() && (before != torrent->id()))
+        {
+            setForPhone(before, {});
+            setForPhone(torrent->id(), device);
+        }
+    });
+
     m_codeTimer->setSingleShot(true);
     connect(m_codeTimer, &QTimer::timeout, this, &PhoneControl::endCode);
     m_retryTimer->setSingleShot(true);
     connect(m_retryTimer, &QTimer::timeout, this, &PhoneControl::listen);
     listen();
+}
+
+void PhoneControl::forPhone(const QString &source, const QString &device)
+{
+    if (device.isEmpty())
+        m_sourcesForPhone.remove(source);
+    else
+        m_sourcesForPhone[source] = device;
+}
+
+bool PhoneControl::isForPhone(const BitTorrent::TorrentID &id) const
+{
+    return m_forPhone.contains(id);
+}
+
+void PhoneControl::setForPhone(const BitTorrent::TorrentID &id, const QString &device)
+{
+    if (m_forPhone.value(id) == device)
+        return;
+
+    if (device.isEmpty())
+        m_forPhone.remove(id);
+    else
+        m_forPhone[id] = device;
+
+    QStringList list;
+    for (auto iter = m_forPhone.cbegin(); iter != m_forPhone.cend(); ++iter)
+        list.append(iter.key().toString() + u' ' + iter.value());
+    m_storeForPhone = list;
+}
+
+// Those of them that are all here
+QJsonArray PhoneControl::readyForPhone() const
+{
+    QJsonArray list;
+    const auto *session = BitTorrent::Session::instance();
+    for (auto iter = m_forPhone.cbegin(); iter != m_forPhone.cend(); ++iter)
+    {
+        const BitTorrent::Torrent *torrent = session->getTorrent(iter.key());
+        if (torrent && torrent->isFinished() && !torrent->isChecking() && !torrent->isMoving())
+            list.append(QJsonArray {iter.key().toString(), iter.value()});
+    }
+    return list;
 }
 
 PhoneControl::~PhoneControl()
@@ -433,7 +503,8 @@ QByteArray PhoneControl::torrentList() const
             {u"upspeed"_s, torrent->uploadPayloadRate()},
             {u"eta"_s, torrent->eta()},
             {u"state"_s, stateName(torrent->state())},
-            {u"num_seeds"_s, torrent->seedsCount()}
+            {u"num_seeds"_s, torrent->seedsCount()},
+            {u"phone"_s, m_forPhone.value(torrent->id())}
         };
         if (m_torrentHandler)
         {
@@ -449,7 +520,7 @@ QByteArray PhoneControl::torrentList() const
         , {u"room"_s, (m_roomHandler ? m_roomHandler() : QJsonArray())}});
 }
 
-QString PhoneControl::act(const QString &what, const QString &hash, const QString &text)
+QString PhoneControl::act(const QString &what, const QString &hash, const QString &text, const QString &device)
 {
     auto *session = BitTorrent::Session::instance();
 
@@ -461,6 +532,7 @@ QString PhoneControl::act(const QString &what, const QString &hash, const QStrin
         {
             return tr("Paste a magnet link or the address of a torrent file");
         }
+        forPhone(source, device);
         return m_addTorrentManager->addTorrent(source) ? QString() : tr("That torrent couldn't be added. It may already be in the list");
     }
 
@@ -723,11 +795,24 @@ void PhoneControl::processRequest(const Http::Request &request, const Http::Envi
                 return answer(200, toJson({{u"ok"_s, true}}));
             }
             if (m_movesHandler && (body[u"do"_s].toString() == u"moves"))
-                return answer(200, toJson(m_movesHandler(body)));
+            {
+                QJsonObject moves = m_movesHandler(body);
+                moves[u"phone"_s] = readyForPhone();
+                return answer(200, toJson(moves));
+            }
+            if (body[u"do"_s].toString() == u"phone")
+            {
+                const auto id = BitTorrent::TorrentID::fromString(body[u"hash"_s].toString());
+                if (!BitTorrent::Session::instance()->getTorrent(id))
+                    return answer(200, refusal(tr("That torrent isn't in the list any more")));
+                setForPhone(id, body[u"phone"_s].toString());
+                return answer(200, toJson({{u"ok"_s, true}}));
+            }
             if (const QByteArray result = actForMediawright(body[u"do"_s].toString(), body[u"hash"_s].toString()); !result.isEmpty())
                 return answer(200, result);
         }
-        const QString problem = act(body[u"do"_s].toString(), body[u"hash"_s].toString(), body[u"text"_s].toString());
+        const QString problem = act(body[u"do"_s].toString(), body[u"hash"_s].toString(), body[u"text"_s].toString()
+                , ((key == m_linkKey) ? body[u"phone"_s].toString() : QString()));
         return answer(200, (problem.isEmpty() ? toJson({{u"ok"_s, true}}) : refusal(problem)));
     }
 

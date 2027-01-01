@@ -36,6 +36,7 @@
 #include "base/bittorrent/infohash.h"
 #include "base/bittorrent/session.h"
 #include "base/bittorrent/torrent.h"
+#include "base/phonecontrol.h"
 #include "base/preferences.h"
 #include "base/types.h"
 #include "base/unicodestrings.h"
@@ -387,6 +388,8 @@ QString TransferListModel::displayValue(const BitTorrent::Torrent *torrent, cons
             if (const QString line = moves->line(torrent->id()); !line.isEmpty())
                 return line;
         }
+        if (const auto *phone = PhoneControl::instance(); phone && phone->isForPhone(torrent->id()))
+            return tr("%1, then to your phone").arg(statusString(torrent->state(), torrent->error()));
         return statusString(torrent->state(), torrent->error());
     case TR_SEEDS:
         return amountString(torrent->seedsCount(), torrent->totalSeedsCount());
@@ -472,7 +475,7 @@ QVariant TransferListModel::internalValue(const BitTorrent::Torrent *torrent, co
     case TR_PROGRESS:
         return torrent->progress() * 100;
     case TR_STATUS:
-        return QVariant::fromValue(torrent->state());
+        return QVariant::fromValue(ToMediawright::stateOf(torrent));
     case TR_SEEDS:
         return !alt ? torrent->seedsCount() : torrent->totalSeedsCount();
     case TR_PEERS:
@@ -558,7 +561,7 @@ QVariant TransferListModel::data(const QModelIndex &index, const int role) const
     case Qt::ForegroundRole:
         if (m_useTorrentStatesColors)
         {
-            if (const QColor color = m_stateThemeColors.value(torrent->state()); color.isValid())
+            if (const QColor color = m_stateThemeColors.value(ToMediawright::stateOf(torrent)); color.isValid())
                 return color;
         }
         break;
@@ -570,7 +573,7 @@ QVariant TransferListModel::data(const QModelIndex &index, const int role) const
         return internalValue(torrent, index.column(), true);
     case Qt::DecorationRole:
         if (index.column() == TR_NAME)
-            return getIconByState(torrent->state());
+            return getIconByState(ToMediawright::stateOf(torrent));
         break;
     case Qt::ToolTipRole:
         switch (index.column())

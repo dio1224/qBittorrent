@@ -31,6 +31,7 @@
 
 #include <QDateTime>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -38,7 +39,9 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QStringList>
 
+#include "base/bittorrent/infohash.h"
 #include "base/http/irequesthandler.h"
 #include "base/settingvalue.h"
 
@@ -123,6 +126,11 @@ public:
     static bool hasTailscale();
     QString address() const;
 
+    // Meant for a phone from the start: once all of it is here, Mediawright hands it over there and clears it away here. The source is what the
+    // torrent was added from, and the torrent itself may only be there a moment later
+    void forPhone(const QString &source, const QString &device);
+    bool isForPhone(const BitTorrent::TorrentID &id) const;
+
     // Your browser's extension waits on a line for what it's to open, out of sight. False when nobody is on it; unheard() is called when it
     // took the address and nothing came of that
     bool openInBrowser(const QString &address, std::function<void ()> unheard);
@@ -142,7 +150,9 @@ private:
     QByteArray torrentList() const;
     QByteArray actForMediawright(const QString &what, const QString &hash);
     QString addFromPage(const QJsonObject &body);
-    QString act(const QString &what, const QString &hash, const QString &text);
+    QString act(const QString &what, const QString &hash, const QString &text, const QString &device = {});
+    void setForPhone(const BitTorrent::TorrentID &id, const QString &device);
+    QJsonArray readyForPhone() const;
     void holdLine(const Http::Request &request, Http::ResponseWriter &writer);
     void answerLine();
 
@@ -167,6 +177,9 @@ private:
     SettingValue<bool> m_storeEnabled;
     SettingValue<QString> m_storeDevices;
     SettingValue<QString> m_storeDoor;  // the print of the browser's key
+    SettingValue<QStringList> m_storeForPhone;
+    QHash<BitTorrent::TorrentID, QString> m_forPhone;       // the print of the phone it goes to
+    QHash<QString, QString> m_sourcesForPhone;
 
     struct Order
     {

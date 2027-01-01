@@ -29,6 +29,7 @@
 #include "torrentfilter.h"
 
 #include <algorithm>
+#include <utility>
 
 #include <QUrl>
 
@@ -38,6 +39,11 @@
 #include "base/global.h"
 
 using namespace BitTorrent;
+
+namespace
+{
+    std::function<bool (const BitTorrent::Torrent *)> excuse;
+}
 
 const std::optional<TorrentIDSet> TorrentFilter::AnyID;
 const std::optional<QString> TorrentFilter::AnyCategory;
@@ -145,6 +151,11 @@ bool TorrentFilter::setAnnounceStatus(const std::optional<TorrentAnnounceStatus>
     return false;
 }
 
+void TorrentFilter::setExcused(std::function<bool (const BitTorrent::Torrent *)> isExcused)
+{
+    excuse = std::move(isExcused);
+}
+
 bool TorrentFilter::match(const Torrent *const torrent) const
 {
     Q_ASSERT(torrent);
@@ -191,7 +202,7 @@ bool TorrentFilter::matchStatus(const Torrent *const torrent) const
     case Moving:
         return torrent->isMoving();
     case Errored:
-        return torrent->isErrored();
+        return torrent->isErrored() && !(excuse && excuse(torrent));
     default:
         Q_UNREACHABLE();
         break;

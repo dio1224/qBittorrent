@@ -74,6 +74,7 @@
 #include "base/logger.h"
 #include "base/path.h"
 #include "base/search/dioextras.h"
+#include "base/phonecontrol.h"
 #include "base/preferences.h"
 #include "base/search/searchdownloadhandler.h"
 #include "base/search/searchhandler.h"
@@ -2775,9 +2776,11 @@ QJsonObject SearchJobWidget::phoneAct(const QString &what, const QJsonObject &re
 
         // nobody is at the computer to answer a dialog
         const QString page = bestPage(index.row());
-        const auto add = [this, link, page, with = comesWith(index.row())](const QString &source)
+        const auto add = [this, link, page, with = comesWith(index.row()), phone = request[u"phone"_s].toString()](const QString &source)
         {
             Pictures::instance()->comesFrom(source, page, with);
+            if (auto *control = PhoneControl::instance())
+                control->forPhone(source, phone);
             m_phoneAdded[link] = app()->addTorrentManager()->addTorrent(source, {}, AddTorrentOption::SkipDialog)
                 ? u"added"_s : tr("It couldn't be added. It may already be in the list");
         };
