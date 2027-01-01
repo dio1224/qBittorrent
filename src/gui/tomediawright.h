@@ -28,6 +28,7 @@
 
 #pragma once
 
+#include <QDeadlineTimer>
 #include <QElapsedTimer>
 #include <QHash>
 #include <QList>
@@ -76,6 +77,7 @@ private:
         bool isTaken = false;       // Mediawright has it
         QString line;
         QString trouble;            // it doesn't want it
+        QDeadlineTimer until {QDeadlineTimer::Forever};     // how long that's said
     };
 
     QJsonObject answer(const QJsonObject &body);

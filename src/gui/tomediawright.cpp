@@ -57,6 +57,7 @@ namespace
     const QString MEDIAWRIGHT = u"app.mediawright.mac"_s;
     const qint64 LONGEST_QUIET = 9'000;     // ms. It's here every three seconds when it's open
     const qint64 OPEN_AGAIN = 60'000;
+    const auto LET_GO = 1h;
 
     SettingValue<QStringList> &wishes()
     {
@@ -213,6 +214,17 @@ void ToMediawright::send(const QList<BitTorrent::TorrentID> &ids, QWidget *windo
 // It asks when it's open. When it isn't, it's opened, without getting in the way
 void ToMediawright::look()
 {
+    QList<BitTorrent::TorrentID> over;
+    m_moves.removeIf([&over](const std::pair<const BitTorrent::TorrentID &, Move &> entry)
+    {
+        const bool isOver = entry.second.until.hasExpired();
+        if (isOver)
+            over.append(entry.first);
+        return isOver;
+    });
+    for (const BitTorrent::TorrentID &id : asConst(over))
+        emit changed(id);
+
     const bool isWaiting = std::ranges::any_of(asConst(m_moves), [](const Move &move) { return !move.isTaken && move.trouble.isEmpty(); });
     if (!isWaiting)
     {
@@ -258,11 +270,19 @@ QJsonObject ToMediawright::answer(const QJsonObject &body)
     for (auto iter = refused.constBegin(); iter != refused.constEnd(); ++iter)
     {
         const auto id = BitTorrent::TorrentID::fromString(iter.key());
-        if (const auto move = m_moves.find(id); (move != m_moves.end()) && !move->isTaken)
+        const auto move = m_moves.find(id);
+        if (move == m_moves.end())
+            continue;
+        // it had this one already and let go of it: says why for a while, then it's a download like any other again
+        if (move->isTaken)
         {
-            move->trouble = iter.value().toString();
-            news.append(id);
+            *move = {};
+            move->until.setRemainingTime(LET_GO);
+            if (!m_timer->isActive())
+                m_timer->start(4s);
         }
+        move->trouble = iter.value().toString();
+        news.append(id);
     }
     // it had some that it doesn't have any more
     m_moves.removeIf([&lines, &news](const std::pair<const BitTorrent::TorrentID &, Move &> entry)
