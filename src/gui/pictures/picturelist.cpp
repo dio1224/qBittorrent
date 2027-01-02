@@ -45,7 +45,7 @@ namespace
     QPixmap small(const QString &address, const QSize &box, const qreal ratio)
     {
         // while the size is being changed, not every one of them is made: the next larger one is shown smaller
-        const QSize made = (box == PictureRow::BOX) ? box : PictureRow::boxOf(((box.width() + 27) / 28) * 28);
+        const QSize made = ((box == PictureRow::BOX) || Pictures::instance()->isSettled(box)) ? box : PictureRow::boxOf(((box.width() + 27) / 28) * 28);
         auto *pictures = Pictures::instance();
         const QPixmap whole = pictures->pixmap(address, made, ratio);
         if (whole.isNull())

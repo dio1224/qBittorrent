@@ -27,6 +27,10 @@
  */
 #include "pictures.h"
 
+#ifdef Q_OS_MACOS
+#include <sys/sysctl.h>
+#endif
+
 #include <algorithm>
 #include <memory>
 #include <utility>
@@ -336,7 +340,7 @@ Pictures::Pictures(AddTorrentManager *addTorrentManager, QObject *parent)
     , m_storeSearchStills {u"Dio/SearchStills"_s}
     , m_folder {specialFolderLocation(SpecialFolder::Cache) / Path(u"pictures"_s)}
     , m_restTimer {new QTimer(this)}
-    , m_pixmaps {96 * 1024}     // KB
+    , m_pixmaps {roomForPixmaps()}
     , m_lookTimer {new QTimer(this)}
     , m_saveTimer {new QTimer(this)}
 {
@@ -923,6 +927,48 @@ Path Pictures::bigFile(const Picture &picture) const
         return {};
     const Path file = m_folder / Path(fileName(*found) + u".img"_s);
     return file.exists() ? file : Path();
+}
+
+int Pictures::roomForPixmaps()
+{
+    static const int room = []
+    {
+        uint64_t memory = 0;
+        size_t size = sizeof(memory);
+#ifdef Q_OS_MACOS
+        ::sysctlbyname("hw.memsize", &memory, &size, nullptr, 0);
+#endif
+        return static_cast<int>(std::clamp<uint64_t>((memory / 1024 / 64), (128 * 1024), (1024 * 1024)));
+    }();
+    return room;
+}
+
+bool Pictures::isSettled(const QSize &box)
+{
+    const int width = box.width();
+    if (m_settledWidths.contains(width))
+        return true;
+    if (!m_settle)
+    {
+        m_settle = new QTimer(this);
+        m_settle->setSingleShot(true);
+        m_settle->setInterval(450);
+        connect(m_settle, &QTimer::timeout, this, [this]
+        {
+            // nobody has asked for another size since: what was painted last stays
+            const qint64 last = *std::ranges::max_element(asConst(m_askedWidths));
+            for (auto iter = m_askedWidths.cbegin(); iter != m_askedWidths.cend(); ++iter)
+            {
+                if ((last - iter.value()) < 60)
+                    m_settledWidths.insert(iter.key());
+            }
+            m_askedWidths.clear();
+            emit pictureReady({});
+        });
+    }
+    m_askedWidths[width] = QDateTime::currentMSecsSinceEpoch();
+    m_settle->start();
+    return false;
 }
 
 QPixmap Pictures::pixmap(const QString &address, const QSize &box, const qreal ratio, const bool fill)

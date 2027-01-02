@@ -89,6 +89,11 @@ public:
     static void initInstance(AddTorrentManager *addTorrentManager);
     static void freeInstance();
     static Pictures *instance();
+    // How much of what has been made for the screen is kept, in KB: what this Mac has room for. On one with 64 GB nothing that was seen a while ago is made again
+    static int roomForPixmaps();
+    // Whether this size is here to stay: then pictures are made to fit exactly, and only have to be put on the screen. While the size is being changed a
+    // larger one is drawn smaller
+    bool isSettled(const QSize &box);
 
     bool isEnabled() const;
     void setEnabled(bool enabled);
@@ -288,6 +293,9 @@ private:
     int m_readerCrashes = 0;
 
     QCache<QString, QPixmap> m_pixmaps;
+    QTimer *m_settle = nullptr;
+    QHash<int, qint64> m_askedWidths;
+    QSet<int> m_settledWidths;
     QStringList m_toFetch;
     QSet<QString> m_queued;             // the same, to look something up in
     bool m_isFetchDue = false;

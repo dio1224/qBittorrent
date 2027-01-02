@@ -33,6 +33,7 @@
 #include <QCoreApplication>
 #include <QImage>
 #include <QImageReader>
+#include <QThread>
 #include <QPainter>
 
 #include "base/global.h"
@@ -79,9 +80,9 @@ TilePictures *TilePictures::instance()
 
 TilePictures::TilePictures()
     : QObject(qApp)
-    , m_made {160 * 1024}       // KB
+    , m_made {Pictures::roomForPixmaps()}
 {
-    m_pool.setMaxThreadCount(4);
+    m_pool.setMaxThreadCount(std::clamp((QThread::idealThreadCount() / 2), 4, 10));
     connect(Pictures::instance(), &Pictures::pictureReady, this, &TilePictures::ready);
     connect(Pictures::instance(), &Pictures::bigReady, this, &TilePictures::ready);
 }
@@ -100,7 +101,7 @@ QPixmap TilePictures::get(const Picture &picture, const QSize &box, const double
     // a few sizes do: the next larger one is drawn smaller
     static const QList<int> widths {100, 150, 220, 320, 420, 500};
     const auto next = std::ranges::lower_bound(widths, box.width());
-    const int width = (next == widths.cend()) ? widths.last() : *next;
+    const int width = Pictures::instance()->isSettled(box) ? box.width() : (next == widths.cend()) ? widths.last() : *next;
     const QSize pixels = PictureRow::boxOf(qRound(width * ratio));
 
     // the small one is large enough for most of them

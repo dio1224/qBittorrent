@@ -64,6 +64,8 @@
 #include <algorithm>
 #include <QMenu>
 #include <QMenuBar>
+#include <numeric>
+#include <QThread>
 #include <QMouseEvent>
 #include <QPixmap>
 #include <QPlainTextEdit>
@@ -1202,6 +1204,40 @@ QJsonObject TestHook::perform(const QJsonObject &step)
         QScrollBar *bar = step[u"across"_s].toBool() ? view->horizontalScrollBar() : view->verticalScrollBar();
         bar->setValue(step[u"to"_s].toInt());
         return {{u"ok"_s, true}, {u"most"_s, bar->maximum()}};
+    }
+    // How smoothly it scrolls: a little further each time, painted, and how long that took. 120 pictures a second leave 8.3 ms for each
+    if (what == u"smooth")
+    {
+        auto *view = qobject_cast<QAbstractScrollArea *>(widget);
+        if (!view)
+            return no(u"nothing to scroll"_s);
+        QScrollBar *bar = view->verticalScrollBar();
+        bar->setValue(step[u"from"_s].toInt());
+        QCoreApplication::processEvents();
+        QList<double> times;
+        QJsonArray rests;           // the work in between that took long: at which frame, and how many ms
+        const int by = step[u"by"_s].toInt(40);
+        for (int i = 0, n = step[u"frames"_s].toInt(240); (i < n) && (bar->value() < bar->maximum()); ++i)
+        {
+            QElapsedTimer timer;
+            timer.start();
+            bar->setValue(bar->value() + by);
+            const QPixmap painted = view->viewport()->grab();
+            const double paint = timer.nsecsElapsed() / 1e6;
+            QCoreApplication::processEvents();
+            times.append(timer.nsecsElapsed() / 1e6);
+            if ((times.last() - paint) > 3)
+                rests.append(QJsonArray {i, (times.last() - paint)});
+            // what's made meanwhile comes in between, as it does on a screen
+            QThread::usleep(static_cast<unsigned long>(std::max(0.0, (8300 - (times.last() * 1000)))));
+        }
+        if (times.isEmpty())
+            return no(u"nothing to scroll through"_s);
+        const double sum = std::accumulate(times.cbegin(), times.cend(), 0.0);
+        QList<double> sorted = times;
+        std::ranges::sort(sorted);
+        return {{u"ok"_s, true}, {u"frames"_s, times.size()}, {u"mean"_s, (sum / times.size())}, {u"p95"_s, sorted[(sorted.size() * 95) / 100]}, {u"longest"_s, sorted.last()}
+            , {u"late"_s, static_cast<int>(std::ranges::count_if(times, [](const double t) { return t > 8.3; }))}, {u"at"_s, bar->value()}, {u"most"_s, bar->maximum()}, {u"rests"_s, rests}};
     }
     if (what == u"mouse")
     {
