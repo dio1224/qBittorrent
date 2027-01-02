@@ -1,0 +1,44 @@
+diff --git a/src/peer_connection.cpp b/src/peer_connection.cpp
+index 2c5de40..9e3fec2 100644
+--- a/src/peer_connection.cpp
++++ b/src/peer_connection.cpp
+@@ -4305,9 +4305,8 @@ namespace {
+ 			fast_reconnect(true);
+ 
+ #ifndef TORRENT_DISABLE_EXTENSIONS
+-		if ((!is_utp(m_socket)
+-				|| !m_settings.get_bool(settings_pack::enable_outgoing_tcp))
+-			&& m_peer_info
++		// Dio: both ways in have been tried when it gets here, so it's time for somebody they know who can introduce them
++		if (m_peer_info
+ 			&& m_peer_info->supports_holepunch
+ 			&& !m_holepunch_mode)
+ 		{
+@@ -5058,6 +5057,27 @@ namespace {
+ 			return;
+ 		}
+ 
++		// Dio: behind Proton VPN every TCP connection is "connected" at once, because the VPN's own end answers for the other side, also for somebody
++		// who can't be reached at all. Whoever then doesn't say a single word isn't there by TCP, so it goes on as after a connection that failed
++		if (reading_socket
++			&& !m_connecting
++			&& in_handshake()
++			&& is_outgoing()
++			&& !is_utp(m_socket)
++			&& m_peer_info
++			&& !m_peer_info->web_seed
++			&& m_statistics.total_protocol_download() == 0
++			&& m_statistics.total_payload_download() == 0
++			&& d > seconds(3))
++		{
++#ifndef TORRENT_DISABLE_LOGGING
++			peer_log(peer_log_alert::info, peer_log_alert::no_handshake, "not a word in %d seconds"
++				, int(total_seconds(d)));
++#endif
++			connect_failed(errors::timed_out_no_handshake);
++			return;
++		}
++
+ 		// do not stall waiting for a handshake
+ 		int timeout = m_settings.get_int (settings_pack::handshake_timeout);
+ #if TORRENT_USE_I2P
