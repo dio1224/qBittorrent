@@ -609,6 +609,10 @@ namespace BitTorrent
         void handleStateUpdateAlert(const lt::state_update_alert *alert);
         void handleMetadataReceivedAlert(const lt::metadata_received_alert *alert);
         void keepSources();
+        void tuneOnce();
+        static Path dhtFile();
+        void saveDHT() const;
+        void connectSooner(lt::settings_pack &settings) const;
         void hurry(lt::settings_pack &settings) const;
         void letSleep(const SampleTorrent *sample);
         void stayAwake(const Torrent *torrent);

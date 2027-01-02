@@ -36,8 +36,8 @@
 
 class QAbstractItemView;
 class CategoryFilterWidget;
+class KindFilterWidget;
 class StatusFilterWidget;
-class TagFilterWidget;
 class TrackersFilterWidget;
 class TrackerStatusFilterWidget;
 class TransferListWidget;
@@ -72,8 +72,8 @@ signals:
 private:
     TransferListWidget *m_transferList = nullptr;
     StatusFilterWidget *m_statusFilterWidget = nullptr;
+    KindFilterWidget *m_kindFilterWidget = nullptr;
     CategoryFilterWidget *m_categoryFilterWidget = nullptr;
-    TagFilterWidget *m_tagFilterWidget = nullptr;
     TrackersFilterWidget *m_trackersFilterWidget = nullptr;
     TrackerStatusFilterWidget *m_trackerStatusFilterWidget = nullptr;
     bool m_useSeparateTrackerStatusFilter = false;

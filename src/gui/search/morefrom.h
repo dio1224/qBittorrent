@@ -80,7 +80,21 @@ struct MoreFrom
     static QString subjectOf(const ReleaseInfo::Names &names);
     // What there is for one result or download, and how a menu calls it. Nothing when nobody is known
     static QList<std::pair<QString, MoreFrom>> choices(const ReleaseInfo::Names &names, const QList<Uploader> &uploaders);
+    // Who can be followed there: the group, and the uploaders whose site has a list of theirs. See following.h
+    struct Who;
+    static QList<Who> people(const ReleaseInfo::Names &names, const QList<Uploader> &uploaders);
     static void fillMenu(QMenu *menu, const ReleaseInfo::Names &names, const QList<Uploader> &uploaders, const std::function<void (const MoreFrom &more)> &open);
+};
+
+struct MoreFrom::Who
+{
+    MoreFrom more;
+    QString name;               // "FraMeSToR", "TvTeam on 1337x"
+    QString page;
+
+    QString label() const;      // "Follow FraMeSToR", "Stop Following FraMeSToR"
+    bool isFollowed() const;
+    QString turn() const;       // does that, and says what it is now
 };
 
 Q_DECLARE_METATYPE(MoreFrom)

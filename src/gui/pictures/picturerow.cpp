@@ -39,6 +39,7 @@
 #include <QTextLayout>
 
 #include "base/global.h"
+#include "gui/shell/shellstyle.h"
 
 namespace
 {
@@ -262,6 +263,21 @@ void PictureRow::paint(QPainter *painter, const QStyleOptionViewItem &option, co
         painter->setBrush(QColor(18, 18, 18, 150));
         painter->drawRoundedRect(corner, 4, 4);
         content.mark.paint(painter, corner.adjusted(2, 2, -2, -2));
+    }
+
+    if (!content.flag.isEmpty() && (box.width() >= 40))
+    {
+        QFont small = option.font;
+        small.setPointSizeF(std::max(8.0, (option.font.pointSizeF() - 3)));
+        small.setWeight(QFont::DemiBold);
+        const QFontMetrics metrics {small};
+        const QRectF plate {(box.left() + 3.0), (box.top() + 3.0), (metrics.horizontalAdvance(content.flag) + 9.0), (metrics.height() + 1.0)};
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(Shell::accentFill(option.palette));
+        painter->drawRoundedRect(plate, 4, 4);
+        painter->setPen(Qt::white);
+        painter->setFont(small);
+        painter->drawText(plate, Qt::AlignCenter, content.flag);
     }
 
     const int left = box.right() + GAP;

@@ -1529,6 +1529,7 @@ void Pictures::takeCover(BitTorrent::Torrent *torrent)
         const QString name = u"%1-own-cover.jpg"_s.arg(torrent->id().toString());
         const Path track = torrent->actualStorageLocation() / torrent->actualFilePath(i);
         auto *process = new QProcess(this);
+        process->setUnixProcessParameters(QProcess::UnixProcessFlag::CloseFileDescriptors);
         connect(process, &QProcess::finished, this, [this, process, name, id = torrent->id()]
         {
             process->deleteLater();

@@ -82,9 +82,6 @@ public:
 
 public slots:
     void setSelectionCategory(const QString &category);
-    void addSelectionTag(const Tag &tag);
-    void removeSelectionTag(const Tag &tag);
-    void clearSelectionTags();
     void setSelectedTorrentsLocation();
     void pauseSession();
     void resumeSession();
@@ -121,6 +118,7 @@ public slots:
     void applyStatusFilter(int filterIndex);
     void applyCategoryFilter(const QString &category);
     void applyTagFilter(const std::optional<Tag> &tag);
+    void applyKindFilter(int kind);
     void applyTrackerFilter(const std::optional<QString> &trackerHost);
     void applyAnnounceStatusFilter(const std::optional<BitTorrent::TorrentAnnounceStatus> &announceStatus);
     void previewFile(const Path &filePath);
@@ -159,12 +157,9 @@ private:
     bool loadSettings();
     QList<BitTorrent::Torrent *> getSelectedTorrents() const;       // while a menu of them is open: the ones it was opened for
     void applyTo(const QList<BitTorrent::TorrentID> &ids, const std::function<void (BitTorrent::Torrent *)> &fn) const;
-    void askAddTagsForSelection();
     void editTorrentTrackers();
     void manageTorrentContent();
     void exportTorrent();
-    void confirmRemoveAllTagsForSelection();
-    TagSet askTagsForSelection(const QString &dialogTitle);
     void applyToSelectedTorrents(const std::function<void (BitTorrent::Torrent *const)> &fn);
     QList<BitTorrent::Torrent *> getVisibleTorrents() const;
     int visibleColumnsCount() const;

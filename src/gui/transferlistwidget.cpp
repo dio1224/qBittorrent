@@ -89,6 +89,7 @@
 #include "torrentoptionsdialog.h"
 #include "trackerentriesdialog.h"
 #include "transferlistdelegate.h"
+#include "transferlistfilters/torrentkinds.h"
 #include "transferlistsortmodel.h"
 #include "tristateaction.h"
 #include "shell/ask.h"
@@ -215,6 +216,8 @@ TransferListWidget::TransferListWidget(IGUIApplication *app, QWidget *parent)
         setColumnHidden(TransferListModel::TR_REANNOUNCE, true);
         setColumnHidden(TransferListModel::TR_PRIVATE, true);
     }
+
+    setColumnHidden(TransferListModel::TR_TAGS, true);      // Dio: there are no tags in Sharewright
 
     //Ensure that at least one column is visible at all times
     bool atLeastOne = false;
@@ -767,6 +770,8 @@ void TransferListWidget::displayColumnHeaderMenu()
     {
         if (!BitTorrent::Session::instance()->isQueueingSystemEnabled() && (i == TransferListModel::TR_QUEUE_POSITION))
             continue;
+        if (i == TransferListModel::TR_TAGS)
+            continue;
 
         const auto columnName = m_listModel->headerData(i, Qt::Horizontal, Qt::DisplayRole).toString();
         const QVariant columnToolTip = m_listModel->headerData(i, Qt::Horizontal, Qt::ToolTipRole);
@@ -840,14 +845,6 @@ void TransferListWidget::askNewCategoryForSelection()
     const QString newCategoryName = TorrentCategoryDialog::createCategory(this);
     if (!newCategoryName.isEmpty())
         applyTo(ids, [&newCategoryName](BitTorrent::Torrent *torrent) { torrent->setCategory(newCategoryName); });
-}
-
-void TransferListWidget::askAddTagsForSelection()
-{
-    const QList<BitTorrent::TorrentID> ids = extractIDs(getSelectedTorrents());
-    const TagSet tags = askTagsForSelection(tr("Add tags"));
-    for (const Tag &tag : tags)
-        applyTo(ids, [&tag](BitTorrent::Torrent *torrent) { torrent->addTag(tag); });
 }
 
 void TransferListWidget::editTorrentTrackers()
@@ -952,45 +949,6 @@ void TransferListWidget::exportTorrent()
     fileDialog->open();
 }
 
-void TransferListWidget::confirmRemoveAllTagsForSelection()
-{
-    const QList<BitTorrent::TorrentID> ids = extractIDs(getSelectedTorrents());
-    if (Shell::ask(this, tr("Remove all tags from the selected downloads?"), {}, tr("Remove Tags")))
-        applyTo(ids, [](BitTorrent::Torrent *torrent) { torrent->clearTags(); });
-}
-
-TagSet TransferListWidget::askTagsForSelection(const QString &dialogTitle)
-{
-    TagSet tags;
-    bool invalid = true;
-    while (invalid)
-    {
-        bool ok = false;
-        invalid = false;
-        const QString tagsInput = AutoExpandableDialog::getText(
-            this, dialogTitle, tr("Tags, with commas between them:"), QLineEdit::Normal, {}, &ok).trimmed();
-        if (!ok || tagsInput.isEmpty())
-            return {};
-
-        const QStringList tagStrings = tagsInput.split(u',', Qt::SkipEmptyParts);
-        tags.clear();
-        for (const QString &tagStr : tagStrings)
-        {
-            const Tag tag {tagStr};
-            if (!tag.isValid())
-            {
-                QMessageBox::warning(this, tr("Invalid tag"), tr("Tag name: '%1' is invalid").arg(tag.toString()));
-                invalid = true;
-            }
-
-            if (!invalid)
-                tags.insert(tag);
-        }
-    }
-
-    return tags;
-}
-
 void TransferListWidget::applyToSelectedTorrents(const std::function<void (BitTorrent::Torrent *const)> &fn)
 {
     applyTo(extractIDs(getSelectedTorrents()), fn);
@@ -1022,21 +980,6 @@ void TransferListWidget::renameSelectedTorrent()
 void TransferListWidget::setSelectionCategory(const QString &category)
 {
     applyToSelectedTorrents([&category](BitTorrent::Torrent *torrent) { torrent->setCategory(category); });
-}
-
-void TransferListWidget::addSelectionTag(const Tag &tag)
-{
-    applyToSelectedTorrents([&tag](BitTorrent::Torrent *const torrent) { torrent->addTag(tag); });
-}
-
-void TransferListWidget::removeSelectionTag(const Tag &tag)
-{
-    applyToSelectedTorrents([&tag](BitTorrent::Torrent *const torrent) { torrent->removeTag(tag); });
-}
-
-void TransferListWidget::clearSelectionTags()
-{
-    applyToSelectedTorrents([](BitTorrent::Torrent *const torrent) { torrent->clearTags(); });
 }
 
 void TransferListWidget::displayListMenu()
@@ -1136,8 +1079,6 @@ void TransferListWidget::displayListMenu()
     bool firstAutoTMM = false;
     QString firstCategory;
     bool first = true;
-    TagSet tagsInAny;
-    TagSet tagsInAll;
     bool hasInfohashV1 = false, hasInfohashV2 = false;
     bool oneCanForceReannounce = false;
 
@@ -1152,18 +1093,8 @@ void TransferListWidget::displayListMenu()
         if (firstCategory != torrent->category())
             allSameCategory = false;
 
-        const TagSet torrentTags = torrent->tags();
-        tagsInAny.unite(torrentTags);
-
         if (first)
-        {
             firstAutoTMM = torrent->isAutoTMMEnabled();
-            tagsInAll = torrentTags;
-        }
-        else
-        {
-            tagsInAll.intersect(torrentTags);
-        }
 
         if (firstAutoTMM != torrent->isAutoTMMEnabled())
              allSameAutoTMM = false;
@@ -1255,11 +1186,35 @@ void TransferListWidget::displayListMenu()
     }
     listMenu->addAction(actionSetTorrentPath);
 
-    // Category Menu
+    // Where the sidebar has it. It's sorted by itself, and this is for when that's wrong
+    QMenu *kindMenu = listMenu->addMenu(tr("Show Under"));
+    {
+        auto *kinds = TorrentKinds::instance();
+        const QList<BitTorrent::Torrent *> torrents = getSelectedTorrents();
+        const QList<BitTorrent::TorrentID> ids = extractIDs(torrents);
+        const TorrentKinds::Kind first = kinds->chosen(ids.first());
+        const bool isSame = std::ranges::all_of(ids, [kinds, first](const BitTorrent::TorrentID &id) { return kinds->chosen(id) == first; });
+        const auto add = [kindMenu, kinds, ids, isSame, first](const QString &name, const TorrentKinds::Kind kind)
+        {
+            QAction *action = kindMenu->addAction(name, kinds, [kinds, ids, kind] { kinds->choose(ids, kind); });
+            action->setCheckable(true);
+            action->setChecked(isSame && (kind == first));
+        };
+        add(((torrents.size() == 1) && (first == TorrentKinds::Automatic)) ? tr("Automatically (%1)").arg(TorrentKinds::nameOf(kinds->of(torrents.first()))) : tr("Automatically"), TorrentKinds::Automatic);
+        kindMenu->addSeparator();
+        for (int i = 0; i < TorrentKinds::COUNT; ++i)
+            add(TorrentKinds::nameOf(static_cast<TorrentKinds::Kind>(i)), static_cast<TorrentKinds::Kind>(i));
+    }
+
+    listMenu->addSeparator();
+    QMenu *expertMenu = listMenu->addMenu(tr("Advanced"));
+    expertMenu->setToolTipsVisible(true);
+
+    // Categories of your own, which can have a folder of their own
     QStringList categories = BitTorrent::Session::instance()->categories();
     std::ranges::sort(categories, Utils::Compare::NaturalLessThan<Qt::CaseInsensitive>());
 
-    QMenu *categoryMenu = listMenu->addMenu(UIThemeManager::instance()->getIcon(u"view-categories"_s), tr("Categor&y"));
+    QMenu *categoryMenu = expertMenu->addMenu(UIThemeManager::instance()->getIcon(u"view-categories"_s), tr("Categor&y"));
 
     categoryMenu->addAction(UIThemeManager::instance()->getIcon(u"list-add"_s), tr("&New...", "New category...")
         , this, &TransferListWidget::askNewCategoryForSelection);
@@ -1281,46 +1236,7 @@ void TransferListWidget::displayListMenu()
         }
     }
 
-    // Tag Menu
-    QMenu *tagsMenu = listMenu->addMenu(UIThemeManager::instance()->getIcon(u"tags"_s, u"view-categories"_s), tr("Ta&gs"));
-
-    tagsMenu->addAction(UIThemeManager::instance()->getIcon(u"list-add"_s), tr("&Add...", "Add / assign multiple tags...")
-        , this, &TransferListWidget::askAddTagsForSelection);
-    QAction *noTags = tagsMenu->addAction(UIThemeManager::instance()->getIcon(u"edit-clear"_s), tr("&Remove All", "Remove all tags")
-        , this, [this]()
-    {
-        if (Preferences::instance()->confirmRemoveAllTags())
-            confirmRemoveAllTagsForSelection();
-        else
-            clearSelectionTags();
-    });
-    noTags->setEnabled(!tagsInAny.isEmpty());
-    tagsMenu->addSeparator();
-
-    const TagSet tags = BitTorrent::Session::instance()->tags();
-    for (const Tag &tag : asConst(tags))
-    {
-        auto *action = new TriStateAction(Utils::Gui::tagToWidgetText(tag), tagsMenu);
-        action->setCloseOnInteraction(false);
-
-        const Qt::CheckState initialState = tagsInAll.contains(tag) ? Qt::Checked
-                                            : tagsInAny.contains(tag) ? Qt::PartiallyChecked : Qt::Unchecked;
-        action->setCheckState(initialState);
-
-        connect(action, &QAction::toggled, this, [this, tag](const bool checked)
-        {
-            if (checked)
-                addSelectionTag(tag);
-            else
-                removeSelectionTag(tag);
-        });
-
-        tagsMenu->addAction(action);
-    }
-
-    listMenu->addSeparator();
-    QMenu *expertMenu = listMenu->addMenu(tr("Advanced"));
-    expertMenu->setToolTipsVisible(true);
+    expertMenu->addSeparator();
     if (BitTorrent::Session::instance()->isQueueingSystemEnabled() && oneNotFinished)
     {
         expertMenu->addAction(actionTopQueuePos);
@@ -1432,6 +1348,11 @@ void TransferListWidget::applyCategoryFilter(const QString &category)
         m_sortFilterModel->disableCategoryFilter();
     else
         m_sortFilterModel->setCategoryFilter(category);
+}
+
+void TransferListWidget::applyKindFilter(const int kind)
+{
+    m_sortFilterModel->setKindFilter(kind);
 }
 
 void TransferListWidget::applyTagFilter(const std::optional<Tag> &tag)
@@ -1768,9 +1689,11 @@ void TransferListWidget::createViews()
             const QString category = index.siblingAtColumn(TransferListModel::TR_CATEGORY).data().toString();
             return category.isEmpty() ? PictureGrid::Place {1, tr("Uncategorized")} : PictureGrid::Place {0, category};
         }},
-        {u"kind"_s, tr("Kind"), [](const QModelIndex &index)
+        {u"kind"_s, tr("Kind"), [this](const QModelIndex &index)
         {
-            return ListViews::byKind(PictureRow::kindOf(index.siblingAtColumn(TransferListModel::TR_NAME).data().toString()));
+            const BitTorrent::Torrent *torrent = m_listModel->torrentHandle(m_sortFilterModel->mapToSource(index));
+            const TorrentKinds::Kind kind = torrent ? TorrentKinds::instance()->of(torrent) : TorrentKinds::Other;
+            return PictureGrid::Place {static_cast<double>(kind), TorrentKinds::nameOf(kind)};
         }},
         {u"date"_s, tr("Date Added"), [value](const QModelIndex &index) { return ListViews::byDate(value(index, TransferListModel::TR_ADD_DATE).toDateTime()); }},
         {u"size"_s, tr("Size"), [value](const QModelIndex &index) { return ListViews::bySize(value(index, TransferListModel::TR_SIZE).toLongLong()); }}

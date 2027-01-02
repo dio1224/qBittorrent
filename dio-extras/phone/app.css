@@ -96,7 +96,7 @@ section { margin-top: 26px; } main > h1 + section, .body > section:first-child {
 .pills { display: flex; gap: 8px; overflow-x: auto; margin: 12px calc(var(--side) * -1) 0; padding: 0 var(--side); scrollbar-width: none; } .pills::-webkit-scrollbar { display: none; }
 .pill { position: relative; flex: none; min-height: 36px; border-radius: 18px; padding: 0 14px; background: var(--well); font-size: .882rem; font-weight: 500; display: flex; align-items: center; gap: 6px; }
 .pill i { font-style: normal; color: var(--soft); font-weight: 400; font-variant-numeric: tabular-nums; }
-.pill[aria-pressed=true] { background: var(--fill); color: #fff; } .pill[aria-pressed=true] i { color: rgb(255 255 255 / .8); }
+.pill[aria-pressed=true], .pill.go { background: var(--fill); color: #fff; } .cell .pill { color: var(--ink); } .cell .pill.go { color: #fff; } .pill[aria-pressed=true] i { color: rgb(255 255 255 / .8); }
 .pill svg { width: 17px; height: 17px; } .pill > svg:last-child:not(:first-child) { width: 13px; height: 13px; margin-right: -3px; color: var(--soft); }
 /* the phone's own list of choices opens over what looks like ours */
 .pick { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; appearance: none; font-size: 16px; cursor: pointer; }

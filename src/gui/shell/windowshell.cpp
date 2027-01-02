@@ -36,6 +36,7 @@
 #include <QActionGroup>
 #include <QBoxLayout>
 #include <QCursor>
+#include <QDesktopServices>
 #include <QListWidget>
 #include <QMainWindow>
 #include <QMenu>
@@ -44,6 +45,7 @@
 #include <QRegularExpression>
 #include <QTabWidget>
 #include <QTimer>
+#include <QUrl>
 #include <QWindow>
 
 #include "base/bittorrent/session.h"
@@ -51,12 +53,15 @@
 #include "base/global.h"
 #include "base/net/vpnline.h"
 #include "base/preferences.h"
+#include "base/search/searchpluginmanager.h"
 #include "base/settingvalue.h"
 #include "base/utils/misc.h"
 #include "gui/pictures/listviews.h"
 #include "gui/pictures/look.h"
 #include "gui/pictures/viewbar.h"
+#include "gui/search/following.h"
 #include "gui/search/searchwidget.h"
+#include "gui/transferlistfilters/torrentkinds.h"
 #include "gui/transferlistfilterswidget.h"
 #include "gui/transferlistwidget.h"
 #include "motion.h"
@@ -597,6 +602,16 @@ void WindowShell::updateTitle()
                 if (tab.id != id)
                     continue;
                 title = tab.pattern;
+                if (const Following::Page *one = tab.isFollowed ? Following::instance()->page(tab.id) : nullptr)
+                {
+                    title = one->user;
+                    facts.append((tab.shown == 1) ? tr("1 release") : tr("%1 releases").arg(tab.shown));
+                    if (!one->fresh.isEmpty())
+                        facts.append(tr("%1 new").arg(one->fresh.size()));
+                    if (one->isLooking)
+                        facts.append(tr("Checking"));
+                    continue;
+                }
                 const QString found = (tab.shown == tab.total) ? ((tab.total == 1) ? tr("1 result") : tr("%1 results").arg(tab.total))
                     : tr("%1 of %2 results").arg(QString::number(tab.shown), QString::number(tab.total));
                 facts.append(tab.isBusy ? ((tab.total > 0) ? tr("Searching, %1 so far").arg(found) : tr("Searching")) : (tab.total == 0) ? tr("Nothing found") : found);
@@ -710,9 +725,9 @@ void WindowShell::update()
     // searches come right after the downloads
     if (m_search)
     {
-        const auto place = std::ranges::find_if(rows, [](const Sidebar::Row &row) { return row.id == u"heading/category"; });
+        const auto place = std::ranges::find_if(rows, [](const Sidebar::Row &row) { return row.isHeading && (row.id != u"heading/status") && (row.id != u"heading/library"); });
         qsizetype at = std::distance(rows.begin(), place);
-        for (const Sidebar::Row &row : searchRows())
+        for (const Sidebar::Row &row : asConst(followedRows() + searchRows()))
             rows.insert(at++, row);
     }
     if (m_feeds || m_log)
@@ -769,6 +784,7 @@ QList<Sidebar::Row> WindowShell::filterRows()
     {
         const bool isStatus = (section.key == u"status");
         const bool isTracker = section.key.startsWith(u"tracker");
+        const bool isLibrary = (section.key == u"library");
         const QAbstractItemModel *model = section.view->model();
         const QModelIndex current = section.view->currentIndex();
         QList<Sidebar::Row> own;
@@ -788,9 +804,12 @@ QList<Sidebar::Row> WindowShell::filterRows()
                 const bool isEmpty = (count == u"0");
                 if (isStatus && !isChosen && (i != 0) && !(m_statuses.contains(i) ? !(hidesEmpty && isEmpty) : (needsAttention(i) && !isEmpty)))
                     continue;
-                // "Uncategorized", "Untagged" and the trackers' complaints
-                const bool isSpecial = !isStatus && !parent.isValid() && (i < (isTracker ? 5 : 2)) && (!isTracker || !name.contains(u'.'));
-                if (isSpecial && isEmpty && !isChosen)
+                // "Uncategorized" and the trackers' complaints
+                const bool isSpecial = !isStatus && !isLibrary && !parent.isValid() && (i < (isTracker ? 5 : 2)) && (!isTracker || !name.contains(u'.'));
+                if ((isSpecial || isLibrary) && isEmpty && !isChosen)
+                    continue;
+                // without categories of your own there's nothing to tell apart
+                if ((section.key == u"category") && isSpecial && !isChosen && (model->rowCount() <= 2))
                     continue;
 
                 Sidebar::Row row {.id = id, .name = ((isStatus && (i == 0)) ? tr("All Downloads") : name), .detail = (isEmpty ? QString() : count), .depth = depth, .isChosen = isChosen};
@@ -799,10 +818,10 @@ QList<Sidebar::Row> WindowShell::filterRows()
                     row.symbol = statusSigns().value(i).symbol;
                     row.tint = statusSigns().value(i).tint;
                 }
+                else if (isLibrary)
+                    row.symbol = TorrentKinds::symbolOf(static_cast<TorrentKinds::Kind>(i - 1));
                 else if (section.key == u"category")
                     row.symbol = isSpecial ? u"questionmark.folder"_s : u"folder"_s;
-                else if (section.key == u"tag")
-                    row.symbol = isSpecial ? u"tag.slash"_s : u"tag"_s;
                 else if (isSpecial)
                     row.symbol = (i == 1) ? u"icloud.slash"_s : u"exclamationmark.icloud"_s;
                 else
@@ -830,6 +849,30 @@ QList<Sidebar::Row> WindowShell::filterRows()
     return rows;
 }
 
+// Groups and uploaders, with how much of theirs is new
+QList<Sidebar::Row> WindowShell::followedRows() const
+{
+    const auto *following = Following::instance();
+    if (!following || following->pages().isEmpty())
+        return {};
+    const QString current = (page() == Page::Search) ? m_search->currentTab() : u"-"_s;
+    const bool isShut = isFolded(u"follow"_s);
+    QList<Sidebar::Row> rows;
+    rows.append({.id = u"heading/follow"_s, .name = tr("Following"), .isHeading = true, .isFolded = isShut});
+    for (const Following::Page &one : following->pages())
+    {
+        const qsizetype fresh = one.fresh.size();
+        if (isShut && (one.id != current))
+            continue;
+        QString tip = one.isPerson() ? tr("%1 on %2").arg(one.user, SearchPluginManager::instance()->pluginFullName(one.site)) : tr("Everything from %1").arg(one.user);
+        if (fresh > 0)
+            tip += u'\n' + ((fresh == 1) ? tr("1 new release") : tr("%1 new releases").arg(fresh));
+        rows.append({.id = (u"follow/"_s + one.id), .name = one.user, .detail = ((fresh > 0) ? QString::number(fresh) : QString())
+            , .symbol = (one.isPerson() ? u"person.crop.circle"_s : u"person.2"_s), .tip = tip, .isChosen = (one.id == current), .isBusy = one.isLooking});
+    }
+    return rows;
+}
+
 QList<Sidebar::Row> WindowShell::searchRows() const
 {
     const QString current = (page() == Page::Search) ? m_search->currentTab() : u"-"_s;
@@ -840,7 +883,7 @@ QList<Sidebar::Row> WindowShell::searchRows() const
     // the newest first
     for (auto tab = tabs.crbegin(); tab != tabs.crend(); ++tab)
     {
-        if (isFolded(u"search"_s) && (tab->id != current))
+        if (tab->isFollowed || (isFolded(u"search"_s) && (tab->id != current)))
             continue;
         rows.append({.id = (u"search/"_s + tab->id), .name = tab->pattern, .detail = ((tab->shown > 0) ? QString::number(tab->shown) : QString())
             , .symbol = (tab->isPerson ? u"person.crop.circle"_s : u"text.magnifyingglass"_s), .tip = (tab->tip.isEmpty() ? tab->pattern : tab->tip), .isChosen = (tab->id == current), .isBusy = tab->isBusy, .canClose = true});
@@ -863,6 +906,13 @@ void WindowShell::activate(const QString &id, const Qt::KeyboardModifiers modifi
         const QString tab = id.sliced(7);
         show(m_search);
         m_search->showTab(tab);
+    }
+    else if (id.startsWith(u"follow/"))
+    {
+        if (!m_search)
+            return;
+        show(m_search);
+        m_search->showFollowed(id.sliced(7));
     }
     else if (id == u"page/feeds")
     {
@@ -910,6 +960,33 @@ void WindowShell::showMenu(const QString &id, const QPoint &globalPos)
         menu->setAttribute(Qt::WA_DeleteOnClose);
         menu->addAction(tr("New Search"), this, [this] { activate(u"search/"_s, {}); });
         menu->addAction(tr("Search Sites\u2026"), m_search, &SearchWidget::pluginsButtonClicked);
+        menu->popup(globalPos);
+        return;
+    }
+    if (id.startsWith(u"follow/") || (id == u"heading/follow"))
+    {
+        auto *following = Following::instance();
+        if (!following)
+            return;
+        auto *menu = new QMenu(m_parts.window);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        if (id == u"heading/follow")
+        {
+            menu->addAction(tr("Check All Now"), following, &Following::lookAll);
+            menu->popup(globalPos);
+            return;
+        }
+        const QString which = id.sliced(7);
+        const Following::Page *one = following->page(which);
+        if (!one)
+            return menu->deleteLater();
+        menu->addAction(tr("Open"), this, [this, id] { activate(id, {}); });
+        QAction *look = menu->addAction(tr("Check Now"), following, [following, which] { following->look(which, true); });
+        look->setEnabled(!one->isLooking);
+        if (one->address.startsWith(u"http"))
+            menu->addAction(tr("Open %1's Page").arg(QString(one->user).replace(u'&', u"&&"_s)), this, [address = one->address] { QDesktopServices::openUrl(QUrl(address)); });
+        menu->addSeparator();
+        menu->addAction(tr("Stop Following"), following, [following, which] { following->stop(which); }, Qt::QueuedConnection);
         menu->popup(globalPos);
         return;
     }

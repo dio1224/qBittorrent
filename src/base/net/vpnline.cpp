@@ -51,7 +51,7 @@ namespace
     const std::chrono::seconds ASK_AFTER_SILENCE = 4s;
     const int GIVE_UP = 5;                  // answers that didn't come
 
-    // The test copy has a VPN when a file says so: "lo0 127.0.0.1 48123"
+    // The test copy has a VPN when a file says so: "lo0 127.0.0.1 48123". Or it takes the real one, with a port of its own beside the app that's in use: "real 48123"
     bool isTest()
     {
         return qEnvironmentVariableIsSet("SHAREWRIGHT_TEST_DIR");
@@ -130,7 +130,7 @@ Net::VpnLine::Line Net::VpnLine::found()
     if (isTest())
     {
         const QStringList parts = testLine();
-        if (parts.value(0) != u"real" && (parts.size() < 2))
+        if (parts.isEmpty() || ((parts[0] != u"real") && (parts.size() < 2)))
             return {};
         if (parts[0] != u"real")
             return {.device = parts[0].trimmed(), .address = parts[1].trimmed(), .isProton = true, .port = ((parts.size() > 2) ? parts[2].toInt() : 0)};
@@ -189,7 +189,7 @@ void Net::VpnLine::look()
 
 void Net::VpnLine::ask()
 {
-    if (!m_line.isThere() || (isTest() && (testLine().value(0) != u"real")))
+    if (!m_line.isThere() || (isTest() && ((testLine().value(0) != u"real") || (testLine().size() > 1))))
         return;
 
     if (!m_socket || (m_socket->localAddress() != QHostAddress(m_line.address)))

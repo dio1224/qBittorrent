@@ -113,6 +113,7 @@ private:
     void updateToolbar();
     void updateTitle();
     QList<Sidebar::Row> filterRows();
+    QList<Sidebar::Row> followedRows() const;
     QList<Sidebar::Row> searchRows() const;
     void activate(const QString &id, Qt::KeyboardModifiers modifiers);
     void showMenu(const QString &id, const QPoint &globalPos);

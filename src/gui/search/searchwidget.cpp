@@ -85,6 +85,7 @@
 #include "gui/properties/phoneabout.h"
 #include "gui/uithememanager.h"
 #include "dioextrasmenu.h"
+#include "following.h"
 #include "lookfor.h"
 #include "gui/shell/controls.h"
 #include "gui/shell/motion.h"
@@ -460,6 +461,23 @@ SearchWidget::SearchWidget(IGUIApplication *app, QWidget *parent)
     sitesButton->setToolTip(tr("Switch sites on and off, add new ones"));
     connect(sitesButton, &QAbstractButton::clicked, this, &SearchWidget::pluginsButtonClicked);
 
+    // Groups and uploaders who are followed
+    auto *following = new Following(this);
+    connect(following, &Following::changed, this, [this]
+    {
+        for (const QString &id : m_tabWidgets.keys())
+        {
+            if (Following::isOne(id) && !Following::instance()->page(id))
+                closeTab(id);
+        }
+        emit tabsChanged();
+    });
+    connect(following, &Following::arrived, this, [this](const QString &id)
+    {
+        if (SearchJobWidget *tab = m_tabWidgets.value(id))
+            tab->takeFollowed(Following::instance()->results(id), Following::instance()->page(id)->fresh);
+    });
+
     // Filters for the next search. Each results tab gets its own copy when its search
     // starts, so editing these never changes a search that's already running or done.
     m_filterBuilder = new SearchFilterBuilder(this);
@@ -753,6 +771,10 @@ int SearchWidget::addTab(const QString &tabID, SearchJobWidget *searchJobWdget)
     connect(searchJobWdget, &SearchJobWidget::refreshRequested, this, [this, searchJobWdget]() { refreshTab(searchJobWdget); });
     connect(searchJobWdget, &SearchJobWidget::filtersChanged, this, [searchJobWdget]() { storeTabFilters(searchJobWdget); });
     connect(searchJobWdget, &SearchJobWidget::moreRequested, this, &SearchWidget::showMore);
+    connect(searchJobWdget, &SearchJobWidget::followRequested, this, [searchJobWdget](const MoreFrom &more)
+    {
+        Following::instance()->follow(more, {}, searchJobWdget->searchResults());
+    });
     connect(searchJobWdget, &SearchJobWidget::lookRequested, this, &SearchWidget::lookFor);
     connect(searchJobWdget, &SearchJobWidget::panelShown, this, &SearchWidget::currentViewsChanged);
     connect(searchJobWdget, &SearchJobWidget::resultsCountUpdated, this, &SearchWidget::tabsChanged);
@@ -825,6 +847,8 @@ void SearchWidget::saveSession()
     for (int tabIndex = 0; tabIndex < m_ui->tabWidget->count(); ++tabIndex)
     {
         auto *searchJobWidget = static_cast<SearchJobWidget *>(m_ui->tabWidget->widget(tabIndex));
+        if (searchJobWidget->isFollowed())
+            continue;
         sessionData.tabs.emplaceBack(TabData {searchJobWidget->id(), searchJobWidget->searchPattern()});
         if (currentIndex == tabIndex)
             sessionData.currentTabID = searchJobWidget->id();
@@ -924,6 +948,7 @@ void SearchWidget::currentTabChanged(const int index)
 
     if (!m_currentSearchTab)
         m_isNewQueryString = true;
+    leftTab();
 
     if (!m_isNewQueryString)
         m_ui->lineEditSearchPattern->setText(m_currentSearchTab->searchPattern());
@@ -942,7 +967,7 @@ QList<SearchWidget::Tab> SearchWidget::tabs() const
     {
         const auto *tab = static_cast<SearchJobWidget *>(m_ui->tabWidget->widget(i));
         list.append({.id = tab->id(), .pattern = (tab->person().isEmpty() ? tab->searchPattern() : tab->person()), .shown = tab->visibleResultsCount(), .total = tab->totalResultsCount()
-            , .isBusy = (tab->status() == SearchJobWidget::Status::Ongoing), .isPerson = !tab->person().isEmpty(), .tip = tab->searchTip()});
+            , .isBusy = (tab->status() == SearchJobWidget::Status::Ongoing), .isPerson = !tab->person().isEmpty(), .isFollowed = tab->isFollowed(), .tip = tab->searchTip()});
     }
     return list;
 }
@@ -1086,8 +1111,11 @@ void SearchWidget::showTabMenu(const int index)
 {
     QMenu *menu = new QMenu(this);
 
-    if (auto *searchJobWidget = static_cast<SearchJobWidget *>(m_ui->tabWidget->widget(index));
-            searchJobWidget->status() != SearchJobWidget::Status::Ongoing)
+    if (auto *searchJobWidget = static_cast<SearchJobWidget *>(m_ui->tabWidget->widget(index)); searchJobWidget->isFollowed())
+    {
+        menu->addAction(tr("Check Now"), this, [this, searchJobWidget] { refreshTab(searchJobWidget); });
+    }
+    else if (searchJobWidget->status() != SearchJobWidget::Status::Ongoing)
     {
         menu->addAction(tr("Refresh tab"), this, [this, searchJobWidget] { refreshTab(searchJobWidget); });
     }
@@ -1243,15 +1271,23 @@ QJsonObject SearchWidget::answerPhone(const QJsonObject &request)
             if (category != u"all")
                 categories.append(QJsonArray {category, SearchPluginManager::categoryFullName(category)});
         }
+        QJsonArray follows;
+        for (const Following::Page &page : Following::instance()->pages())
+        {
+            follows.append(QJsonObject {{u"id"_s, page.id}, {u"name"_s, page.user}, {u"site"_s, (page.isPerson() ? plugins->pluginFullName(page.site) : QString())}
+                , {u"count"_s, page.count}, {u"fresh"_s, page.fresh.size()}, {u"busy"_s, page.isLooking}, {u"looked"_s, page.looked}});
+        }
         QJsonArray tabs;
         for (int i = m_ui->tabWidget->count() - 1; i >= 0; --i)
         {
             const auto *tab = static_cast<SearchJobWidget *>(m_ui->tabWidget->widget(i));
+            if (tab->isFollowed())
+                continue;
             tabs.append(QJsonObject {{u"id"_s, tab->id()}, {u"pattern"_s, tab->searchPattern()}
                 , {u"busy"_s, (tab->status() == SearchJobWidget::Status::Ongoing)}, {u"shown"_s, tab->visibleResultsCount()}});
         }
         return {
-            {u"ok"_s, true}, {u"sites"_s, sites}, {u"categories"_s, categories}, {u"tabs"_s, tabs},
+            {u"ok"_s, true}, {u"sites"_s, sites}, {u"categories"_s, categories}, {u"tabs"_s, tabs}, {u"follows"_s, follows},
             {u"presets"_s, SearchFilterBuilder::presets()}, {u"words"_s, SearchFilterBuilder::vocabulary()},
             {u"rows"_s, QJsonArray::fromStringList(m_filterBuilder->serializedRows())}, {u"all"_s, m_filterBuilder->matchAll()},
             {u"send"_s, m_filterBuilder->sendsWordsToSites()}
@@ -1287,6 +1323,12 @@ QJsonObject SearchWidget::answerPhone(const QJsonObject &request)
             if ((what == u"more") && (label == request[u"which"_s].toString()))
                 return {{u"ok"_s, true}, {u"id"_s, openMore(more)->id()}};
             labels.append(label);
+        }
+        for (const MoreFrom::Who &who : MoreFrom::people(parseRelease(torrent->name()).names, Pictures::instance()->uploadersOf(torrent->id())))
+        {
+            if ((what == u"more") && (who.label() == request[u"which"_s].toString()))
+                return {{u"ok"_s, true}, {u"said"_s, who.turn()}};
+            labels.append(who.label());
         }
         return (what == u"who") ? QJsonObject {{u"ok"_s, true}, {u"more"_s, labels}} : no(tr("That changed. Try again"));
     }
@@ -1330,7 +1372,31 @@ QJsonObject SearchWidget::answerPhone(const QJsonObject &request)
     }
 
     const QString tabID = request[u"id"_s].toString();
+    if (Following::isOne(tabID))
+    {
+        auto *following = Following::instance();
+        if ((what == u"stop") || (what == u"close"))
+        {
+            following->stop(tabID);
+            return {{u"ok"_s, true}};
+        }
+        if (what == u"again")
+        {
+            following->look(tabID, true);
+            return {{u"ok"_s, true}};
+        }
+        if (what == u"seen")
+        {
+            following->seen(tabID);
+            return {{u"ok"_s, true}};
+        }
+    }
     SearchJobWidget *tab = m_tabWidgets.value(tabID, m_lists.value(tabID));
+    if (!tab && Following::isOne(tabID))
+    {
+        tab = followedTab(tabID);
+        Following::instance()->lookIfOld(tabID);
+    }
     if (!tab)
         return {{u"ok"_s, false}, {u"gone"_s, true}, {u"why"_s, tr("That search was closed")}};
 
@@ -1390,6 +1456,11 @@ QJsonObject SearchWidget::answerPhone(const QJsonObject &request)
         {
             if (choice.first == request[u"which"_s].toString())
                 return {{u"ok"_s, true}, {u"id"_s, openMore(choice.second)->id()}};
+        }
+        for (const MoreFrom::Who &who : tab->peopleOf(request[u"row"_s].toInt(-1)))
+        {
+            if (who.label() == request[u"which"_s].toString())
+                return {{u"ok"_s, true}, {u"said"_s, who.turn()}};
         }
         return no(tr("The results changed. Try again"));
     }
@@ -1483,7 +1554,7 @@ void SearchWidget::tabStatusChanged(SearchJobWidget *tab)
 
         emit searchFinished(tab->status() == SearchJobWidget::Status::Error);
 
-        if (m_storeOpenedTabsResults)
+        if (m_storeOpenedTabsResults && !Following::isOne(tab->id()))
         {
             QMetaObject::invokeMethod(m_dataStorage, [this, tabID = tab->id(), searchResults = tab->searchResults()]
             {
@@ -1540,6 +1611,12 @@ void SearchWidget::refreshTab(SearchJobWidget *searchJobWidget)
         return;
     }
 
+    if (searchJobWidget->isFollowed())
+    {
+        Following::instance()->look(searchJobWidget->id(), true);
+        return;
+    }
+
     // Re-launch search, with this tab's own filters
     const QString pattern = searchJobWidget->searchPattern();
     const QStringList words = m_filterBuilder->sendsWordsToSites() ? searchJobWidget->filterWords() : QStringList();
@@ -1586,6 +1663,55 @@ void SearchWidget::showMore(const MoreFrom &more)
     m_ui->lineEditSearchPattern->setText(more.pattern());
     m_isNewQueryString = false;
     adjustSearchButton();
+}
+
+SearchJobWidget *SearchWidget::followedTab(const QString &id)
+{
+    if (SearchJobWidget *tab = m_tabWidgets.value(id))
+        return tab;
+    const auto *following = Following::instance();
+    const Following::Page *page = following->page(id);
+    if (!page)
+        return nullptr;
+    auto *tab = new SearchJobWidget(id, page->more().pattern(), {}, app(), this);
+    tab->setOnlyFrom(page->more());
+    tab->takeFollowed(following->results(id), page->fresh);
+    addTab(id, tab);
+    return tab;
+}
+
+void SearchWidget::showFollowed(const QString &id)
+{
+    SearchJobWidget *tab = followedTab(id);
+    if (!tab)
+        return;
+    m_isNewSearch = false;
+    m_ui->tabWidget->setCurrentWidget(tab);
+    selectActivePage();
+    m_ui->lineEditSearchPattern->setText(tab->searchPattern());
+    m_isNewQueryString = false;
+    adjustSearchButton();
+    emit currentViewsChanged();
+    emit tabsChanged();
+    Following::instance()->lookIfOld(id);
+}
+
+// What was new there has been seen
+void SearchWidget::leftTab()
+{
+    const QString tab = currentTab();
+    if (m_lastTab == tab)
+        return;
+    if (Following::isOne(m_lastTab))
+        Following::instance()->seen(m_lastTab);
+    m_lastTab = tab;
+}
+
+void SearchWidget::hideEvent(QHideEvent *event)
+{
+    QWidget::hideEvent(event);
+    if (!event->spontaneous() && Following::isOne(m_lastTab))
+        Following::instance()->seen(m_lastTab);
 }
 
 SearchJobWidget *SearchWidget::openLook(const LookFor &look)

@@ -1,0 +1,64 @@
+diff --git a/src/peer_connection.cpp b/src/peer_connection.cpp
+index 3505db0..2c5de40 100644
+--- a/src/peer_connection.cpp
++++ b/src/peer_connection.cpp
+@@ -4259,16 +4259,24 @@ namespace {
+ 			m_connecting = false;
+ 		}
+ 
+-		// a connection attempt using uTP just failed
+-		// mark this peer as not supporting uTP
+-		// we'll never try it again (unless we're trying holepunch)
+-		if (is_utp(m_socket)
++		// Dio: uTP had its turn, after TCP. The next try begins with TCP again
++		if (is_utp(m_socket) && m_peer_info && !m_holepunch_mode)
++			m_peer_info->supports_utp = false;
++
++		// TCP didn't get through: now it's uTP's turn
++		if (!is_utp(m_socket)
+ 			&& m_peer_info
+-			&& m_peer_info->supports_utp
++			&& !m_peer_info->supports_utp
++			&& !m_peer_info->confirmed_supports_utp
++			&& !m_peer_info->web_seed
++			&& is_outgoing()
++			&& t && !t->is_ssl_torrent()
++			&& m_settings.get_bool(settings_pack::enable_outgoing_utp)
++			&& (e != errors::self_connection)
+ 			&& !m_holepunch_mode)
+ 		{
+-			m_peer_info->supports_utp = false;
+-			// reconnect immediately using TCP
++			m_peer_info->supports_utp = true;
++			// reconnect immediately using uTP
+ 			fast_reconnect(true);
+ 			disconnect(e, operation_t::connect, normal);
+ 			if (t && m_peer_info)
+diff --git a/src/peer_list.cpp b/src/peer_list.cpp
+index 1582132..5ff21d1 100644
+--- a/src/peer_list.cpp
++++ b/src/peer_list.cpp
+@@ -1047,8 +1047,6 @@ namespace libtorrent::aux {
+ #endif
+ 		if (flags & pex_seed)
+ 			p->maybe_upload_only = true;
+-		if (flags & pex_utp)
+-			p->supports_utp = true;
+ 		if (flags & pex_holepunch)
+ 			p->supports_holepunch = true;
+ 		if (flags & pex_lt_v2)
+diff --git a/src/torrent_peer.cpp b/src/torrent_peer.cpp
+index 6dcd1be..392d814 100644
+--- a/src/torrent_peer.cpp
++++ b/src/torrent_peer.cpp
+@@ -154,7 +154,9 @@ namespace libtorrent::aux {
+ #endif
+ 		, on_parole(false)
+ 		, banned(false)
+-		, supports_utp(true) // assume peers support utp
++		// Dio: TCP comes first. uTP steps aside for everything else on the line, which is slow over a VPN, and each packet of it costs a
++		// call into the system: a fast line can't be filled that way. Who can't be reached by TCP is tried by uTP right after
++		, supports_utp(false)
+ 		, confirmed_supports_utp(false)
+ 		, supports_holepunch(false)
+ 		, web_seed(false)

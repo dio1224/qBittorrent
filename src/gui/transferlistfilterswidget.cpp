@@ -41,8 +41,8 @@
 #include "base/preferences.h"
 #include "base/utils/compare.h"
 #include "transferlistfilters/categoryfilterwidget.h"
+#include "transferlistfilters/kindfilterwidget.h"
 #include "transferlistfilters/statusfilterwidget.h"
-#include "transferlistfilters/tagfilterwidget.h"
 #include "transferlistfilters/trackersfilterwidget.h"
 #include "transferlistfilters/trackerstatusfilterwidget.h"
 #include "transferlistfilterswidgetitem.h"
@@ -76,6 +76,14 @@ TransferListFiltersWidget::TransferListFiltersWidget(QWidget *parent, TransferLi
     }
 
     {
+        // Dio: what the downloads are, sorted by itself
+        m_kindFilterWidget = new KindFilterWidget(this, transferList);
+        auto *item = new TransferListFiltersWidgetItem(tr("Library"), m_kindFilterWidget, this);
+        item->setChecked(true);
+        mainWidgetLayout->addWidget(item);
+    }
+
+    {
         auto *categoryFilterWidget = new CategoryFilterWidget(this);
         m_categoryFilterWidget = categoryFilterWidget;
         connect(categoryFilterWidget, &CategoryFilterWidget::actionDeleteTorrentsTriggered
@@ -96,30 +104,6 @@ TransferListFiltersWidget::TransferListFiltersWidget(QWidget *parent, TransferLi
             m_transferList->applyCategoryFilter(enabled ? categoryFilterWidget->currentCategory() : QString());
         });
         connect(item, &TransferListFiltersWidgetItem::toggled, pref, &Preferences::setCategoryFilterState);
-        mainWidgetLayout->addWidget(item);
-    }
-
-    {
-        auto *tagFilterWidget = new TagFilterWidget(this);
-        m_tagFilterWidget = tagFilterWidget;
-        connect(tagFilterWidget, &TagFilterWidget::actionDeleteTorrentsTriggered
-                , transferList, &TransferListWidget::deleteVisibleTorrents);
-        connect(tagFilterWidget, &TagFilterWidget::actionStopTorrentsTriggered
-                , transferList, &TransferListWidget::stopVisibleTorrents);
-        connect(tagFilterWidget, &TagFilterWidget::actionStartTorrentsTriggered
-                , transferList, &TransferListWidget::startVisibleTorrents);
-        connect(tagFilterWidget, &TagFilterWidget::actionForceStartTorrentsTriggered
-                , transferList, &TransferListWidget::forceStartVisibleTorrents);
-        connect(tagFilterWidget, &TagFilterWidget::tagChanged
-                , transferList, &TransferListWidget::applyTagFilter);
-
-        auto *item = new TransferListFiltersWidgetItem(tr("Tags"), tagFilterWidget, this);
-        item->setChecked(pref->getTagFilterState());
-        connect(item, &TransferListFiltersWidgetItem::toggled, this, [this, tagFilterWidget](const bool enabled)
-        {
-            m_transferList->applyTagFilter(enabled ? tagFilterWidget->currentTag() : std::nullopt);
-        });
-        connect(item, &TransferListFiltersWidgetItem::toggled, pref, &Preferences::setTagFilterState);
         mainWidgetLayout->addWidget(item);
     }
 
@@ -188,8 +172,8 @@ QList<TransferListFiltersWidget::Section> TransferListFiltersWidget::sections() 
 {
     QList<Section> list {
         {.key = u"status"_s, .title = tr("Downloads"), .view = m_statusFilterWidget},
-        {.key = u"category"_s, .title = tr("Categories"), .view = m_categoryFilterWidget},
-        {.key = u"tag"_s, .title = tr("Tags"), .view = m_tagFilterWidget}};
+        {.key = u"library"_s, .title = tr("Library"), .view = m_kindFilterWidget},
+        {.key = u"category"_s, .title = tr("Categories"), .view = m_categoryFilterWidget}};
     if (m_trackerStatusFilterWidget)
         list.append({.key = u"trackerstatus"_s, .title = tr("Tracker Status"), .view = m_trackerStatusFilterWidget});
     list.append({.key = u"tracker"_s, .title = tr("Trackers"), .view = m_trackersFilterWidget});

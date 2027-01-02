@@ -36,7 +36,6 @@
 #include "base/utils/string.h"
 #include "flowlayout.h"
 #include "fspathedit.h"
-#include "torrenttagsdialog.h"
 #include "ui_addtorrentparamswidget.h"
 
 #ifdef Q_OS_MACOS
@@ -109,18 +108,6 @@ AddTorrentParamsWidget::AddTorrentParamsWidget(BitTorrent::AddTorrentParams addT
     m_ui->addToQueueTopComboBox->addItem(tr("Default"));
     m_ui->addToQueueTopComboBox->addItem(tr("Yes"), true);
     m_ui->addToQueueTopComboBox->addItem(tr("No"), false);
-
-    connect(m_ui->tagsEditButton, &QAbstractButton::clicked, this, [this]
-    {
-        auto *dlg = new TorrentTagsDialog(m_addTorrentParams.tags, this);
-        dlg->setAttribute(Qt::WA_DeleteOnClose);
-        connect(dlg, &TorrentTagsDialog::accepted, this, [this, dlg]
-        {
-            m_addTorrentParams.tags = dlg->tags();
-            m_ui->tagsLineEdit->setText(Utils::String::joinIntoString(m_addTorrentParams.tags, u", "_s));
-        });
-        dlg->open();
-    });
 
     auto *miscParamsLayout = new FlowLayout(m_ui->miscParamsWidget);
     miscParamsLayout->setContentsMargins(0, 0, 0, 0);
@@ -245,8 +232,6 @@ void AddTorrentParamsWidget::populate()
         else
             m_addTorrentParams.stopCondition = data.value<BitTorrent::Torrent::StopCondition>();
     });
-
-    m_ui->tagsLineEdit->setText(Utils::String::joinIntoString(m_addTorrentParams.tags, u", "_s));
 
     m_ui->startTorrentComboBox->disconnect(this);
     m_ui->startTorrentComboBox->setCurrentIndex(m_addTorrentParams.addStopped

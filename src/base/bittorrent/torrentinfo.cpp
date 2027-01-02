@@ -36,6 +36,7 @@
 #include <QByteArrayView>
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QSet>
 #include <QString>
 #include <QUrl>
 
@@ -278,7 +279,13 @@ int TorrentInfo::countBlankPieces() const
     for (int i = 0; i < count; ++i)
     {
         const QByteArrayView hash {m_nativeInfo->hash_for_piece_ptr(lt::piece_index_t {i}), SHA1Hash::length()};
-        if (hash == QByteArrayView((i == (count - 1)) ? lastPiece : fullPiece))
+        if (hash != QByteArrayView((i == (count - 1)) ? lastPiece : fullPiece))
+            continue;
+        // what's packed up to be seen or heard has no blank stretches. Discs of an operating system, games and programs do
+        static const QSet<QString> kinds {u".mkv"_s, u".mp4"_s, u".m4v"_s, u".mov"_s, u".avi"_s, u".wmv"_s, u".webm"_s, u".ts"_s, u".m2ts"_s, u".mpg"_s, u".mpeg"_s, u".vob"_s
+            , u".flac"_s, u".mp3"_s, u".m4a"_s, u".m4b"_s, u".opus"_s, u".ogg"_s};
+        const QList<int> files = fileIndicesForPiece(i);
+        if (!files.isEmpty() && std::ranges::all_of(files, [this](const int file) { return kinds.contains(filePath(file).extension().toLower()); }))
             ++blank;
     }
     return blank;

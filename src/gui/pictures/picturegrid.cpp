@@ -44,6 +44,7 @@
 
 #include "base/global.h"
 #include "base/utils/compare.h"
+#include "gui/shell/shellstyle.h"
 #include "pictures.h"
 #include "tilepictures.h"
 
@@ -1106,7 +1107,7 @@ void PictureGrid::paintTile(QPainter *painter, const int row, const QRect &rect)
     small.setPointSizeF(std::clamp((font().pointSizeF() - 3), 8.5, 10.5));
     small.setWeight(QFont::DemiBold);
     const QFontMetrics metrics {small};
-    const auto plate = [&](const QString &text, const bool isRight, const bool isTop)
+    const auto plate = [&](const QString &text, const bool isRight, const bool isTop, const bool isFlag = false)
     {
         const int width = metrics.horizontalAdvance(text) + 10;
         if (width > (box.width() - 10))
@@ -1114,7 +1115,7 @@ void PictureGrid::paintTile(QPainter *painter, const int row, const QRect &rect)
         const int bar = ((tile.progress >= 0) && (tile.progress < 1)) ? 7 : 0;
         const QRect at {(isRight ? (box.right() - width - 4) : (box.left() + 5)), (isTop ? (box.top() + 5) : (box.bottom() - metrics.height() - 6 - bar)), width, (metrics.height() + 2)};
         painter->setPen(Qt::NoPen);
-        painter->setBrush(QColor(16, 16, 16, 175));
+        painter->setBrush(isFlag ? Shell::accentFill(palette()) : QColor(16, 16, 16, 175));
         painter->drawRoundedRect(at, 4, 4);
         painter->setPen(QColor(246, 246, 246));
         painter->setFont(small);
@@ -1124,6 +1125,8 @@ void PictureGrid::paintTile(QPainter *painter, const int row, const QRect &rect)
         plate(u"%1/%2"_s.arg(QString::number(shown + 1), QString::number(count)), true, false);
     if (!tile.badge.isEmpty() && (box.width() >= 80))
         plate(tile.badge, false, true);
+    if (!tile.flag.isEmpty() && (box.width() >= 56))
+        plate(tile.flag, true, true, true);
     if (m_isStrip)
         return;
 

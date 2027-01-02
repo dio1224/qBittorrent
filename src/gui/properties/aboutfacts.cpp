@@ -441,7 +441,6 @@ const QList<Kind> &AboutFacts::kinds()
         {u"active"_s, tr("Time Active"), Group::Download, false},
         {u"downlimit"_s, tr("Download Limit"), Group::Download, false},
         {u"category"_s, tr("Category"), Group::Download, false},
-        {u"tags"_s, tr("Tags"), Group::Download, false},
         // giving it to others
         {u"peers"_s, tr("Peers"), Group::Sharing, false},
         {u"connections"_s, tr("Connections"), Group::Sharing, false},
@@ -864,13 +863,6 @@ QList<Fact> AboutFacts::factsOf(const BitTorrent::Torrent *torrent, const QJsonO
         : Utils::Misc::durationInWords(torrent->activeTime())));
     add(u"downlimit"_s, tr("Download Limit"), ((torrent->downloadLimit() <= 0) ? tr("None") : friendlyUnit(torrent->downloadLimit(), true)));
     add(u"category"_s, tr("Category"), torrent->category());
-    if (isShown(u"tags"_s))
-    {
-        QStringList tags;
-        for (const Tag &tag : asConst(torrent->tags()))
-            tags.append(tag.toString());
-        add(u"tags"_s, tr("Tags"), tags.join(u", "_s));
-    }
 
     // ---- giving it to others
     const auto ratioText = [](const qreal ratio) { return (ratio >= BitTorrent::Torrent::MAX_RATIO) ? C_INFINITY : Utils::String::fromDouble(ratio, 2); };

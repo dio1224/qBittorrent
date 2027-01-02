@@ -692,6 +692,8 @@ SessionImpl::SessionImpl(QObject *parent)
             processTorrentShareLimits(torrent);
     });
 
+    tuneOnce();
+
     // Dio: known before anything is sent
     auto *vpn = new Net::VpnLine(this);
     connect(vpn, &Net::VpnLine::changed, this, [this](const bool isOther)
@@ -709,6 +711,11 @@ SessionImpl::SessionImpl(QObject *parent)
             });
         }
     });
+
+    auto *dhtTimer = new QTimer(this);
+    dhtTimer->setInterval(10min);
+    connect(dhtTimer, &QTimer::timeout, this, &SessionImpl::saveDHT);
+    dhtTimer->start();
 
     initializeNativeSession();
     configureComponents();
@@ -817,6 +824,7 @@ SessionImpl::~SessionImpl()
     m_asyncWorker->clear();
     m_asyncWorker->waitForDone();
 
+    saveDHT();
     auto *nativeSessionProxy = new lt::session_proxy(m_nativeSession->abort());
     delete m_nativeSession;
 
@@ -1827,6 +1835,39 @@ void SessionImpl::endStartup(ResumeSessionContext *context)
     });
 }
 
+Path SessionImpl::dhtFile()
+{
+    return specialFolderLocation(SpecialFolder::Data) / Path(u"dht_state.dat"_s);
+}
+
+void SessionImpl::saveDHT() const
+{
+    if (!isDHTEnabled() || (m_status.dhtNodes < 20))
+        return;
+    const std::vector<char> data = lt::write_session_params_buf(m_nativeSession->session_state(lt::session::save_dht_state), lt::session::save_dht_state);
+    Utils::IO::saveToFile(dhtFile(), QByteArray(data.data(), static_cast<qsizetype>(data.size())));
+}
+
+// Dio: the usual numbers are for small routers and slow lines. These are for a gigabit, a VPN and a large Mac. Only once, so what's changed in the settings stays
+void SessionImpl::tuneOnce()
+{
+    SettingValue<int> tuned {BITTORRENT_SESSION_KEY(u"TunedFor"_s)};
+    if (tuned.get(0) >= 1)
+        return;
+    tuned = 1;
+    m_maxConnections = 3000;
+    m_maxConnectionsPerTorrent = 400;
+    m_connectionSpeed = 200;
+    m_maxUploads = 200;
+    m_maxUploadsPerTorrent = 40;
+    m_chokingAlgorithm = ChokingAlgorithm::RateBased;       // as many at a time as the line can take
+    m_announceToAllTrackers = true;
+    m_requestQueueSize = 1500;
+    m_hashingThreads = 6;
+    m_sendBufferWatermark = 2000;
+    m_socketBacklogSize = 200;
+}
+
 void SessionImpl::initializeNativeSession()
 {
     lt::settings_pack pack = loadLTSettings();
@@ -1878,6 +1919,17 @@ void SessionImpl::initializeNativeSession()
         break;
     }
 #endif
+
+    // Dio: who was there the last time, so people are found at once after a restart and not only in a minute
+    if (const auto readResult = Utils::IO::readFile(dhtFile(), (4 * 1024 * 1024)))
+    {
+        const QByteArray &data = readResult.value();
+        try
+        {
+            sessionParams.dht_state = lt::read_session_params(lt::span<const char>(data.constData(), data.size()), lt::session::save_dht_state).dht_state;
+        }
+        catch (const std::exception &) {}       // it's only a head start
+    }
 
 #if LIBTORRENT_VERSION_NUM < 20100
     m_nativeSession = new lt::session(sessionParams, lt::session::paused);
@@ -2321,6 +2373,7 @@ lt::settings_pack SessionImpl::loadLTSettings() const
         break;
     }
 
+    connectSooner(settingsPack);
     if (m_isKeepingSources)
         hurry(settingsPack);
 
@@ -2336,7 +2389,7 @@ void SessionImpl::applyNetworkInterfacesSettings(lt::settings_pack &settingsPack
     const auto *vpn = Net::VpnLine::instance();
     const int port = (vpn->line().port > 0) ? vpn->line().port : this->port();
     if (port > 0)  // user has specified port number
-        settingsPack.set_int(lt::settings_pack::max_retry_port_bind, 0);
+        settingsPack.set_int(lt::settings_pack::max_retry_port_bind, (vpn->isWanted() ? 8 : 0));     // Dio: another one is better than none: without any, no tracker is asked
 
     QStringList endpoints;
     QStringList outgoingInterfaces;
@@ -3588,7 +3641,8 @@ void SessionImpl::keepSources()
     }
     else
     {
-        const lt::settings_pack usual = lt::default_settings();
+        lt::settings_pack usual = lt::default_settings();
+        connectSooner(usual);
         settings = loadLTSettings();
         for (const int name : {static_cast<int>(lt::settings_pack::torrent_connect_boost), static_cast<int>(lt::settings_pack::min_reconnect_time)
             , static_cast<int>(lt::settings_pack::peer_connect_timeout), static_cast<int>(lt::settings_pack::handshake_timeout)
@@ -3600,6 +3654,18 @@ void SessionImpl::keepSources()
             settings.set_bool(name, usual.get_bool(name));
     }
     m_nativeSession->apply_settings(settings);
+}
+
+// Who doesn't answer isn't waited for as long as usual: a place is kept for him all that time, and there are always more to try
+void SessionImpl::connectSooner(lt::settings_pack &settings) const
+{
+    settings.set_int(lt::settings_pack::torrent_connect_boost, 80);
+    settings.set_int(lt::settings_pack::min_reconnect_time, 30);
+    settings.set_int(lt::settings_pack::peer_connect_timeout, 6);
+    settings.set_int(lt::settings_pack::handshake_timeout, 8);
+    settings.set_int(lt::settings_pack::utp_connect_timeout, 1800);
+    settings.set_int(lt::settings_pack::utp_syn_resends, 1);
+    settings.set_bool(lt::settings_pack::smooth_connects, false);
 }
 
 // Somebody is waiting for a picture, so finding the ones who have it can't take a minute

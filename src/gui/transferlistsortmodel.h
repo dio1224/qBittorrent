@@ -56,6 +56,7 @@ public:
     void disableTagFilter();
     void setTrackerFilter(const std::optional<QString> &trackerHost);
     void setAnnounceStatusFilter(const std::optional<BitTorrent::TorrentAnnounceStatus> &announceStatus);
+    void setKindFilter(int kind);       // Dio: see torrentkinds.h. -1: all
 
 private:
     int compare(const QModelIndex &left, const QModelIndex &right) const;
@@ -65,6 +66,7 @@ private:
     bool matchFilter(int sourceRow, const QModelIndex &sourceParent) const;
 
     TorrentFilter m_filter;
+    int m_kind = -1;
     CachedSettingValue<int> m_subSortColumn;
     CachedSettingValue<int> m_subSortOrder;
     int m_lastSortColumn = -1;

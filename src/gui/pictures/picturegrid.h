@@ -55,6 +55,7 @@ public:
         QString detail;
         QString more;               // a second line of it
         QString badge;              // on the picture
+        QString flag;               // the same in the accent color: "New"
         QIcon mark;                 // in front of the detail
         PictureRow::Kind kind = PictureRow::Kind::Other;
         double progress = -1;       // 0 to 1; at 1 there is no bar

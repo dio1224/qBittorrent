@@ -73,6 +73,7 @@ class Sample;
 class SearchHandler;
 class SearchSortModel;
 class EmptyState;
+class FollowBar;
 class Pill;
 class Popover;
 class Shelf;
@@ -133,11 +134,15 @@ public:
     // Only what's from this group or person, about this. Before runSearches()
     void setOnlyFrom(const MoreFrom &more);
     MoreFrom onlyFrom() const;
+    // The list of somebody who's followed, see following.h. The names are of what's new
+    void takeFollowed(const QList<SearchResult> &results, const QStringList &fresh);
+    bool isFollowed() const;
     // The search is for somebody: their films and shows stand above the results
     void setPerson(const QString &name);
     QString person() const;
     // What else there is from the ones who made a result, by its row in the list as it came
     QList<std::pair<QString, MoreFrom>> moreOf(int row) const;
+    QList<MoreFrom::Who> peopleOf(int row) const;       // and who of them can be followed
     // The synonym list or duplicate merging changed
     void applySearchOptions();
 
@@ -175,6 +180,7 @@ signals:
     void refreshRequested();
     void filtersChanged();
     void moreRequested(const MoreFrom &more);
+    void followRequested(const MoreFrom &more);
     void lookRequested(const LookFor &look);
     void selectionChanged();
     void panelShown(bool isShown);
@@ -344,6 +350,9 @@ private:
     QHash<QString, int> m_filmRows;     // by title, one that says from which year it is. -1: there are films from several years
     QHash<QString, QString> m_titles;           // normalized -> as it's written in this tab
     MoreFrom m_onlyFrom;
+    FollowBar *m_followBar = nullptr;
+    bool m_isFollowed = false;
+    QSet<QString> m_fresh;                      // by RowInfo::normName
     Shelf *m_shelf = nullptr;
     QHash<QString, QStringList> m_sitesOf;      // query -> plugins
     QString m_uploaderWanted;                   // the page that is read to find out who it is

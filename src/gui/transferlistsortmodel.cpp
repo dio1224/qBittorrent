@@ -35,6 +35,7 @@
 
 #include "base/bittorrent/infohash.h"
 #include "base/bittorrent/torrent.h"
+#include "transferlistfilters/torrentkinds.h"
 #include "transferlistmodel.h"
 
 namespace
@@ -208,6 +209,13 @@ void TransferListSortModel::setAnnounceStatusFilter(const std::optional<BitTorre
 #endif
 }
 
+void TransferListSortModel::setKindFilter(const int kind)
+{
+    beginFilterChange();
+    m_kind = kind;
+    endFilterChange(Direction::Rows);
+}
+
 int TransferListSortModel::compare(const QModelIndex &left, const QModelIndex &right) const
 {
     const int compareColumn = left.column();
@@ -326,5 +334,5 @@ bool TransferListSortModel::matchFilter(const int sourceRow, const QModelIndex &
     const BitTorrent::Torrent *torrent = model->torrentHandle(model->index(sourceRow, 0, sourceParent));
     if (!torrent) return false;
 
-    return m_filter.match(torrent);
+    return m_filter.match(torrent) && ((m_kind < 0) || (TorrentKinds::instance()->of(torrent) == m_kind));
 }

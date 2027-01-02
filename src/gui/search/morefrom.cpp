@@ -28,15 +28,19 @@
 
 #include "morefrom.h"
 
+#include <algorithm>
+
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QJsonObject>
 #include <QMenu>
+#include <QMetaObject>
 #include <QRegularExpression>
 #include <QUrl>
 
 #include "base/global.h"
 #include "base/search/searchpluginmanager.h"
+#include "following.h"
 
 namespace
 {
@@ -168,6 +172,46 @@ QList<std::pair<QString, MoreFrom>> MoreFrom::choices(const ReleaseInfo::Names &
     return list;
 }
 
+QList<MoreFrom::Who> MoreFrom::people(const ReleaseInfo::Names &names, const QList<Uploader> &uploaders)
+{
+    QList<Who> list;
+    if (!Following::instance())
+        return list;
+    for (const auto &[label, more] : choices(names, uploaders))
+    {
+        if (!Following::isPossible(more))
+            continue;
+        const auto who = std::ranges::find_if(uploaders, [&more = more](const Uploader &uploader) { return (uploader.name == more.user) && (uploader.site == more.site); });
+        list.append({.more = more
+            , .name = (more.site.isEmpty() ? shortened(more.user) : tr("%1 on %2").arg(shortened(more.user), SearchPluginManager::instance()->pluginFullName(more.site)))
+            , .page = ((!more.site.isEmpty() && (who != uploaders.cend())) ? who->page : QString())});
+    }
+    return list;
+}
+
+bool MoreFrom::Who::isFollowed() const
+{
+    return !Following::instance()->idOf(more).isEmpty();
+}
+
+QString MoreFrom::Who::label() const
+{
+    return (isFollowed() ? tr("Stop Following %1") : tr("Follow %1")).arg(name);
+}
+
+QString MoreFrom::Who::turn() const
+{
+    auto *following = Following::instance();
+    if (const QString id = following->idOf(more); !id.isEmpty())
+    {
+        // its list, which this may have been chosen in, goes away with it
+        QMetaObject::invokeMethod(following, [following, id] { following->stop(id); }, Qt::QueuedConnection);
+        return tr("You don't follow %1 any more").arg(name);
+    }
+    following->follow(more, page);
+    return tr("You follow %1 now").arg(name);
+}
+
 void MoreFrom::fillMenu(QMenu *menu, const ReleaseInfo::Names &names, const QList<Uploader> &uploaders, const std::function<void (const MoreFrom &)> &open)
 {
     QString last;
@@ -178,6 +222,13 @@ void MoreFrom::fillMenu(QMenu *menu, const ReleaseInfo::Names &names, const QLis
             menu->addSeparator();
         last = who;
         menu->addAction(forMenu(label), menu, [open, more = more] { open(more); });
+    }
+    // what comes out later, in the sidebar under Following
+    if (const QList<Who> whole = menu->isEmpty() ? QList<Who>() : people(names, uploaders); !whole.isEmpty())
+    {
+        menu->addSeparator();
+        for (const Who &who : whole)
+            menu->addAction(forMenu(who.label()), menu, [who] { who.turn(); });
     }
     bool isFirst = !menu->isEmpty();
     for (const Uploader &uploader : uploaders)

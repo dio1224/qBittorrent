@@ -917,6 +917,7 @@ QStringList Sample::readOptions(const int file, const Still *still, const bool i
 void Sample::probe()
 {
     m_process = new QProcess(this);
+    m_process->setUnixProcessParameters(QProcess::UnixProcessFlag::CloseFileDescriptors);
     m_processOutput.clear();
     connect(m_process, &QProcess::readyReadStandardOutput, this, [this] { m_processOutput += m_process->readAllStandardOutput(); });
     connect(m_process, &QProcess::finished, this, [this]
@@ -1198,6 +1199,7 @@ void Sample::startClipProcess(const bool asItIs)
 
     m_quiet.start();
     m_process = new QProcess(this);
+    m_process->setUnixProcessParameters(QProcess::UnixProcessFlag::CloseFileDescriptors);
     m_process->setProcessChannelMode(QProcess::MergedChannels);
     m_processOutput.clear();
     connect(m_process, &QProcess::readyRead, this, [this] { m_processOutput = QByteArray(m_processOutput + m_process->readAll()).right(4000); });
@@ -1448,6 +1450,7 @@ void Sample::probeTake(const int number, const QByteArray &data)
     const bool isFilm = !data.isEmpty();
 
     auto *process = new QProcess(this);
+    process->setUnixProcessParameters(QProcess::UnixProcessFlag::CloseFileDescriptors);
     m_takes[number].probe = process;
     m_stillProcesses.append(process);
     ++running();
@@ -1588,6 +1591,7 @@ void Sample::takeStill(const int number, const Still &still, const QByteArray &d
 
     m_quiet.start();
     auto *process = new QProcess(this);
+    process->setUnixProcessParameters(QProcess::UnixProcessFlag::CloseFileDescriptors);
     m_stillProcesses.append(process);
     ++running();
     ++take.running;
@@ -1659,8 +1663,11 @@ void Sample::unpackStills(const int number)
     auto folder = std::make_shared<QTemporaryDir>(Utils::Fs::tempPath().toString() + u"/sharewright-still-XXXXXX"_s);
     // reads it -> unpacks it -> a picture every few seconds, until there are enough
     auto *reader = new QProcess(this);
+    reader->setUnixProcessParameters(QProcess::UnixProcessFlag::CloseFileDescriptors);
     auto *tar = new QProcess(this);
+    tar->setUnixProcessParameters(QProcess::UnixProcessFlag::CloseFileDescriptors);
     auto *process = new QProcess(this);
+    process->setUnixProcessParameters(QProcess::UnixProcessFlag::CloseFileDescriptors);
     reader->setStandardOutputProcess(tar);
     tar->setStandardOutputProcess(process);
     m_stillProcesses << reader << tar << process;

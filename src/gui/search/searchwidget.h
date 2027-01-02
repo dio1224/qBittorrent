@@ -82,6 +82,7 @@ public:
         int total = 0;
         bool isBusy = false;
         bool isPerson = false;
+        bool isFollowed = false;            // it's the list of somebody who's followed, see following.h
         QString tip;
     };
     QList<Tab> tabs() const;
@@ -89,6 +90,7 @@ public:
     void showTab(const QString &id);        // none: for a new one
     void closeTab(const QString &id);
     void showTabMenu(const QString &id);
+    void showFollowed(const QString &id);
     // As if it had been typed on the page for a new search
     void search(const QString &pattern);
     QStringList recent() const;
@@ -105,6 +107,9 @@ signals:
     void searchFinished(bool failed);
     void currentViewsChanged();
     void tabsChanged();
+
+protected:
+    void hideEvent(QHideEvent *event) override;
 
 private:
     bool eventFilter(QObject *object, QEvent *event) override;
@@ -124,6 +129,8 @@ private:
     void refreshTab(SearchJobWidget *searchJobWidget);
     SearchJobWidget *openMore(const MoreFrom &more);
     SearchJobWidget *openLook(const LookFor &look);
+    SearchJobWidget *followedTab(const QString &id);        // null: it isn't any more
+    void leftTab();
     // Either an ordinary search, or only what somebody put out when that's what the tab is for
     void runTab(SearchJobWidget *tab, const QString &pattern, const QStringList &words, const QString &category, const QStringList &plugins) const;
     // The site searches for one search: with the filter's words, as typed, and synonym variants
@@ -160,6 +167,7 @@ private:
 
     Ui::SearchWidget *m_ui = nullptr;
     QPointer<SearchJobWidget> m_currentSearchTab; // Selected tab
+    QString m_lastTab;              // the one before, to see what was left
     bool m_isNewQueryString = false;
     bool m_isNewSearch = false;     // the page for one is shown, though there are tabs
     QAction *m_downloadAction = nullptr;

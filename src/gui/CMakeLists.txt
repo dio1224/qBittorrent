@@ -128,6 +128,8 @@ add_library(qbt_gui STATIC
     search/searchfilterbuilder.h
     search/listing.h
     search/lookfor.h
+    search/followbar.h
+    search/following.h
     search/morefrom.h
     search/naslibrary.h
     search/plexlibrary.h
@@ -183,10 +185,12 @@ add_library(qbt_gui STATIC
     transferlistfilters/categoryfiltermodel.h
     transferlistfilters/categoryfilterproxymodel.h
     transferlistfilters/categoryfilterwidget.h
+    transferlistfilters/kindfilterwidget.h
     transferlistfilters/statusfilterwidget.h
     transferlistfilters/tagfiltermodel.h
     transferlistfilters/tagfilterproxymodel.h
     transferlistfilters/tagfilterwidget.h
+    transferlistfilters/torrentkinds.h
     transferlistfilters/trackersfilterwidget.h
     transferlistfilters/trackerstatusfilterwidget.h
     transferlistfilterswidget.h
@@ -288,6 +292,8 @@ add_library(qbt_gui STATIC
     search/searchfilterbuilder.cpp
     search/listing.cpp
     search/lookfor.cpp
+    search/followbar.cpp
+    search/following.cpp
     search/morefrom.cpp
     search/naslibrary.cpp
     search/plexlibrary.cpp
@@ -343,10 +349,12 @@ add_library(qbt_gui STATIC
     transferlistfilters/categoryfiltermodel.cpp
     transferlistfilters/categoryfilterproxymodel.cpp
     transferlistfilters/categoryfilterwidget.cpp
+    transferlistfilters/kindfilterwidget.cpp
     transferlistfilters/statusfilterwidget.cpp
     transferlistfilters/tagfiltermodel.cpp
     transferlistfilters/tagfilterproxymodel.cpp
     transferlistfilters/tagfilterwidget.cpp
+    transferlistfilters/torrentkinds.cpp
     transferlistfilters/trackersfilterwidget.cpp
     transferlistfilters/trackerstatusfilterwidget.cpp
     transferlistfilterswidget.cpp

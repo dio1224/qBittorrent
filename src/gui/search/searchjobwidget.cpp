@@ -105,6 +105,8 @@
 #include "gui/shell/symbols.h"
 #include "gui/uithememanager.h"
 #include "dioextrasmenu.h"
+#include "followbar.h"
+#include "following.h"
 #include "listing.h"
 #include "lookfor.h"
 #include "resultpanel.h"
@@ -385,7 +387,8 @@ namespace
     enum DataRole
     {
         LinkVisitedRole = Qt::UserRole + 100,
-        PhraseRole
+        PhraseRole,
+        FreshRole
     };
 
     QColor visitedRowColor()
@@ -448,6 +451,8 @@ namespace
             content.title = index.data().toString();
             content.kind = PictureRow::kindOf(content.title);
             content.mark = own.icon;
+            if (index.data(FreshRole).toBool())
+                content.flag = SearchJobWidget::tr("New");
             m_pictures->fill(content, index, painter->device()->devicePixelRatioF());
             PictureRow::paint(painter, own, content);
         }
@@ -712,6 +717,7 @@ SearchJobWidget::SearchJobWidget(const QString &id, IGUIApplication *app, QWidge
     connect(m_ui->resultsBrowser, &QAbstractItemView::doubleClicked, this, &SearchJobWidget::onItemDoubleClicked);
 
     createPictures();
+    updatePanel();          // nothing is selected yet
 
     connect(UIThemeManager::instance(), &UIThemeManager::themeChanged, this, &SearchJobWidget::onUIThemeChanged);
 }
@@ -843,6 +849,46 @@ void SearchJobWidget::setOnlyFrom(const MoreFrom &more)
     m_proxyModel->setUserFilter(more.user, more.subject);
     // what's typed says who it is, too, and that isn't part of any name
     m_proxyModel->setNameFilter(more.isEmpty() ? m_searchPattern : more.subject);
+    delete std::exchange(m_followBar, nullptr);
+    if (Following::isPossible(more))
+    {
+        m_followBar = new FollowBar(more, this);
+        m_ui->verticalLayout->insertWidget(0, m_followBar);
+        connect(m_followBar, &FollowBar::followRequested, this, [this] { emit followRequested(m_onlyFrom); });
+    }
+}
+
+void SearchJobWidget::takeFollowed(const QList<SearchResult> &results, const QStringList &fresh)
+{
+    m_fresh = QSet<QString>(fresh.cbegin(), fresh.cend());
+    if (!m_isFollowed)
+    {
+        m_isFollowed = true;
+        applySortKeys({{SearchSortModel::PUB_DATE, Qt::DescendingOrder, 0}});
+        // when it came out is what counts here
+        header()->setSectionHidden(SearchSortModel::PUB_DATE, false);
+        header()->moveSection(header()->visualIndex(SearchSortModel::PUB_DATE), (header()->visualIndex(SearchSortModel::NAME) + 1));
+        if (header()->sectionSize(SearchSortModel::PUB_DATE) < 60)
+            header()->resizeSection(SearchSortModel::PUB_DATE, 130);
+    }
+    // what's there stays as it is, so nobody loses his place
+    QSet<QString> had;
+    for (const SearchResult &result : asConst(m_searchResults))
+        had.insert(Following::listing(result));
+    QList<SearchResult> added;
+    for (const SearchResult &result : results)
+    {
+        if (!had.contains(Following::listing(result)))
+            added.append(result);
+    }
+    appendSearchResults(added);
+    setStatus(m_searchResults.isEmpty() ? Status::NoResults : Status::Finished);
+    updateResultsCount();
+}
+
+bool SearchJobWidget::isFollowed() const
+{
+    return m_isFollowed;
 }
 
 MoreFrom SearchJobWidget::onlyFrom() const
@@ -873,6 +919,13 @@ QList<std::pair<QString, MoreFrom>> SearchJobWidget::moreOf(const int row) const
     if ((row < 0) || (row >= m_rowInfo.size()))
         return {};
     return MoreFrom::choices(m_rowInfo.at(row).release.names, m_rowInfo.at(row).uploaders);
+}
+
+QList<MoreFrom::Who> SearchJobWidget::peopleOf(const int row) const
+{
+    if ((row < 0) || (row >= m_rowInfo.size()))
+        return {};
+    return MoreFrom::people(m_rowInfo.at(row).release.names, m_rowInfo.at(row).uploaders);
 }
 
 void SearchJobWidget::runSearches(const QString &pattern, const QStringList &queries
@@ -1459,6 +1512,8 @@ void SearchJobWidget::loadSettings()
 
 void SearchJobWidget::saveSettings() const
 {
+    if (m_isFollowed)
+        return;
     Preferences::instance()->setSearchTabHeaderState(header()->saveState());
 }
 
@@ -1603,7 +1658,9 @@ void SearchJobWidget::applySortKeys(const QList<SearchSortModel::SortKey> &keys)
     m_proxyModel->setSortKeys(keys);
     header()->setSortIndicator(keys.first().column, keys.first().order);
     m_applyingSort = false;
-    SettingsStorage::instance()->storeValue(SORT_KEYS_KEY, SearchSortModel::sortKeysToString(keys));
+    // the newest first is only for the lists of who's followed
+    if (!m_isFollowed)
+        SettingsStorage::instance()->storeValue(SORT_KEYS_KEY, SearchSortModel::sortKeysToString(keys));
     updateColumnFilterTitles();
 }
 
@@ -1690,7 +1747,7 @@ void SearchJobWidget::appendSearchResults(const QList<SearchResult> &results)
 
 void SearchJobWidget::addResultsToModel(const QList<SearchResult> &results)
 {
-    const bool merge = SearchSynonyms::mergeDuplicates();
+    const bool merge = m_isFollowed || SearchSynonyms::mergeDuplicates();
     for (const SearchResult &result : results)
     {
         const QString normName = normalizedName(result.fileName);
@@ -1747,6 +1804,8 @@ void SearchJobWidget::addResultRow(const SearchResult &result, const QString &no
     info.release = parseRelease(result.fileName);
     info.isLinkMissing = !m_listAddress.isEmpty() && (result.fileUrl == result.descrLink);
     m_rowInfo.append(info);
+    if (m_fresh.contains(normName))
+        m_searchListModel->setData(m_searchListModel->index(row, SearchSortModel::NAME), true, FreshRole);
     rememberPage(row, (isWebPage(result.descrLink) ? result.descrLink : (u"link:"_s + result.fileUrl)), true);
 
     if (!infoHash.isEmpty())
@@ -1870,8 +1929,9 @@ int SearchJobWidget::findDuplicateRow(const QString &normName, const QString &in
     for (const int row : m_rowsByNameKey.value(normName.left(NAME_KEY_LENGTH)))
     {
         const RowInfo &info = m_rowInfo.at(row);
-        // different torrent files are kept apart, even under the same name (fakes copy names)
-        if (!infoHash.isEmpty() && !info.infoHash.isEmpty() && (info.infoHash != infoHash))
+        // Different torrent files are kept apart, even under the same name (fakes copy names). Somebody who's followed has put it out once,
+        // however many have uploaded it since
+        if (!m_isFollowed && !infoHash.isEmpty() && !info.infoHash.isEmpty() && (info.infoHash != infoHash))
             continue;
 
         if (info.normName == normName)
@@ -2228,6 +2288,7 @@ void SearchJobWidget::lookUpRows(const QList<int> &rows)
     const Path script = SearchPluginManager::engineLocation() / Path(u"dio_details.py"_s);
 
     m_detailsProcess = new QProcess(this);
+    m_detailsProcess->setUnixProcessParameters(QProcess::UnixProcessFlag::CloseFileDescriptors);
     m_detailsProcess->setProgram(python);
     m_detailsProcess->setArguments(QStringList {Utils::ForeignApps::PYTHON_UTF8_MODE_FLAG, script.data()} + urls);
     m_detailsProcess->setWorkingDirectory(SearchPluginManager::engineLocation().data());
@@ -2702,9 +2763,12 @@ QJsonObject SearchJobWidget::phoneState(const int limit)
         QJsonArray more;
         for (const auto &choice : moreOf(sourceRow))
             more.append(choice.first);
+        for (const MoreFrom::Who &who : peopleOf(sourceRow))
+            more.append(who.label());
         rows.append(QJsonObject {
             {u"user"_s, cell(SearchSortModel::USER).toString()},
             {u"more"_s, more},
+            {u"new"_s, cell(SearchSortModel::NAME, FreshRole).toBool()},
             {u"row"_s, sourceRow},
             {u"pics"_s, PhonePictures::instance()->list(picturesOrArt(sourceRow))},
             {u"art"_s, picturesOf(sourceRow).isEmpty()},        // what's there is the film's artwork, which the page also gets with everything else about it
@@ -2761,11 +2825,26 @@ QJsonObject SearchJobWidget::phoneState(const int limit)
             missing.append(QJsonArray {status.name, status.state});
     }
 
+    // Who the only torrent of a page is from, or whose list this is: with a button to follow them
+    QJsonArray from;
+    const auto addWho = [&from](const MoreFrom::Who &who, const QString &detail)
+    {
+        from.append(QJsonObject {{u"name"_s, who.more.user}, {u"detail"_s, detail}, {u"on"_s, who.isFollowed()}, {u"label"_s, who.label()}});
+    };
+    const Following::Page *followed = m_isFollowed ? Following::instance()->page(m_id) : nullptr;
+    if (!m_listAddress.isEmpty() && (m_rowInfo.size() == 1))
+    {
+        for (const MoreFrom::Who &who : peopleOf(0))
+            addWho(who, (who.more.site.isEmpty() ? tr("Release group") : tr("Uploader on %1").arg(SearchPluginManager::instance()->pluginFullName(who.more.site))));
+    }
+
     return {
         {u"ok"_s, true},
         {u"id"_s, m_id},
-        {u"pattern"_s, m_searchPattern},
-        {u"busy"_s, (m_status == Status::Ongoing)},
+        {u"pattern"_s, (followed ? followed->user : m_searchPattern)},
+        {u"busy"_s, ((m_status == Status::Ongoing) || (followed && followed->isLooking))},
+        {u"from"_s, from},
+        {u"followed"_s, (followed ? QJsonObject {{u"looked"_s, followed->looked}, {u"fresh"_s, followed->fresh.size()}, {u"count"_s, followed->count}} : QJsonObject())},
         {u"status"_s, statusText(m_status)},
         {u"total"_s, m_searchListModel->rowCount()},
         {u"shown"_s, shown},
@@ -3259,6 +3338,8 @@ void SearchJobWidget::createViews()
         tile.title = cell(index, SearchSortModel::NAME);
         tile.kind = PictureRow::kindOf(tile.title);
         tile.badge = quality(index);
+        if (index.siblingAtColumn(SearchSortModel::NAME).data(FreshRole).toBool())
+            tile.flag = tr("New");
         QStringList detail {cell(index, SearchSortModel::SIZE)};
         if (const int seeds = value(index, SearchSortModel::SEEDS).toInt(); seeds >= 0)
             detail.append((seeds == 1) ? tr("1 seeder") : tr("%1 seeders").arg(QLocale().toString(seeds)));

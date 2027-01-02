@@ -92,7 +92,6 @@ namespace
 #ifdef QBT_USES_DBUS
         NOTIFICATION_TIMEOUT,
 #endif
-        CONFIRM_REMOVE_ALL_TAGS,
         CONFIRM_REMOVE_TRACKER_FROM_ALL_TORRENTS,
         REANNOUNCE_WHEN_ADDRESS_CHANGED,
         DOWNLOAD_TRACKER_FAVICON,
@@ -387,7 +386,6 @@ void AdvancedSettings::saveAdvancedSettings() const
 
     pref->setConfirmTorrentRecheck(m_checkBoxConfirmTorrentRecheck.isChecked());
 
-    pref->setConfirmRemoveAllTags(m_checkBoxConfirmRemoveAllTags.isChecked());
     pref->setConfirmRemoveTrackerFromAllTorrents(m_checkBoxConfirmRemoveTrackerFromAllTorrents.isChecked());
 
     session->setAnnounceToAllTrackers(m_checkBoxAnnounceAllTrackers.isChecked());
@@ -982,10 +980,6 @@ void AdvancedSettings::loadAdvancedSettings()
     // Torrent recheck confirmation
     m_checkBoxConfirmTorrentRecheck.setChecked(pref->confirmTorrentRecheck());
     addRow(CONFIRM_RECHECK_TORRENT, tr("Confirm torrent recheck"), &m_checkBoxConfirmTorrentRecheck);
-
-    // Remove all tags confirmation
-    m_checkBoxConfirmRemoveAllTags.setChecked(pref->confirmRemoveAllTags());
-    addRow(CONFIRM_REMOVE_ALL_TAGS, tr("Confirm removal of all tags"), &m_checkBoxConfirmRemoveAllTags);
 
     // Remove tracker from all torrents confirmation
     m_checkBoxConfirmRemoveTrackerFromAllTorrents.setChecked(pref->confirmRemoveTrackerFromAllTorrents());

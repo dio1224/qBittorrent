@@ -64,6 +64,7 @@ namespace PictureRow
         int current = 0;
         QString title;
         QIcon mark;                 // in front of the detail; without one, on the picture
+        QString flag;               // on the picture, in the accent color: "New"
         QString detail;             // empty: the title gets two lines
         double progress = -1;       // 0 to 1
     };
