@@ -213,6 +213,16 @@ private:
         QByteArray data;
     };
 
+    // One of a season that's being downloaded, as long as it isn't known which one a clip comes from
+    struct Candidate
+    {
+        int file = -1;
+        double share = 0;               // of it, in one piece
+        VideoIndex::Film film;
+        bool isDone = false;
+        double most = 0;                // seconds that can be played without loading anything
+    };
+
     void openDescriptor(const BitTorrent::TorrentDescriptor &descriptor);
     void useTorrent(BitTorrent::SampleTorrent *torrent);
     void readPaths(const BitTorrent::Torrent *torrent);
@@ -224,8 +234,17 @@ private:
     void startWork();
     void probe();
     Stream readProbe(const QByteArray &output) const;
+    void openFile(int file);
     void startClip();
+
+    // a clip from what's there already of a torrent from the list
+    bool isPartly(int file) const;      // some of this one is there
+    QList<Part> partsHere(int file, const QList<BitTorrent::SampleTorrent::Part> &onDisk) const;
+    QList<VideoIndex::Stretch> stretchesOf(int file, VideoIndex::Film &film, const QList<BitTorrent::SampleTorrent::Part> &onDisk, QList<Part> &needs) const;
+    void pickFile();
+    bool findHere(double wish, bool isAsked);       // false while something for it is still missing
     void startClipProcess(bool asItIs);
+    QStringList howMuchToRead() const;
 
     // stills
     void planStills();
@@ -287,6 +306,13 @@ private:
     int m_file = -1;
     double m_wantedAt = -1;
     double m_at = 0;
+    double m_most = 60;             // seconds of a clip from there
+    QList<Candidate> m_candidates;
+    int m_pick = 0;
+    VideoIndex::Film m_film;        // the one a clip is taken from, when only some of it is there
+    int m_filmOf = -1;
+    qint64 m_until = -1;            // in the file: up to here nothing has to be loaded for the clip
+    bool m_isLight = false;         // its beginning has to be loaded, so no more of that than it takes
     Stream m_stream;
     int m_planned = 0;
     int m_ready = 0;

@@ -1902,6 +1902,29 @@ readme[0-9].txt: filter 'readme1.txt', 'readme2.txt' but not 'readme10.txt'.</st
              </layout>
             </item>
             <item>
+             <widget class="QGroupBox" name="vpnBox">
+              <property name="title">
+               <string>VPN</string>
+              </property>
+              <layout class="QVBoxLayout" name="vpnLayout">
+               <item>
+                <widget class="QCheckBox" name="checkOnlyVPN">
+                 <property name="text">
+                  <string>Only download through the VPN</string>
+                 </property>
+                </widget>
+               </item>
+               <item>
+                <widget class="QLabel" name="labelVPN">
+                 <property name="wordWrap">
+                  <bool>true</bool>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </widget>
+            </item>
+            <item>
              <widget class="QGroupBox" name="ListeningPortBox">
               <property name="title">
                <string>Listening Port</string>

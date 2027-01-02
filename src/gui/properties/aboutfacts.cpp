@@ -349,6 +349,34 @@ namespace
             badges.append(release.sourceText);
         return badges;
     }
+
+    // The stars of a film or a show are IMDb's, unless it says whose else they are (Dio, Jan 1)
+    QList<AboutFacts::Score> scoresOf(const QJsonObject &about)
+    {
+        QList<AboutFacts::Score> scores;
+        const QString kind = about[u"kind"].toString();
+        const bool isWatched = (kind == u"movie") || (kind == u"show");
+        if (const QString rating = about[u"rating"].toString(); !rating.isEmpty())
+        {
+            const QString by = about[u"rated"].toString();
+            const QString imdb = about[u"imdb"].toString();
+            const bool isImdb = isWatched && by.isEmpty();
+            scores.append({.by = (isImdb ? u"IMDb"_s : by), .value = rating
+                , .link = ((isImdb && !imdb.isEmpty()) ? u"https://www.imdb.com/title/%1/"_s.arg(imdb) : QString())});
+        }
+        const QJsonObject told = about[u"scores"].toObject();
+        const QString page = told[u"page"].toString();
+        if (const QJsonValue critics = told[u"critics"]; critics.isDouble())
+            scores.append({.by = u"Rotten Tomatoes"_s, .value = (QString::number(critics.toInt()) + u'%'), .link = page});
+        if (const QJsonValue audience = told[u"audience"]; audience.isDouble())
+            scores.append({.by = (told[u"critics"].isDouble() ? tr("Audience") : tr("Rotten Tomatoes Audience")), .value = (QString::number(audience.toInt()) + u'%'), .link = page});
+        return scores;
+    }
+}
+
+QString AboutFacts::Score::text() const
+{
+    return by.isEmpty() ? (u"\u2605 "_s + value) : QString(by + QChar::Nbsp + value);
 }
 
 const QList<Kind> &AboutFacts::kinds()
@@ -364,7 +392,7 @@ const QList<Kind> &AboutFacts::kinds()
         {u"year"_s, tr("Year"), Group::About, true},
         {u"runtime"_s, tr("Length"), Group::About, true},
         {u"genre"_s, tr("Genre"), Group::About, true},
-        {u"rating"_s, tr("Rating"), Group::About, true},
+        {u"rating"_s, tr("IMDb, Rotten Tomatoes and Other Ratings"), Group::About, true},
         {u"story"_s, tr("Description"), Group::About, true},
         {u"cast"_s, tr("Actors"), Group::About, true},
         {u"director"_s, tr("Director"), Group::About, true},
@@ -645,7 +673,7 @@ Head AboutFacts::headOf(const Thing &thing, const QJsonObject &about, const Rele
         head.facts.append(tr("%1 pages").arg(number(u"pages"_s)));
     head.facts.removeAll(QString());
     if (isShown(u"rating"_s))
-        head.rating = text(u"rating"_s);
+        head.scores = scoresOf(about);
     if (isShown(u"story"_s))
         head.story = episode[u"plot"].toString().isEmpty() ? text(u"plot"_s) : episode[u"plot"].toString();
 
@@ -819,7 +847,7 @@ QList<Fact> AboutFacts::factsOf(const BitTorrent::Torrent *torrent, const QJsonO
         if (torrent->downloadPayloadRate() > 0)
             add(u"speed"_s, tr("Speed"), friendlyUnit(torrent->downloadPayloadRate(), true));
         if (const qlonglong eta = torrent->eta(); (eta > 0) && (eta < MAX_ETA))
-            add(u"eta"_s, tr("Time Left"), Utils::Misc::userFriendlyDuration(eta, MAX_ETA));
+            add(u"eta"_s, tr("Time Left"), Utils::Misc::durationInWords(eta, MAX_ETA));
     }
     if (isKnown)
         add(u"size"_s, tr("Size"), friendlyUnit(torrent->totalSize()));
@@ -832,8 +860,8 @@ QList<Fact> AboutFacts::factsOf(const BitTorrent::Torrent *torrent, const QJsonO
     add(u"downloaded"_s, tr("Downloaded"), tr("%1 (%2 this session)").arg(friendlyUnit(torrent->totalDownload()), friendlyUnit(torrent->totalPayloadDownload())));
     add(u"added"_s, tr("Added"), momentText(torrent->addedTime()));
     add(u"completed"_s, tr("Completed"), momentText(torrent->completedTime()));
-    add(u"active"_s, tr("Time Active"), (torrent->isFinished() ? tr("%1 (seeded for %2)").arg(Utils::Misc::userFriendlyDuration(torrent->activeTime()), Utils::Misc::userFriendlyDuration(torrent->finishedTime()))
-        : Utils::Misc::userFriendlyDuration(torrent->activeTime())));
+    add(u"active"_s, tr("Time Active"), (torrent->isFinished() ? tr("%1 (seeded for %2)").arg(Utils::Misc::durationInWords(torrent->activeTime()), Utils::Misc::durationInWords(torrent->finishedTime()))
+        : Utils::Misc::durationInWords(torrent->activeTime())));
     add(u"downlimit"_s, tr("Download Limit"), ((torrent->downloadLimit() <= 0) ? tr("None") : friendlyUnit(torrent->downloadLimit(), true)));
     add(u"category"_s, tr("Category"), torrent->category());
     if (isShown(u"tags"_s))
@@ -855,7 +883,7 @@ QList<Fact> AboutFacts::factsOf(const BitTorrent::Torrent *torrent, const QJsonO
     add(u"ratio"_s, tr("Share Ratio"), ratioText(torrent->realRatio()));
     add(u"popularity"_s, tr("Popularity"), ratioText(torrent->popularity()));
     add(u"lastseen"_s, tr("Last Seen Complete"), (torrent->lastSeenComplete().isValid() ? momentText(torrent->lastSeenComplete()) : tr("Never")));
-    add(u"reannounce"_s, tr("Reannounce In"), Utils::Misc::userFriendlyDuration(torrent->nextAnnounce()));
+    add(u"reannounce"_s, tr("Reannounce In"), Utils::Misc::durationInWords(torrent->nextAnnounce()));
     add(u"tracker"_s, tr("Tracker"), QUrl(torrent->currentTracker()).host());
 
     // ---- for the curious

@@ -74,6 +74,15 @@ namespace VideoIndex
 
     Look lookAt(qint64 size, const Read &read);
 
+    // Of a film: from when to when, and where that is in the file
+    struct Stretch
+    {
+        double from = 0;
+        double to = 0;
+        qint64 start = 0;
+        qint64 end = 0;
+    };
+
     // A film that says where each of its whole pictures is (Matroska, MP4). Then nothing but its header, that list and those
     // pictures has to be loaded: a few megabytes of a film that has fifty thousand
     class Film
@@ -92,6 +101,8 @@ namespace VideoIndex
         int near(double time) const;        // the picture that's closest to that
         // A small film with only that picture in it. Empty when something for it isn't there yet, or when it isn't what it should be
         QByteArray cut(int picture, const Read &read, QList<Part> &needs) const;
+        // What can be played of it when only these parts of the file are there, each from a whole picture on
+        QList<Stretch> stretches(const QList<Part> &here, const Read &read, QList<Part> &needs) const;
 
     private:
         struct Cue
@@ -107,10 +118,17 @@ namespace VideoIndex
             qint64 size = 0;
         };
 
+        struct Mark
+        {
+            double time = 0;
+            qint64 place = 0;
+        };
+
         void openMatroska(const Read &read);
         void openMp4(const Read &read);
         QByteArray cutMatroska(int picture, const Read &read, QList<Part> &needs) const;
         QByteArray cutMp4(int picture, const Read &read, QList<Part> &needs) const;
+        QList<Mark> marksMp4(const Read &read, QList<Part> &needs) const;
 
         Kind m_kind = Kind::None;
         bool m_isOpen = false;

@@ -940,6 +940,105 @@ QByteArray Film::cutMp4(const int picture, const Read &read, QList<Part> &needs)
     return start + movie(at) + bigNumber((data.size() + 8), 4) + "mdat" + data;
 }
 
+// When each of its whole pictures is shown, and where the chunk begins that it's in
+QList<Film::Mark> Film::marksMp4(const Read &read, QList<Part> &needs) const
+{
+    QList<Mark> marks;
+    Reader reader {m_size, read, needs};
+    QByteArray places;
+    if ((m_places.size <= 0) || (m_places.size > (16 * MB)) || !reader.get(m_places.at, m_places.size, places))
+        return marks;
+
+    const int width = m_isLong ? 8 : 4;
+    const auto chunks = static_cast<quint64>(places.size() / width);
+    const auto entries = static_cast<qsizetype>(std::min<qint64>(static_cast<qint64>(bigEndian(m_times, 12, 4)), ((m_times.size() - 16) / 8)));
+    const auto runs = static_cast<qsizetype>(std::min<qint64>(static_cast<qint64>(bigEndian(m_runs, 12, 4)), ((m_runs.size() - 16) / 12)));
+    const qint64 whole = m_whole.isEmpty() ? 0 : std::min<qint64>(static_cast<qint64>(bigEndian(m_whole, 12, 4)), ((m_whole.size() - 16) / 4));
+    // where all of them are whole ones, one every second or so is enough
+    const quint32 step = m_whole.isEmpty() ? std::max<quint32>(1, static_cast<quint32>(m_count / std::max(1.0, m_length))) : 1;
+
+    // all three lists go on with the pictures, so each is gone through once
+    qsizetype entry = 0;
+    quint64 entryFirst = 0;
+    double entryTime = 0;
+    qsizetype run = 0;
+    quint64 runFirst = 0;
+    for (qint64 i = 0; m_whole.isEmpty() ? ((i * step) < m_count) : (i < whole); ++i)
+    {
+        const quint64 sample = m_whole.isEmpty() ? static_cast<quint64>(i * step) : (bigEndian(m_whole, (16 + (i * 4)), 4) - 1);
+        while (entry < entries)
+        {
+            const quint64 count = bigEndian(m_times, (16 + (entry * 8)), 4);
+            if (sample < (entryFirst + count))
+                break;
+            entryFirst += count;
+            entryTime += static_cast<double>(count) * static_cast<double>(bigEndian(m_times, (20 + (entry * 8)), 4));
+            ++entry;
+        }
+        quint64 chunk = 0;
+        while (run < runs)
+        {
+            const quint64 first = bigEndian(m_runs, (16 + (run * 12)), 4);
+            const quint64 each = bigEndian(m_runs, (20 + (run * 12)), 4);
+            const bool isLast = (run + 1) >= runs;
+            const quint64 next = isLast ? 0 : bigEndian(m_runs, (28 + (run * 12)), 4);
+            if ((each == 0) || (first == 0) || (!isLast && (next < first)))
+                return {};
+            if (isLast || (sample < (runFirst + ((next - first) * each))))
+            {
+                chunk = first + ((sample - runFirst) / each);
+                break;
+            }
+            runFirst += (next - first) * each;
+            ++run;
+        }
+        if ((entry >= entries) || (chunk == 0) || (chunk > chunks))
+            break;
+        const double time = (entryTime + (static_cast<double>(sample - entryFirst) * static_cast<double>(bigEndian(m_times, (20 + (entry * 8)), 4)))) / m_scale;
+        marks.append({.time = time, .place = static_cast<qint64>(bigEndian(places, (static_cast<qsizetype>(chunk - 1) * width), width))});
+    }
+    return marks;
+}
+
+QList<Stretch> Film::stretches(const QList<Part> &here, const Read &read, QList<Part> &needs) const
+{
+    if (!m_isOpen)
+        return {};
+    // what follows is found by its place, so they have to go up. They do in every film that's made to be watched from the front
+    QList<Mark> marks;
+    const auto add = [&marks](const Mark &mark)
+    {
+        if (marks.isEmpty() || (mark.place >= marks.last().place))
+            marks.append(mark);
+    };
+    if (m_kind == Kind::Mp4)
+    {
+        for (const Mark &mark : asConst(marksMp4(read, needs)))
+            add(mark);
+    }
+    else
+    {
+        for (const Cue &cue : m_cues)
+            add({.time = cue.time, .place = cue.cluster});
+    }
+
+    QList<Stretch> found;
+    for (const Part &part : here)
+    {
+        const auto first = std::ranges::lower_bound(marks, part.from, {}, &Mark::place);
+        const auto after = std::ranges::upper_bound(marks, part.to, {}, &Mark::place);
+        if ((first == marks.cend()) || (first >= after))
+            continue;
+        // up to the last one that begins in it, and to the end when the end is there
+        const bool isEnd = (part.to >= m_size);
+        const Mark &last = *(after - 1);
+        const double to = isEnd ? std::max(m_length, last.time) : last.time;
+        if (to > first->time)
+            found.append({.from = first->time, .to = to, .start = first->place, .end = (isEnd ? m_size : last.place)});
+    }
+    return found;
+}
+
 QByteArray Film::cut(const int picture, const Read &read, QList<Part> &needs) const
 {
     needs.clear();

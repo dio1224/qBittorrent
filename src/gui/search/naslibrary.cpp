@@ -123,6 +123,9 @@ NasLibrary::NasLibrary()
 
 QStringList NasLibrary::folders() const
 {
+    // A test copy has no business there. Each new build of it was a stranger to macOS, which asked Dio every time whether it may (Jan 1)
+    if (const QString tests = qEnvironmentVariable("SHAREWRIGHT_TEST_DIR"); !tests.isEmpty())
+        return QFileInfo::exists(tests + u"/nas"_s) ? QStringList(tests + u"/nas"_s) : QStringList();
     const QStringList own = SettingsStorage::instance()->loadValue<QStringList>(KEY_FOLDERS);
     return own.isEmpty() ? foldersOfMediawright() : own;
 }

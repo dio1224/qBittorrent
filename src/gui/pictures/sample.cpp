@@ -75,6 +75,13 @@ namespace
     const qint64 WINDOW = 24 * 1024 * 1024;     // of a video that has to be read from some place on
     const qint64 UNPACKED = 48 * 1024 * 1024;   // of a compressed one: what's further in isn't worth it
     const int INSIDE = 1'000'000;       // the numbers of files that are in an archive start here
+    const double SPARE = 2;             // seconds: ffmpeg reads a little further than the end of a clip
+
+    // How long a clip from it can be. It begins at a whole second: before the first whole picture there's something missing
+    double roomIn(const VideoIndex::Stretch &stretch)
+    {
+        return stretch.to - SPARE - std::ceil(stretch.from);
+    }
 
     int &running()
     {
@@ -211,7 +218,7 @@ bool Sample::hasVideo() const { return m_stream.video >= 0; }
 QSize Sample::videoSize() const { return m_stream.size; }
 double Sample::length() const { return m_stream.length; }
 double Sample::at() const { return m_at; }
-double Sample::clipLength() const { return (m_stream.length > 0) ? std::min(LONGEST, (m_stream.length - m_at)) : LONGEST; }
+double Sample::clipLength() const { return (m_stream.length > 0) ? std::min(m_most, (m_stream.length - m_at)) : m_most; }
 int Sample::partsReady() const { return m_ready; }
 int Sample::partsPlanned() const { return m_planned; }
 QUrl Sample::address() const { return QUrl(SampleServer::instance()->clipAddress(this)); }
@@ -720,6 +727,8 @@ void Sample::updateWants()
 void Sample::play(const int file, const double at)
 {
     stopProcess();
+    ++m_pick;
+    m_candidates.clear();
     m_work = Work::Clip;
     m_wantedFile = file;
     m_wantedAt = at;
@@ -763,16 +772,95 @@ void Sample::startWork()
             if (f.isVideo == anyVideo)
                 biggest = std::max(biggest, f.size);
         }
+        QList<int> some;
         for (const bool alsoExtras : {false, true})
         {
             for (const File &f : asConst(m_files))
             {
-                if ((file < 0) && (f.isVideo == anyVideo) && (alsoExtras || !isExtra(f.name)) && (f.size >= (biggest * (anyVideo ? 0.6 : 0))))
-                    file = f.index;
+                if ((f.isVideo == anyVideo) && (alsoExtras || !isExtra(f.name)) && (f.size >= (biggest * (anyVideo ? 0.6 : 0))))
+                    some.append(f.index);
             }
+            if (!some.isEmpty())
+                break;
+        }
+        file = some.value(0, -1);
+        // of a season that's partly there, one that can be played from what's there (Dio, Jan 1)
+        if (anyVideo && (some.size() > 1) && m_torrent && !m_torrent->isHidden())
+        {
+            const double ENOUGH = 0.025;        // a minute of three quarters of an hour
+            const QList<BitTorrent::SampleTorrent::Part> onDisk = m_torrent->onDisk({.from = 0, .to = m_info.totalSize()});
+            m_candidates.clear();
+            for (const int index : asConst(some))
+            {
+                Candidate candidate {.file = index, .share = ((m_complete.value(index) && m_paths.value(index).exists()) ? 1.0 : 0.0), .film = {}};
+                for (const Part &part : asConst(partsHere(index, onDisk)))
+                    candidate.share = std::max(candidate.share, (static_cast<double>(part.to - part.from) / static_cast<double>(fileOf(index)->size)));
+                m_candidates.append(candidate);
+            }
+            // the first with enough, and after those the ones with the most
+            std::ranges::stable_sort(m_candidates, std::greater<double>(), [ENOUGH](const Candidate &candidate) { return std::min(candidate.share, ENOUGH); });
+            ++m_pick;
+            setState(State::Loading, tr("Loading..."));
+            return pickFile();
         }
     }
+    openFile(file);
+}
 
+// Each of them says where its pictures are, if that's on the disk as well. The first that has a minute of it gets it, or else the one with the most
+void Sample::pickFile()
+{
+    const double LEAST = 8;
+    const QList<BitTorrent::SampleTorrent::Part> onDisk = m_torrent ? m_torrent->onDisk({.from = 0, .to = m_info.totalSize()}) : QList<BitTorrent::SampleTorrent::Part>();
+    for (Candidate &candidate : m_candidates)
+    {
+        if (candidate.isDone)
+            continue;
+        if (!isPartly(candidate.file))
+        {
+            candidate.most = (candidate.share >= 1) ? LONGEST : 0;
+        }
+        else if (candidate.share > 0)
+        {
+            QList<Part> needs;
+            const QList<VideoIndex::Stretch> stretches = stretchesOf(candidate.file, candidate.film, onDisk, needs);
+            if (!needs.isEmpty())
+            {
+                const bool isHere = std::ranges::all_of(asConst(needs), [&onDisk](const Part &part)
+                {
+                    return std::ranges::any_of(onDisk, [&part](const BitTorrent::SampleTorrent::Part &there) { return (part.from >= there.from) && (part.to <= there.to); });
+                });
+                if (isHere)
+                {
+                    return waitFor(needs, [this, pick = m_pick]
+                    {
+                        if ((pick == m_pick) && (m_work == Work::Clip) && !m_process)
+                            pickFile();
+                    });
+                }
+            }
+            for (const VideoIndex::Stretch &stretch : asConst(stretches))
+                candidate.most = std::max(candidate.most, roomIn(stretch));
+        }
+        candidate.isDone = true;
+        if (candidate.most >= LONGEST)
+            break;
+    }
+
+    const QList<Candidate> candidates = std::exchange(m_candidates, {});
+    ++m_pick;
+    if (candidates.isEmpty())
+        return;
+    auto best = std::ranges::max_element(candidates, {}, [](const Candidate &candidate) { return std::min(candidate.most, LONGEST); });
+    if (best->most < LEAST)
+        best = candidates.cbegin();     // something has to be loaded, then: the least where there's the most of it
+    m_film = best->film;
+    m_filmOf = best->file;
+    openFile(best->file);
+}
+
+void Sample::openFile(const int file)
+{
     if (file != m_file)
         m_stream = {};
     m_file = file;
@@ -783,8 +871,16 @@ void Sample::startWork()
         return startClip();
     lookAt(m_file, [this]
     {
-        if ((m_work == Work::Clip) && !m_process)
-            probe();
+        if ((m_work != Work::Clip) || m_process)
+            return;
+        m_isLight = false;
+        if (const auto layout = m_layouts.constFind(m_file); isPartly(m_file) && (layout != m_layouts.cend()) && !layout->index.isEmpty())
+        {
+            const Part whole = fileOf(m_file)->parts.first();
+            const QList<Part> here = partsHere(m_file, m_torrent->onDisk({.from = whole.from, .to = std::min(whole.to, (whole.from + (8 * 1024 * 1024)))}));
+            m_isLight = here.isEmpty() || (here.first().from > 0) || (here.first().to < std::min<qint64>((whole.to - whole.from), 5'000'000));
+        }
+        probe();
     });
 }
 
@@ -829,6 +925,11 @@ void Sample::probe()
         m_process->deleteLater();
         m_process = nullptr;
         const Stream stream = readProbe(m_processOutput);
+        if (!stream.known && m_isLight)
+        {
+            m_isLight = false;
+            return probe();
+        }
         if (!stream.known)
         {
             if (m_torrent && !m_complete.value(m_file) && m_torrent->isPaused())
@@ -840,8 +941,8 @@ void Sample::probe()
         emit changed();
         startClip();
     });
-    m_process->start(program(u"ffprobe"_s), {u"-v"_s, u"error"_s, u"-probesize"_s, u"5000000"_s, u"-analyzeduration"_s, u"3000000"_s
-        , u"-show_format"_s, u"-show_streams"_s, u"-of"_s, u"json"_s, input(m_file)}, QIODevice::ReadOnly);
+    m_process->start(program(u"ffprobe"_s), (QStringList {u"-v"_s, u"error"_s} + howMuchToRead()
+        + QStringList {u"-show_format"_s, u"-show_streams"_s, u"-of"_s, u"json"_s, input(m_file)}), QIODevice::ReadOnly);
 }
 
 Sample::Stream Sample::readProbe(const QByteArray &output) const
@@ -928,7 +1029,118 @@ void Sample::startClip()
     if (length > 0)
         at = std::clamp(at, 0.0, std::max(0.0, (length - 6)));
     m_at = std::floor(at);
+    m_most = LONGEST;
+    m_until = -1;
+    if (isPartly(m_file) && (length > 0) && !findHere(at, (m_wantedAt >= 0)))
+        return;
     startClipProcess(m_stream.dolbyVisionOnly);
+}
+
+bool Sample::isPartly(const int file) const
+{
+    const File *f = fileOf(file);
+    return f && f->isVideo && (f->parts.size() == 1) && m_torrent && !m_torrent->isHidden() && !(m_complete.value(file) && m_paths.value(file).exists());
+}
+
+// The stretches of a file that are on the disk, in bytes of that file
+QList<Sample::Part> Sample::partsHere(const int file, const QList<BitTorrent::SampleTorrent::Part> &onDisk) const
+{
+    QList<Part> here;
+    if (!isPartly(file))
+        return here;
+    const Part whole = fileOf(file)->parts.first();
+    for (const BitTorrent::SampleTorrent::Part &part : onDisk)
+    {
+        if ((part.to > whole.from) && (part.from < whole.to))
+            here.append({.from = (std::max(part.from, whole.from) - whole.from), .to = (std::min(part.to, whole.to) - whole.from)});
+    }
+    return here;
+}
+
+// What can be played of it from what's there. First it has to say where its pictures are: "needs" is what's missing for that, in the torrent
+QList<VideoIndex::Stretch> Sample::stretchesOf(const int file, VideoIndex::Film &film, const QList<BitTorrent::SampleTorrent::Part> &onDisk, QList<Part> &needs) const
+{
+    const File *f = fileOf(file);
+    const auto read = [this, f](const qint64 from, const qint64 most) { return readParts(f->parts, from, most); };
+    QList<VideoIndex::Stretch> stretches;
+    QList<Part> missing;
+    if (!film.isOpen())
+        film.open(f->size, read);
+    if (film.isOpen())
+        stretches = film.stretches(partsHere(file, onDisk), read, missing);
+    else
+        missing = film.needs();
+    for (const Part &part : asConst(missing))
+        needs += placesOf(f->parts, part.from, part.to);
+    return stretches;
+}
+
+// Of a video that's being downloaded, a part that's there already: then it begins at once, and nothing is loaded for it (Dio, Jan 1:
+// "couldn't it utilize some of what's already downloaded?"). Around the spot that was asked for, or else close to where it would
+// begin anyway. When there isn't enough in one piece, what's missing is loaded as before
+bool Sample::findHere(const double wish, const bool isAsked)
+{
+    const double LEAST = 8;         // less isn't worth it
+    const Part whole = fileOf(m_file)->parts.first();
+    const QList<BitTorrent::SampleTorrent::Part> onDisk = m_torrent->onDisk({.from = whole.from, .to = whole.to});
+    if (onDisk.isEmpty())
+        return true;
+    if (m_filmOf != m_file)
+    {
+        m_film = {};
+        m_filmOf = m_file;
+    }
+    QList<Part> needs;
+    const QList<VideoIndex::Stretch> stretches = stretchesOf(m_file, m_film, onDisk, needs);
+    if (!needs.isEmpty())
+    {
+        waitFor(needs, [this, pick = m_pick]
+        {
+            if ((pick == m_pick) && (m_work == Work::Clip) && !m_process && m_stream.known)
+                startClip();
+        });
+        return false;
+    }
+
+    const double length = m_stream.length;
+    const VideoIndex::Stretch *best = nullptr;
+    double start = 0;
+    for (const double enough : {(isAsked ? 20.0 : LONGEST), LEAST})
+    {
+        for (const VideoIndex::Stretch &stretch : asConst(stretches))
+        {
+            if (roomIn(stretch) < enough)
+                continue;
+            // the whole seconds: before the first whole picture there's something missing
+            const double place = std::floor(std::clamp(wish, std::ceil(stretch.from), (stretch.to - SPARE - enough)));
+            if (isAsked && (std::abs(place - wish) > std::max(45.0, (length * 0.02))))
+                continue;
+            if (!isAsked && ((place < (length * 0.02)) || (place > (length * 0.93))))
+                continue;
+            const bool isBetter = !best || ((!isAsked && (enough < LONGEST)) ? (roomIn(stretch) > roomIn(*best)) : (std::abs(place - wish) < std::abs(start - wish)));
+            if (!isBetter)
+                continue;
+            best = &stretch;
+            // of a short one all there is, unless it's the very spot
+            const bool isSpot = isAsked && (wish >= stretch.from) && (wish <= (stretch.to - SPARE - LEAST));
+            start = ((enough <= LEAST) && !isSpot) ? std::ceil(stretch.from) : std::max(place, std::ceil(stretch.from));
+        }
+        if (best)
+            break;
+    }
+    if (best)
+    {
+        m_at = start;
+        m_most = std::min(LONGEST, (best->to - SPARE - start));
+        m_until = best->end;
+    }
+    return true;
+}
+
+// What ffmpeg looks at before it begins. What's in front of a film says enough, so where that has to be loaded first it's only that
+QStringList Sample::howMuchToRead() const
+{
+    return {u"-probesize"_s, (m_isLight ? u"500000"_s : u"5000000"_s), u"-analyzeduration"_s, (m_isLight ? u"300000"_s : u"3000000"_s)};
 }
 
 void Sample::startClipProcess(const bool asItIs)
@@ -949,7 +1161,7 @@ void Sample::startClipProcess(const bool asItIs)
     QStringList args {u"-hide_banner"_s, u"-loglevel"_s, u"error"_s, u"-nostdin"_s, u"-y"_s};
     if (isMac && hasVideo() && !asItIs)
         args << u"-hwaccel"_s << u"videotoolbox"_s;
-    args << u"-ss"_s << QString::number(m_at, 'f', 3) << u"-probesize"_s << u"5000000"_s << u"-analyzeduration"_s << u"3000000"_s
+    args << u"-ss"_s << QString::number(m_at, 'f', 3) << howMuchToRead()
         << u"-i"_s << input(m_file) << u"-t"_s << QString::number(clipLength(), 'f', 3) << u"-sn"_s << u"-dn"_s << u"-map_metadata"_s << u"-1"_s << u"-map_chapters"_s << u"-1"_s;
     if (hasVideo())
     {
@@ -1561,7 +1773,9 @@ void Sample::tick()
     }
     else if (m_state == State::Loading)
     {
-        if (traffic.speed <= 1000)
+        if (m_until >= 0)
+            setState(State::Loading, tr("Loading..."));     // from the disk: what the torrent does besides has nothing to do with it
+        else if (traffic.speed <= 1000)
             setState(State::Loading, waiting);
         else if ((m_work == Work::Stills) && (m_stillsMade > 0))
             setState(State::Loading, tr("Loading, %1 of %2").arg(QString::number(m_stillsMade), QString::number(m_stillCount)));

@@ -265,23 +265,47 @@ QString Utils::Misc::userFriendlyDuration(const qlonglong seconds, const qlonglo
     if (minutes < 60)
         return QCoreApplication::translate("misc", "%1m", "e.g: 10 minutes").arg(QString::number(minutes));
 
+    // Dio, Jan 1: with the minutes up to 23 hours, from 23 and a half on days and hours, and beyond two days only days
     qlonglong hours = (minutes / 60);
-    if (hours < 24)
+    if (minutes < ((23 * 60) + 30))
     {
         minutes -= (hours * 60);
         return QCoreApplication::translate("misc", "%1h %2m", "e.g: 3 hours 5 minutes").arg(QString::number(hours), QString::number(minutes));
     }
 
-    qlonglong days = (hours / 24);
+    hours = (minutes + 30) / 60;
+    if ((hours > 24) && (hours < 48))
+        return QCoreApplication::translate("misc", "%1d %2h", "e.g: 2 days 10 hours").arg(u"1"_s, QString::number(hours - 24));
+
+    qlonglong days = (minutes + 720) / 1440;
     if (days < 365)
-    {
-        hours -= (days * 24);
-        return QCoreApplication::translate("misc", "%1d %2h", "e.g: 2 days 10 hours").arg(QString::number(days), QString::number(hours));
-    }
+        return QCoreApplication::translate("misc", "%1d", "e.g: 5 days").arg(QString::number(days));
 
     qlonglong years = (days / 365);
     days -= (years * 365);
     return QCoreApplication::translate("misc", "%1y %2d", "e.g: 2 years 10 days").arg(QString::number(years), QString::number(days));
+}
+
+QString Utils::Misc::durationInWords(const qlonglong seconds, const qlonglong maxCap)
+{
+    if ((seconds < 0) || ((maxCap >= 0) && (seconds >= maxCap)))
+        return C_INFINITY;
+    const auto words = [](const qlonglong count, const char *one, const char *many)
+    {
+        return QString(QString::number(count) + QChar::Nbsp + QCoreApplication::translate("misc", ((count == 1) ? one : many)));
+    };
+    if (seconds < 60)
+        return QCoreApplication::translate("misc", "less than a minute");
+    const qlonglong minutes = seconds / 60;
+    if (minutes < 60)
+        return words(minutes, "min", "min");
+    if (minutes < ((23 * 60) + 30))
+        return ((minutes % 60) == 0) ? words((minutes / 60), "hr", "hr") : QString(words((minutes / 60), "hr", "hr") + u' ' + words((minutes % 60), "min", "min"));
+    const qlonglong hours = (minutes + 30) / 60;
+    if ((hours > 24) && (hours < 48))
+        return QString(words(1, "day", "days") + u' ' + words((hours - 24), "hr", "hr"));
+    const qlonglong days = (minutes + 720) / 1440;
+    return (days < 365) ? words(days, "day", "days") : words((days / 365), "year", "years");
 }
 
 QString Utils::Misc::languageToLocalizedString(const QStringView localeStr)

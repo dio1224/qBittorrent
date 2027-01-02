@@ -93,6 +93,7 @@ add_library(qbt_base STATIC
     net/reverseresolution.h
     net/smtpclient.h
     net/smtpencryptiontype.h
+    net/vpnline.h
     orderedset.h
     path.h
     phonecontrol.h
@@ -205,6 +206,7 @@ add_library(qbt_base STATIC
     net/proxyconfigurationmanager.cpp
     net/reverseresolution.cpp
     net/smtpclient.cpp
+    net/vpnline.cpp
     path.cpp
     phonecontrol.cpp
     preferences.cpp

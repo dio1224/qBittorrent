@@ -49,6 +49,7 @@
 #include "base/bittorrent/session.h"
 #include "base/bittorrent/sessionstatus.h"
 #include "base/global.h"
+#include "base/net/vpnline.h"
 #include "base/preferences.h"
 #include "base/settingvalue.h"
 #include "base/utils/misc.h"
@@ -507,7 +508,15 @@ void WindowShell::fillSpeedMenu()
     say(tr("%1 downloaded").arg(friendlyUnit(status.totalPayloadDownload)));
     say(tr("%1 uploaded").arg(friendlyUnit(status.totalPayloadUpload)));
     m_speedMenu->addSection(tr("Connection"));
-    say(!session->isListening() ? tr("Offline: the port can't be opened") : status.hasIncomingConnections ? tr("Online") : tr("Online, but nobody can reach you directly"));
+    if (const auto *vpn = Net::VpnLine::instance(); vpn->isWaiting())
+        say(tr("Waiting for the VPN. Torrents only go through it"));
+    else if (vpn->isWanted())
+    {
+        say(tr("Only through %1").arg(vpn->name()));
+        say((vpn->line().port <= 0) ? tr("Turn on its port forwarding to reach more people") : status.hasIncomingConnections ? tr("Others can reach you") : tr("Nobody has reached you yet"));
+    }
+    else
+        say(!session->isListening() ? tr("Offline: the port can't be opened") : status.hasIncomingConnections ? tr("Online") : tr("Online, but nobody can reach you directly"));
     if (session->isDHTEnabled())
         say(tr("%1 DHT nodes").arg(status.dhtNodes));
     if (const qint64 free = session->freeDiskSpace(); free > 0)
@@ -605,6 +614,8 @@ void WindowShell::updateTitle()
     const BitTorrent::SessionStatus &status = session->status();
     if (session->isPaused())
         facts.append(tr("Paused"));
+    else if (Net::VpnLine::instance()->isWaiting())
+        facts.append(tr("Waiting for the VPN"));
     if (status.payloadDownloadRate > 0)
         facts.append(u"\u2193 "_s + Utils::Misc::friendlyUnit(status.payloadDownloadRate, true));
     if (status.payloadUploadRate > 0)

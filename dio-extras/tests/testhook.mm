@@ -214,6 +214,13 @@ namespace
         const Method where = class_getClassMethod(NSEvent.class, @selector(mouseLocation));
         const auto original = reinterpret_cast<NSPoint (*)(id, SEL)>(method_getImplementation(where));
         method_setImplementation(where, imp_implementationWithBlock(^(id self) { return isPointing ? pointer : original(self, @selector(mouseLocation)); }));
+        // what a window says about the pointer, too: without it a release went to wherever the real one happened to be
+        const Method inside = class_getInstanceMethod(NSWindow.class, @selector(mouseLocationOutsideOfEventStream));
+        const auto really = reinterpret_cast<NSPoint (*)(id, SEL)>(method_getImplementation(inside));
+        method_setImplementation(inside, imp_implementationWithBlock(^(NSWindow *self)
+        {
+            return isPointing ? [self convertPointFromScreen:pointer] : really(self, @selector(mouseLocationOutsideOfEventStream));
+        }));
     }
 }
 
@@ -865,7 +872,17 @@ QJsonObject TestHook::perform(const QJsonObject &step)
         qApp->installEventFilter(witness);
         __block NSMenu *shown = nil;
         NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-        id begins = [center addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *note) { shown = note.object; witness->note(u"MENU OPEN "_s + titlesOf(shown)); }];
+        id begins = [center addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *note)
+        {
+            shown = note.object;
+            witness->note(u"MENU OPEN "_s + titlesOf(shown));
+            // does what's chosen in it reach anybody?
+            for (QWidget *one : QApplication::allWidgets())
+            {
+                if (auto *menu = qobject_cast<QMenu *>(one))
+                    QObject::connect(menu, &QMenu::triggered, witness, [witness](const QAction *action) { witness->note(u"CHOSEN "_s + action->text()); });
+            }
+        }];
         id ends = [center addObserverForName:NSMenuDidEndTrackingNotification object:nil queue:nil usingBlock:^(NSNotification *) { shown = nil; witness->note(u"MENU GONE"_s); }];
         const auto at_ = [](const double seconds, const bool repeats, void (^block)(NSTimer *))
         {
@@ -920,6 +937,8 @@ QJsonObject TestHook::perform(const QJsonObject &step)
                     if ((one.level < NSPopUpMenuWindowLevel) || !one.visible)
                         continue;
                     witness->note(u"menu window %1 x %2"_s.arg(NSWidth(one.frame)).arg(NSHeight(one.frame)));
+                    // the pointer is there as well: what lies under the menu hears of it once that's closed
+                    pointer = [one convertPointToScreen:NSMakePoint(60, (NSHeight(one.frame) - down))];
                     for (const NSEventType type : {NSEventTypeMouseMoved, NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp})
                     {
                         [NSApp postEvent:[NSEvent mouseEventWithType:type location:NSMakePoint(60, (NSHeight(one.frame) - down)) modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime

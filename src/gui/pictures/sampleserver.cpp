@@ -241,7 +241,10 @@ QList<VideoIndex::Part> PartsReader::needs() const
     {
         if (left <= 0)
             break;
-        const qint64 to = std::min(part.to, (part.from + left));
+        qint64 to = std::min(part.to, (part.from + left));
+        // a clip from a stretch that's on the disk: nothing beyond that is loaded ahead of time
+        if ((m_sample->m_work == Sample::Work::Clip) && (part.from < m_sample->m_until))
+            to = std::min(to, m_sample->m_until);
         places += m_sample->neededFor(m_file, part.from, to);
         left -= to - part.from;
     }

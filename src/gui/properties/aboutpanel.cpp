@@ -85,6 +85,7 @@ namespace
     const int BUTTON_HEIGHT = 30;
     const int FACT_GAP = 11;
     const int PART_HEIGHT = 26;
+    const int FIRST_SCORE = 100;            // places below that are the title and the names
     const int FACE = 26;            // how large somebody is
     const int FACE_ROW = 31;
     const QColor DARK {24, 25, 29};
@@ -892,8 +893,8 @@ void AboutPanel::readContent()
 void AboutPanel::say()
 {
     QStringList text {m_head.second, m_head.facts.join(u", "_s)};
-    if (!m_head.rating.isEmpty())
-        text.append(tr("Rated %1").arg(m_head.rating));
+    for (const AboutFacts::Score &score : asConst(m_head.scores))
+        text.append(score.by.isEmpty() ? tr("Rated %1").arg(score.value) : score.text());
     text.append(m_head.badges.join(u", "_s));
     text.append(m_head.story);
     for (const AboutFacts::Fact &fact : asConst(m_facts))
@@ -1460,10 +1461,41 @@ void AboutPanel::paintHead(QPainter &painter) const
         y += high + 3;
     }
 
-    QString facts = m_head.facts.join(u" \u00B7 "_s);
-    if (!m_head.rating.isEmpty())
-        facts += (facts.isEmpty() ? QString() : u" \u00B7 "_s) + u"\u2605 "_s + m_head.rating;
-    line(facts, fontOf(12.5), ink.soft, 7);
+    // What others thought of it stands behind that, or on a line of its own when there's no room. A click on one of them opens its page
+    m_scoreRects.clear();
+    const QString dot = u" \u00B7 "_s;
+    const QFont small = fontOf(12.5);
+    const QFontMetricsF smallMetrics {small};
+    QString facts = m_head.facts.join(dot);
+    QStringList scores;
+    for (const AboutFacts::Score &score : asConst(m_head.scores))
+        scores.append(score.text());
+    if (!facts.isEmpty() && !scores.isEmpty() && (smallMetrics.horizontalAdvance(facts + dot + scores.join(dot)) > area.width()))
+    {
+        line(facts, small, ink.soft, 3);
+        facts.clear();
+    }
+    QList<std::pair<int, int>> places;
+    for (const QString &score : asConst(scores))
+    {
+        if (!facts.isEmpty())
+            facts += dot;
+        places.append({static_cast<int>(facts.size()), static_cast<int>(score.size())});
+        facts += score;
+    }
+    if (!facts.isEmpty() && ((y + smallMetrics.height()) <= bottom))
+    {
+        const int score = m_hoveredPlace - FIRST_SCORE;
+        const int high = drawText(&painter, QRectF(area.x(), y, area.width(), 100), facts, small, ink.soft, 1, nullptr
+            , (((score >= 0) && (score < places.size())) ? places[score] : std::pair(-1, 0)));
+        for (const auto &[from, length] : asConst(places))
+        {
+            const qreal left = smallMetrics.horizontalAdvance(facts.left(from));
+            const qreal wide = smallMetrics.horizontalAdvance(facts.mid(from, length));
+            m_scoreRects.append(QRectF((area.x() + left), y, wide, (high + 3)).toAlignedRect().intersected(area));
+        }
+        y += high + 7;
+    }
 
     if (!m_head.badges.isEmpty() && ((y + 18) <= bottom))
     {
@@ -1644,6 +1676,16 @@ LookFor AboutPanel::lookAt(const QPoint &pos, int *place) const
     return {};
 }
 
+int AboutPanel::scoreAt(const QPoint &pos) const
+{
+    for (qsizetype i = 0; i < std::min(m_scoreRects.size(), m_head.scores.size()); ++i)
+    {
+        if (m_scoreRects[i].contains(pos) && !m_head.scores[i].link.isEmpty())
+            return static_cast<int>(i);
+    }
+    return -1;
+}
+
 int AboutPanel::factAt(const QPoint &pos, int *spot) const
 {
     if (spot)
@@ -1777,10 +1819,14 @@ void AboutPanel::openLink(const AboutFacts::Fact &fact, const QPoint &globalPos)
     }
     else if (fact.link == u"user:")
     {
-        QMenu menu;
-        MoreFrom::fillMenu(&menu, m_release.names, (m_id.isValid() ? Pictures::instance()->uploadersOf(m_id) : m_result.uploaders), [this](const MoreFrom &more) { emit moreRequested(more); });
-        if (!menu.isEmpty())
-            menu.exec(globalPos);
+        // not one that ends with this function: the system's own menu only says what was chosen after that, and nobody was left to hear it (Dio, Jan 1)
+        auto *menu = new QMenu(this);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        MoreFrom::fillMenu(menu, m_release.names, (m_id.isValid() ? Pictures::instance()->uploadersOf(m_id) : m_result.uploaders), [this](const MoreFrom &more) { emit moreRequested(more); });
+        if (menu->isEmpty())
+            menu->deleteLater();
+        else
+            menu->popup(globalPos);
     }
     else
     {
@@ -1799,6 +1845,8 @@ bool AboutPanel::event(QEvent *event)
         QStringList lines;
         if (!look.isEmpty())
             lines.append(look.tip());
+        if (const int score = scoreAt(help->pos()); score >= 0)
+            lines.append(m_head.scores[score].link.contains(u"imdb.com") ? tr("Open its page on IMDb") : tr("Open its page on Rotten Tomatoes"));
         if (isTitle && (torrent || !m_result.name.isEmpty()))
             lines.append(torrent ? torrent->name() : m_result.name);
         QToolTip::showText(help->globalPos(), lines.join(u'\n'), this);
@@ -1812,6 +1860,8 @@ void AboutPanel::mouseMoveEvent(QMouseEvent *event)
     const QPoint pos = event->position().toPoint();
     int place = -1;
     lookAt(pos, &place);
+    if (const int score = scoreAt(pos); (place < 0) && (score >= 0))
+        place = FIRST_SCORE + score;
     setCursor(((place >= 0) || (m_isStoryCut && m_storyRect.contains(pos))) ? Qt::PointingHandCursor : Qt::ArrowCursor);
     if (place != m_hoveredPlace)
     {
@@ -1836,6 +1886,11 @@ void AboutPanel::mouseReleaseEvent(QMouseEvent *event)
         const QPoint pos = event->position().toPoint();
         if (m_isStoryCut && m_storyRect.contains(pos))
             return showStory(event->globalPosition().toPoint());
+        if (const int score = scoreAt(pos); score >= 0)
+        {
+            QDesktopServices::openUrl(QUrl(m_head.scores[score].link));
+            return;
+        }
         if (const LookFor look = lookAt(pos); !look.isEmpty())
         {
             emit lookRequested(look);

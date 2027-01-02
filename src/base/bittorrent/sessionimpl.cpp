@@ -90,6 +90,7 @@
 #include "base/logger.h"
 #include "base/net/downloadmanager.h"
 #include "base/net/proxyconfigurationmanager.h"
+#include "base/net/vpnline.h"
 #include "base/preferences.h"
 #include "base/profile.h"
 #include "base/unicodestrings.h"
@@ -689,6 +690,24 @@ SessionImpl::SessionImpl(QObject *parent)
         const QHash<TorrentID, TorrentImpl *> torrents {m_torrents};
         for (TorrentImpl *torrent : torrents)
             processTorrentShareLimits(torrent);
+    });
+
+    // Dio: known before anything is sent
+    auto *vpn = new Net::VpnLine(this);
+    connect(vpn, &Net::VpnLine::changed, this, [this](const bool isOther)
+    {
+        configureListeningInterface();
+        m_isLineNew = true;
+        // who was connected around it, or through one that's gone, stays so otherwise
+        if (isOther && !m_isPaused && isRestored())
+        {
+            m_nativeSession->pause();
+            QTimer::singleShot(1s, this, [this]
+            {
+                if (!m_isPaused)
+                    m_nativeSession->resume();
+            });
+        }
     });
 
     initializeNativeSession();
@@ -1440,8 +1459,9 @@ void SessionImpl::configure()
     m_nativeSession->apply_settings(loadLTSettings());
     configureComponents();
 
-    if (isListenInterfaceChanged && isReannounceWhenAddressChangedEnabled())
+    if (isListenInterfaceChanged && (isReannounceWhenAddressChangedEnabled() || m_isLineNew))
         reannounceToAllTrackers();
+    m_isLineNew = false;
 
     m_deferredConfigureScheduled = false;
 }
@@ -2312,12 +2332,15 @@ void SessionImpl::applyNetworkInterfacesSettings(lt::settings_pack &settingsPack
     if (m_listenInterfaceConfigured)
         return;
 
-    if (port() > 0)  // user has specified port number
+    // Dio: the VPN's port comes first
+    const auto *vpn = Net::VpnLine::instance();
+    const int port = (vpn->line().port > 0) ? vpn->line().port : this->port();
+    if (port > 0)  // user has specified port number
         settingsPack.set_int(lt::settings_pack::max_retry_port_bind, 0);
 
     QStringList endpoints;
     QStringList outgoingInterfaces;
-    QStringList portStrings = {u':' + QString::number(port())};
+    QStringList portStrings = {u':' + QString::number(port)};
     if (isSSLEnabled())
         portStrings.append(u':' + QString::number(sslPort()) + u's');
 
@@ -3762,6 +3785,10 @@ void SessionImpl::setDownloadPath(const Path &path)
 QStringList SessionImpl::getListeningIPs() const
 {
     QStringList IPs;
+
+    // Dio: nothing but the VPN. Without one it's a network that doesn't exist, so nothing can go out
+    if (const auto *vpn = Net::VpnLine::instance(); vpn->isWanted())
+        return {vpn->line().isThere() ? vpn->line().address : u"no-vpn"_s};
 
     const QString ifaceName = networkInterface();
     const QString ifaceAddr = networkInterfaceAddress();

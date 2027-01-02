@@ -157,7 +157,8 @@ private:
     QModelIndexList mapToSource(const QModelIndexList &indexes) const;
     QModelIndex mapFromSource(const QModelIndex &index) const;
     bool loadSettings();
-    QList<BitTorrent::Torrent *> getSelectedTorrents() const;
+    QList<BitTorrent::Torrent *> getSelectedTorrents() const;       // while a menu of them is open: the ones it was opened for
+    void applyTo(const QList<BitTorrent::TorrentID> &ids, const std::function<void (BitTorrent::Torrent *)> &fn) const;
     void askAddTagsForSelection();
     void editTorrentTrackers();
     void manageTorrentContent();
@@ -194,4 +195,6 @@ private:
     QPointer<AboutPanel> m_panel;
     ListViews *m_views = nullptr;
     const BitTorrent::Torrent *m_shownTorrent = nullptr;
+    QList<BitTorrent::TorrentID> m_meant;   // by the menu that's open
+    const QObject *m_menu = nullptr;
 };

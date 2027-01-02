@@ -162,7 +162,7 @@ PictureRow::Content TransferListDelegate::contentOf(const QModelIndex &index, QS
         {
             detail.append(Utils::Misc::friendlyUnit(speed, true));
             if ((eta > 0) && (eta < MAX_ETA))
-                detail.append(tr("%1 left").arg(Utils::Misc::userFriendlyDuration(eta)));
+                detail.append(tr("%1 left").arg(Utils::Misc::durationInWords(eta)));
         }
         else
         {

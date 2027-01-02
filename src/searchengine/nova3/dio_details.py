@@ -1,4 +1,4 @@
-# VERSION: 1.17
+# VERSION: 1.18
 # Dio's build: reads a torrent's own page (description, MediaInfo, file list) and reports
 # quality details the name doesn't show, such as Dolby Vision or Atmos, and the page's pictures.
 #
@@ -678,8 +678,8 @@ def serve_one(asked):
             import dio_titles
             found = dio_titles.about(asked.get("name", ""), asked.get("files") or [], asked.get("kind", ""))
             answer.update({"about": found or {}, "ok": bool(found)})
-            if dio_titles.lacks_faces(found):       # who is in it takes longer: the same answer comes once more then
-                FACES.submit(lambda: say(dict(answer, about=dio_titles.with_faces(found))))
+            if dio_titles.lacks_more(found):        # who is in it and what people thought of it takes longer: the same answer comes once more then
+                FACES.submit(lambda: say(dict(answer, about=dio_titles.with_more(found))))
         elif what == "works":
             answer["key"] = asked["key"]
             import dio_titles

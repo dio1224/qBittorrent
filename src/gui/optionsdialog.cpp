@@ -58,6 +58,7 @@
 #include "base/exceptions.h"
 #include "base/global.h"
 #include "base/net/portforwarder.h"
+#include "base/net/vpnline.h"
 #include "base/net/proxyconfigurationmanager.h"
 #include "base/net/smtpclient.h"
 #include "base/path.h"
@@ -907,6 +908,25 @@ void OptionsDialog::loadConnectionTabOptions()
 
     m_ui->comboProtocol->setCurrentIndex(static_cast<int>(session->btProtocol()));
     m_ui->spinPort->setValue(session->port());
+
+    // Dio: with the VPN its own port counts, and nothing has to be set up
+    const auto showVPN = [this]
+    {
+        const auto *vpn = Net::VpnLine::instance();
+        const bool isWanted = m_ui->checkOnlyVPN->isChecked();
+        const int port = vpn->isWanted() ? vpn->line().port : 0;
+        m_ui->labelVPN->setText(!isWanted ? tr("Torrents use every network this Mac has, even while a VPN is on. Everybody sharing them sees your address at home.")
+            : !vpn->isWanted() ? tr("The VPN is found by itself. Torrents wait while it's off.")
+            : vpn->isWaiting() ? tr("No VPN is on now, so torrents wait. They go on by themselves once it is.")
+            : (port > 0) ? tr("%1 is on, and others can reach you through its port %2. Torrents wait while it's off.").arg(vpn->name(), QString::number(port))
+            : tr("%1 is on. Turn on port forwarding in its app to reach more people. Torrents wait while it's off.").arg(vpn->name()));
+        m_ui->ListeningPortBox->setEnabled(!isWanted || (vpn->isWanted() && !vpn->isWaiting() && (port == 0)));
+    };
+    m_ui->checkOnlyVPN->setChecked(Net::VpnLine::instance()->isWanted());
+    connect(m_ui->checkOnlyVPN, &QAbstractButton::toggled, this, showVPN);
+    connect(m_ui->checkOnlyVPN, &QAbstractButton::toggled, this, &ThisType::enableApplyButton);
+    connect(Net::VpnLine::instance(), &Net::VpnLine::changed, this, showVPN);
+    showVPN();
     m_ui->checkUPnP->setChecked(Net::PortForwarder::instance()->isEnabled());
 
     int intValue = session->maxConnections();
@@ -1068,6 +1088,7 @@ void OptionsDialog::saveConnectionTabOptions() const
 
     session->setBTProtocol(static_cast<BitTorrent::BTProtocol>(m_ui->comboProtocol->currentIndex()));
     session->setPort(getPort());
+    Net::VpnLine::instance()->setWanted(m_ui->checkOnlyVPN->isChecked());
     Net::PortForwarder::instance()->setEnabled(isUPnPEnabled());
 
     session->setMaxConnections(getMaxConnections());

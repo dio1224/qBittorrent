@@ -85,6 +85,16 @@ namespace AboutFacts
         QStringList faces;          // of the ones in the spots, as web addresses. Empty: there are none
     };
 
+    // What others thought of it
+    struct Score
+    {
+        QString by;                 // "IMDb", "Rotten Tomatoes", "Audience". Empty: just the stars
+        QString value;              // "7.2", "85%"
+        QString link;               // the page that says so
+
+        QString text() const;
+    };
+
     // An episode, a track or a chapter
     struct Part
     {
@@ -106,7 +116,7 @@ namespace AboutFacts
         QList<Spot> secondSpots;
         bool isByName = false;      // the second line is whoever made it, and stands out
         QStringList facts;          // "Drama, Fantasy", "2011", "58 min"
-        QString rating;
+        QList<Score> scores;
         QStringList badges;         // "4K", "Dolby Vision"
         QString story;
         QString symbol;             // for when there's no picture

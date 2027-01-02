@@ -85,6 +85,8 @@ namespace Utils::Misc
     // Take a number of seconds and return a user-friendly
     // time duration like "1d 2h 10m".
     QString userFriendlyDuration(qlonglong seconds, qlonglong maxCap = -1, TimeResolution resolution = TimeResolution::Minutes);
+    // Dio: the same in words, for where there's room for them: "12 min", "23 hr 14 min", "1 day 3 hr", "5 days"
+    QString durationInWords(qlonglong seconds, qlonglong maxCap = -1);
 
     QString languageToLocalizedString(QStringView localeStr);
 }

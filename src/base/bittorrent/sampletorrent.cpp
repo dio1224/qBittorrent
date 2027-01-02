@@ -115,6 +115,38 @@ bool SampleTorrent::has(const Part &part) const
     return m_blocks->has(part.from, part.to);
 }
 
+QList<SampleTorrent::Part> SampleTorrent::onDisk(const Part &part) const
+{
+    QList<Part> places;
+    if (isHidden() || !m_handle.is_valid())
+        return places;
+    try
+    {
+        const std::shared_ptr<const lt::torrent_info> info = m_handle.torrent_file();
+        if (!info)
+            return places;
+        // all of them at once: each question has to wait for libtorrent's own thread
+        const lt::torrent_status status = m_handle.status(lt::torrent_handle::query_pieces);
+        const qint64 length = info->piece_length();
+        const qint64 end = std::min<qint64>(part.to, info->total_size());
+        for (qint64 from = std::max<qint64>(0, part.from); from < end;)
+        {
+            const int piece = static_cast<int>(from / length);
+            const qint64 next = std::min(end, ((piece + 1) * length));
+            if (status.is_seeding || ((piece < status.pieces.size()) && status.pieces[lt::piece_index_t(piece)]))
+            {
+                if (!places.isEmpty() && (places.last().to == from))
+                    places.last().to = next;
+                else
+                    places.append({.from = from, .to = next});
+            }
+            from = next;
+        }
+    }
+    catch (const std::exception &) {}  // it went away just now
+    return places;
+}
+
 bool SampleTorrent::isComing([[maybe_unused]] const qint64 from) const
 {
     return m_handle.is_valid() && !isPaused();

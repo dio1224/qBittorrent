@@ -1,8 +1,9 @@
-# VERSION: 1.09
+# VERSION: 1.10
 # Dio's build: what a download is. The film or the show with its cast, the album with its tracks, the audiobook with its
 # narrator, the book, the game. Only services that are open to everyone: Cinemeta and TVmaze (films and shows), AniList
 # (anime), Wikidata and IMDb's search box (who is in a film, and their faces), iTunes and Deezer (music), Audible's catalog (audiobooks), Open Library (books), Steam's shop (games). Nothing
-# comes back unless the title, and the year when there is one, fit.
+# comes back unless the title, and the year when there is one, fit. What the critics and the audience thought of a film or a show is read from its page
+# on Rotten Tomatoes.
 #
 #   about(name, files, kind) -> {"kind": "movie", "title": ..., "year": ..., "cast": [...], "poster": ..., ...} or None
 #
@@ -10,11 +11,13 @@
 # "audiobook", "game" or ""), going by what most of it is.
 
 import html
+import json
 import re
 import threading
 import time
 import urllib.error
 import urllib.parse
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 import dio_artwork as art
@@ -212,6 +215,100 @@ def with_faces(out):
     return out
 
 
+# ---- What people thought of it
+
+TOMATOES = "https://www.rottentomatoes.com/"
+LAST, TURN = [0.0], threading.Lock()
+
+
+def percent(value):
+    m = re.fullmatch(r"\s*(\d{1,3})\s*%?\s*", str(value if value is not None else ""))
+    return int(m.group(1)) if m and int(m.group(1)) <= 100 else None
+
+
+def page_scores(where):
+    """{"name", "day", "people", "critics": 85, "audience": 81, "certified": True} from its own page. {}: there's no such page. None: it couldn't be had."""
+    with TURN:                      # not one right after the other
+        wait = LAST[0] + .6 - time.monotonic()
+        LAST[0] = time.monotonic() + max(0, wait)
+    time.sleep(max(0, wait))
+    try:
+        request = urllib.request.Request(TOMATOES + where, headers={"User-Agent": "Sharewright/1.0 (one person's app; reads the scores of what he looks at)", "Accept": "text/html"})
+        with urllib.request.urlopen(request, timeout=15) as response:  # nosec B310
+            text = response.read(3_000_000).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return {} if e.code in (404, 410) else None
+    except Exception:  # noqa: BLE001
+        return None
+    out, people = {}, []
+    for part in re.findall(r'<script type="application/ld\+json">(.*?)</script>', text, re.S):         # what it tells search engines
+        try:
+            told = json.loads(part)
+        except ValueError:
+            continue
+        if not isinstance(told, dict) or told.get("@type") not in ("Movie", "TVSeries"):
+            continue
+        out.update(name=html.unescape(told.get("name") or ""), day=day(told.get("dateCreated") or told.get("datePublished") or told.get("startDate")))
+        for who in ("actor", "actors", "director", "creator", "author"):
+            people += [p.get("name") for p in (told.get(who) if isinstance(told.get(who), list) else [told.get(who)]) if isinstance(p, dict) and isinstance(p.get("name"), str)]
+        rated = told.get("aggregateRating") or {}
+        if rated.get("name") == "Tomatometer":
+            out["critics"] = percent(rated.get("ratingValue"))
+    try:
+        told = json.loads(re.search(r'<script[^>]+id="media-scorecard-json"[^>]*>(.*?)</script>', text, re.S).group(1))
+        critics, audience = told.get("criticsScore") or {}, told.get("audienceScore") or {}
+        out.update(critics=percent(critics.get("scorePercent") or critics.get("score")), certified=bool(critics.get("certified")),
+                   audience=None if told.get("hideAudienceScore") else percent(audience.get("scorePercent") or audience.get("score")))
+    except (AttributeError, ValueError):
+        pass
+    return dict({k: v for k, v in out.items() if v is not None and v is not False}, people=people) if out.get("name") else None
+
+
+def addresses(title, year, kind):
+    """Where its page may be: it's called like the film, with the year when there's more than one of that name. Old ones leave "the" out."""
+    name = re.sub(r"[^a-z0-9]+", "_", fold(re.sub(r"['\u2019`.]", "", title.replace("&", " and "))) or "").strip("_")
+    if not name:
+        return []
+    root, short = ("m/" if kind == "movie" else "tv/"), re.sub(r"^(?:the|a|an)_(?=.)", "", name)
+    return list(dict.fromkeys(root + n for n in (name, "%s_%d" % (name, year) if year else name, short, "%s_%d" % (short, year) if year else short)))
+
+
+def scores(about_):
+    """What the critics and the audience of Rotten Tomatoes thought of it, and where it says so. {"at": ...} alone: it isn't there. None: it couldn't be asked."""
+    title, year, kind = about_.get("title") or "", about_.get("year") or 0, about_.get("kind")
+    known = {fold(n) for k in ("cast", "director", "creator", "writer") for n in names(about_.get(k))}
+    for where in addresses(title, year, kind):
+        page = page_scores(where)
+        if page is None:
+            return None
+        # the same name isn't enough: the same year, or the same people
+        began = number(page.get("day"))
+        if not page or fold(page["name"]) != fold(title) and plain(page["name"]) != plain(title):
+            continue
+        if known & {fold(p) for p in page["people"]} or began and year and abs(began - year) <= 1:
+            return dict({k: page[k] for k in ("critics", "audience", "certified") if k in page}, page=TOMATOES + where, at=int(time.time()))
+    return {"at": int(time.time())}
+
+
+def lacks_scores(out):
+    return bool(out) and out.get("kind") in ("movie", "show") and bool(out.get("title")) and "scores" not in out
+
+
+def lacks_more(out):
+    return lacks_faces(out) or lacks_scores(out)
+
+
+def with_more(out):
+    """What takes longer: who is in it, and what people thought of it."""
+    with ThreadPoolExecutor(1) as pool:
+        told = pool.submit(scores, out) if lacks_scores(out) else None
+        out = with_faces(out) if lacks_faces(out) else dict(out)
+        told = told.result() if told else None
+    if told is not None:
+        out["scores"] = told
+    return out
+
+
 def film(v):
     found = film_called(v)
     if not found and v["year"]:
@@ -303,7 +400,8 @@ def show(v):
         out.setdefault("runtime", s.get("averageRuntime") or s.get("runtime") or 0)
         out.setdefault("poster", (s.get("image") or {}).get("original") or "")
         if (s.get("rating") or {}).get("average"):
-            out.setdefault("rating", str(s["rating"]["average"]))
+            if "rating" not in out:
+                out.update(rating=str(s["rating"]["average"]), rated="TVmaze")
         out["network"] = (s.get("network") or s.get("webChannel") or {}).get("name") or ""
         out["status"] = s.get("status") or ""
         out["language"] = [s["language"]] if s.get("language") else []
@@ -371,7 +469,7 @@ def anime(v):
         out = {
             "kind": "movie" if m.get("format") == "MOVIE" else "show", "title": m["title"].get("english") or m["title"].get("romaji"), "original": m["title"].get("romaji") or "",
             "year": m.get("seasonYear") or start.get("year") or 0, "runtime": m.get("duration") or 0, "genres": names(m.get("genres")),
-            "rating": "%.1f" % (m["averageScore"] / 10) if m.get("averageScore") else "", "plot": clean(m.get("description")), "director": director,
+            "rating": "%.1f" % (m["averageScore"] / 10) if m.get("averageScore") else "", "rated": "AniList" if m.get("averageScore") else "", "plot": clean(m.get("description")), "director": director,
             "studio": [n["name"] for n in ((m.get("studios") or {}).get("nodes")) or []], "status": (m.get("status") or "").replace("_", " ").capitalize(),
             "poster": (m.get("coverImage") or {}).get("extraLarge") or "", "backdrop": m.get("bannerImage") or "", "language": ["Japanese"],
             "released": "%04d-%02d-%02d" % (start["year"], start["month"], start["day"]) if start.get("day") else "",
@@ -745,7 +843,7 @@ def works(name):
 
 
 def about(name, files=(), kind=""):
-    """What's quick to have. When lacks_faces() says so, with_faces() has the rest."""
+    """What's quick to have. When lacks_more() says so, with_more() has the rest."""
     if art.private(name):
         return None
     files = [f for f in files if isinstance(f, str)]
@@ -759,7 +857,6 @@ def about(name, files=(), kind=""):
 
 
 if __name__ == "__main__":
-    import json
     import sys
     it = about(sys.argv[1], sys.argv[3:], sys.argv[2] if len(sys.argv) > 2 else "")
-    print(json.dumps(with_faces(it) if lacks_faces(it) else it, ensure_ascii=False, indent=1))
+    print(json.dumps(with_more(it) if lacks_more(it) else it, ensure_ascii=False, indent=1))

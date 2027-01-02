@@ -53,6 +53,7 @@
 #include "base/bittorrent/torrent.h"
 #include "base/bittorrent/torrentdescriptor.h"
 #include "base/global.h"
+#include "base/net/vpnline.h"
 #include "base/http/constants.h"
 #include "base/http/environment.h"
 #include "base/http/request.h"
@@ -518,6 +519,7 @@ QByteArray PhoneControl::torrentList() const
 
     const BitTorrent::SessionStatus &status = session->status();
     return toJson({{u"on"_s, true}, {u"nas"_s, true}, {u"search"_s, true}, {u"down"_s, status.payloadDownloadRate}, {u"up"_s, status.payloadUploadRate}, {u"list"_s, list}
+        , {u"waits"_s, Net::VpnLine::instance()->isWaiting()}
         , {u"room"_s, (m_roomHandler ? m_roomHandler() : QJsonArray())}});
 }
 

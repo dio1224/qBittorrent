@@ -783,6 +783,7 @@ namespace BitTorrent
         CachedSettingValue<int> m_port;
         CachedSettingValue<bool> m_sslEnabled;
         CachedSettingValue<int> m_sslPort;
+        bool m_isLineNew = false;           // Dio: the VPN's tunnel or port is another one now
         CachedSettingValue<QString> m_networkInterface;
         CachedSettingValue<QString> m_networkInterfaceName;
         CachedSettingValue<QString> m_networkInterfaceAddress;

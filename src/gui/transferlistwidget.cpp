@@ -112,6 +112,19 @@ namespace
         return torrentIDs;
     }
 
+    // the ones of them that are still there
+    QList<BitTorrent::Torrent *> torrentsOf(const QList<BitTorrent::TorrentID> &ids)
+    {
+        QList<BitTorrent::Torrent *> torrents;
+        torrents.reserve(ids.size());
+        for (const BitTorrent::TorrentID &id : ids)
+        {
+            if (BitTorrent::Torrent *torrent = BitTorrent::Session::instance()->getTorrent(id))
+                torrents << torrent;
+        }
+        return torrents;
+    }
+
     bool torrentContainsPreviewableFiles(const BitTorrent::Torrent *const torrent)
     {
         if (!torrent->hasMetadata())
@@ -341,6 +354,10 @@ void TransferListWidget::torrentDoubleClicked()
 
 QList<BitTorrent::Torrent *> TransferListWidget::getSelectedTorrents() const
 {
+    // One may leave the list while the menu is open, or another be selected: what's chosen there is still about the same ones
+    if (m_menu)
+        return torrentsOf(m_meant);
+
     const QModelIndexList selectedRows = selectionModel()->selectedRows();
 
     QList<BitTorrent::Torrent *> torrents;
@@ -367,6 +384,9 @@ void TransferListWidget::setSelectedTorrentsLocation()
     if (torrents.isEmpty())
         return;
 
+    // what's asked below is about these, whatever is selected by the time it's answered
+    const QList<BitTorrent::TorrentID> ids = extractIDs(torrents);
+
     // Dio: moving an unfinished download is how half-downloaded movies end up on the NAS
     QStringList unfinished;
     for (const BitTorrent::Torrent *torrent : torrents)
@@ -388,24 +408,24 @@ void TransferListWidget::setSelectedTorrentsLocation()
             return;
     }
 
-    const Path oldLocation = torrents[0]->savePath();
+    const QList<BitTorrent::Torrent *> stillThere = torrentsOf(ids);
+    if (stillThere.isEmpty())
+        return;
+
+    const Path oldLocation = stillThere[0]->savePath();
 
     auto *fileDialog = new QFileDialog(this, tr("Choose save path"), oldLocation.data());
     fileDialog->setAttribute(Qt::WA_DeleteOnClose);
     fileDialog->setFileMode(QFileDialog::Directory);
     fileDialog->setOptions(QFileDialog::DontConfirmOverwrite | QFileDialog::ShowDirsOnly | QFileDialog::HideNameFilterDetails);
-    connect(fileDialog, &QDialog::accepted, this, [this, fileDialog]()
+    connect(fileDialog, &QDialog::accepted, this, [ids, fileDialog]()
     {
-        const QList<BitTorrent::Torrent *> torrents = getSelectedTorrents();
-        if (torrents.isEmpty())
-            return;
-
         const Path newLocation {fileDialog->selectedFiles().constFirst()};
         if (!newLocation.exists())
             return;
 
         // Actually move storage
-        for (BitTorrent::Torrent *const torrent : torrents)
+        for (BitTorrent::Torrent *const torrent : asConst(torrentsOf(ids)))
         {
             torrent->setAutoTMMEnabled(false);
             torrent->setSavePath(newLocation);
@@ -482,11 +502,10 @@ void TransferListWidget::deleteSelectedTorrents(const bool deleteLocalFiles)
     {
         auto *dialog = new DeletionConfirmationDialog(this, torrents.size(), torrents[0]->name(), deleteLocalFiles);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
-        connect(dialog, &DeletionConfirmationDialog::accepted, this, [this, dialog]()
+        // the ones it names, and no others that came to be selected while it waited
+        connect(dialog, &DeletionConfirmationDialog::accepted, this, [ids = extractIDs(torrents), dialog]()
         {
-            // Some torrents might be removed when waiting for user input, so refetch the torrent list
-            // NOTE: this will only work when dialog is modal
-            removeTorrents(getSelectedTorrents(), dialog->isRemoveContentSelected());
+            removeTorrents(torrentsOf(ids), dialog->isRemoveContentSelected());
         });
         dialog->open();
     }
@@ -701,6 +720,7 @@ void TransferListWidget::setTorrentOptions()
 
 void TransferListWidget::recheckSelectedTorrents()
 {
+    const QList<BitTorrent::TorrentID> ids = extractIDs(getSelectedTorrents());
     if (Preferences::instance()->confirmTorrentRecheck())
     {
         bool isAlways = false;
@@ -710,7 +730,7 @@ void TransferListWidget::recheckSelectedTorrents()
             Preferences::instance()->setConfirmTorrentRecheck(false);
     }
 
-    for (BitTorrent::Torrent *const torrent : asConst(getSelectedTorrents()))
+    for (BitTorrent::Torrent *const torrent : asConst(torrentsOf(ids)))
         torrent->forceRecheck();
 }
 
@@ -806,25 +826,28 @@ void TransferListWidget::setSelectedFirstLastPiecePrio(const bool enabled) const
 
 void TransferListWidget::setSelectedAutoTMMEnabled(const bool enabled)
 {
+    const QList<BitTorrent::TorrentID> ids = extractIDs(getSelectedTorrents());
     if (enabled && !Shell::ask(this, tr("Let the category choose the folder?"), tr("The files are moved there if they're somewhere else now."), tr("Move Them")))
         return;
 
-    for (BitTorrent::Torrent *const torrent : asConst(getSelectedTorrents()))
+    for (BitTorrent::Torrent *const torrent : asConst(torrentsOf(ids)))
         torrent->setAutoTMMEnabled(enabled);
 }
 
 void TransferListWidget::askNewCategoryForSelection()
 {
+    const QList<BitTorrent::TorrentID> ids = extractIDs(getSelectedTorrents());
     const QString newCategoryName = TorrentCategoryDialog::createCategory(this);
     if (!newCategoryName.isEmpty())
-        setSelectionCategory(newCategoryName);
+        applyTo(ids, [&newCategoryName](BitTorrent::Torrent *torrent) { torrent->setCategory(newCategoryName); });
 }
 
 void TransferListWidget::askAddTagsForSelection()
 {
+    const QList<BitTorrent::TorrentID> ids = extractIDs(getSelectedTorrents());
     const TagSet tags = askTagsForSelection(tr("Add tags"));
     for (const Tag &tag : tags)
-        addSelectionTag(tag);
+        applyTo(ids, [&tag](BitTorrent::Torrent *torrent) { torrent->addTag(tag); });
 }
 
 void TransferListWidget::editTorrentTrackers()
@@ -854,9 +877,9 @@ void TransferListWidget::editTorrentTrackers()
     trackerDialog->setAttribute(Qt::WA_DeleteOnClose);
     trackerDialog->setTrackers(commonTrackers);
 
-    connect(trackerDialog, &QDialog::accepted, this, [torrents, trackerDialog]()
+    connect(trackerDialog, &QDialog::accepted, this, [ids = extractIDs(torrents), trackerDialog]()
     {
-        for (BitTorrent::Torrent *torrent : torrents)
+        for (BitTorrent::Torrent *torrent : asConst(torrentsOf(ids)))
             torrent->replaceTrackers(trackerDialog->trackers());
     });
 
@@ -865,15 +888,11 @@ void TransferListWidget::editTorrentTrackers()
 
 void TransferListWidget::manageTorrentContent()
 {
-    const QModelIndexList selectedIndexes = selectionModel()->selectedRows();
-    if ((selectedIndexes.size() != 1) || !selectedIndexes.first().isValid())
+    const QList<BitTorrent::Torrent *> torrents = getSelectedTorrents();
+    if (torrents.size() != 1)
         return;
 
-    const QModelIndex modelIndex = m_listModel->index(mapToSource(selectedIndexes.first()).row(), TransferListModel::TR_NAME);
-    BitTorrent::Torrent *const torrent = m_listModel->torrentHandle(modelIndex);
-    if (!torrent)
-        return;
-
+    BitTorrent::Torrent *const torrent = torrents.first();
     auto *dialog = new TorrentContentLayoutDialog(torrent, this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     connect(torrent, &QObject::destroyed, dialog, &QDialog::reject);
@@ -882,16 +901,17 @@ void TransferListWidget::manageTorrentContent()
 
 void TransferListWidget::exportTorrent()
 {
-    if (getSelectedTorrents().isEmpty())
+    const QList<BitTorrent::TorrentID> ids = extractIDs(getSelectedTorrents());
+    if (ids.isEmpty())
         return;
 
     auto *fileDialog = new QFileDialog(this, tr("Choose folder to save exported .torrent files"));
     fileDialog->setAttribute(Qt::WA_DeleteOnClose);
     fileDialog->setFileMode(QFileDialog::Directory);
     fileDialog->setOptions(QFileDialog::ShowDirsOnly);
-    connect(fileDialog, &QFileDialog::fileSelected, this, [this](const QString &dir)
+    connect(fileDialog, &QFileDialog::fileSelected, this, [this, ids](const QString &dir)
     {
-        const QList<BitTorrent::Torrent *> torrents = getSelectedTorrents();
+        const QList<BitTorrent::Torrent *> torrents = torrentsOf(ids);
         if (torrents.isEmpty())
             return;
 
@@ -934,8 +954,9 @@ void TransferListWidget::exportTorrent()
 
 void TransferListWidget::confirmRemoveAllTagsForSelection()
 {
+    const QList<BitTorrent::TorrentID> ids = extractIDs(getSelectedTorrents());
     if (Shell::ask(this, tr("Remove all tags from the selected downloads?"), {}, tr("Remove Tags")))
-        clearSelectionTags();
+        applyTo(ids, [](BitTorrent::Torrent *torrent) { torrent->clearTags(); });
 }
 
 TagSet TransferListWidget::askTagsForSelection(const QString &dialogTitle)
@@ -972,37 +993,29 @@ TagSet TransferListWidget::askTagsForSelection(const QString &dialogTitle)
 
 void TransferListWidget::applyToSelectedTorrents(const std::function<void (BitTorrent::Torrent *const)> &fn)
 {
-    // Changing the data may affect the layout of the sort/filter model, which in turn may invalidate
-    // the indexes previously obtained from selection model before we process them all.
-    // Therefore, we must map all the selected indexes to source before start processing them.
-    const QModelIndexList sourceRows = mapToSource(selectionModel()->selectedRows());
-    for (const QModelIndex &index : sourceRows)
-    {
-        BitTorrent::Torrent *const torrent = m_listModel->torrentHandle(index);
-        Q_ASSERT(torrent);
+    applyTo(extractIDs(getSelectedTorrents()), fn);
+}
+
+void TransferListWidget::applyTo(const QList<BitTorrent::TorrentID> &ids, const std::function<void (BitTorrent::Torrent *)> &fn) const
+{
+    for (BitTorrent::Torrent *torrent : asConst(torrentsOf(ids)))
         fn(torrent);
-    }
 }
 
 void TransferListWidget::renameSelectedTorrent()
 {
-    const QModelIndexList selectedIndexes = selectionModel()->selectedRows();
-    if ((selectedIndexes.size() != 1) || !selectedIndexes.first().isValid())
-        return;
-
-    const QModelIndex mi = m_listModel->index(mapToSource(selectedIndexes.first()).row(), TransferListModel::TR_NAME);
-    BitTorrent::Torrent *const torrent = m_listModel->torrentHandle(mi);
-    if (!torrent)
+    const QList<BitTorrent::Torrent *> torrents = getSelectedTorrents();
+    if (torrents.size() != 1)
         return;
 
     // Ask for a new Name
+    const BitTorrent::TorrentID id = torrents.first()->id();
     bool ok = false;
-    QString name = AutoExpandableDialog::getText(this, tr("Rename"), tr("New name:"), QLineEdit::Normal, torrent->name(), &ok);
+    QString name = AutoExpandableDialog::getText(this, tr("Rename"), tr("New name:"), QLineEdit::Normal, torrents.first()->name(), &ok);
     if (ok && !name.isEmpty())
     {
         name.replace(QRegularExpression(u"\r?\n|\r"_s), u" "_s);
-        // Rename the torrent
-        m_listModel->setData(mi, name, Qt::DisplayRole);
+        applyTo({id}, [&name](BitTorrent::Torrent *torrent) { torrent->setName(name); });
     }
 }
 
@@ -1035,6 +1048,14 @@ void TransferListWidget::displayListMenu()
     auto *listMenu = new QMenu(this);
     listMenu->setAttribute(Qt::WA_DeleteOnClose);
     listMenu->setToolTipsVisible(true);
+    m_menu = nullptr;
+    m_meant = extractIDs(getSelectedTorrents());
+    m_menu = listMenu;
+    connect(listMenu, &QObject::destroyed, this, [this](const QObject *menu)
+    {
+        if (menu == m_menu)
+            m_menu = nullptr;
+    });
 
     // Create actions
 

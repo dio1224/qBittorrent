@@ -60,8 +60,9 @@ namespace
 {
     const int MOST_IMAGES = 18;
     const qint64 LARGEST_ART = 12 * 1024 * 1024;
-    const int RULES = 3;            // raised when names are understood better, so that what wasn't found is looked for once more
+    const int RULES = 4;            // raised when names are understood better, so that what wasn't found is looked for once more
     const qint64 ASK_AGAIN = 5 * 24 * 60 * 60;      // seconds: what nobody knew may be known by then
+    const qint64 SCORES_LAST = 14 * 24 * 60 * 60;   // what people think of it changes
     const QList<Titles::Art> ALL_ART {Titles::Art::Poster, Titles::Art::Backdrop, Titles::Art::Logo};
 
     QString kindOf(const QString &name)
@@ -150,10 +151,13 @@ void Titles::want(const BitTorrent::Torrent *torrent, const bool isShown)
     const auto iter = m_titles.constFind(id);
     if (iter != m_titles.cend())
     {
-        // anime is known by its English name now, with all its episodes (2), and who's in something by their faces (3)
+        // anime is known by its English name now, with all its episodes (2), who's in something by their faces (3), and what others thought of it (4)
         const bool isOld = (iter->rules < RULES);
+        const QString sort = iter->about[u"kind"].toString();
+        const bool areScoresOld = ((sort == u"movie") || (sort == u"show"))
+            && ((QDateTime::currentSecsSinceEpoch() - iter->about[u"scores"][u"at"].toInteger()) > SCORES_LAST);
         const bool isBetterNow = ((iter->rules < 2) && torrent->name().startsWith(u'['))
-            || (isOld && iter->about.contains(u"cast") && !iter->about.contains(u"faces"));
+            || (isOld && iter->about.contains(u"cast") && !iter->about.contains(u"faces")) || areScoresOld;
         if (!iter->about.isEmpty() && !isBetterNow)
             return;
         // once with the name alone, once more with what's inside, and again when some time has passed

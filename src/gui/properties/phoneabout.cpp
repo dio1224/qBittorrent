@@ -120,9 +120,13 @@ namespace
         for (const AboutFacts::Part &part : head.parts)
             parts.append(QJsonArray {part.number, part.name, part.detail, part.more, part.isMain, part.isHeading, name({}, part.look).at(1)});
 
+        QJsonArray scores;
+        for (const AboutFacts::Score &score : head.scores)
+            scores.append(QJsonArray {score.by, score.value, score.link});
+
         return {
             {u"ok"_s, true}, {u"busy"_s, isBusy}, {u"title"_s, name(head.title, head.titleLook)}, {u"second"_s, pieces(head.second, head.secondSpots)}, {u"byName"_s, head.isByName},
-            {u"facts"_s, QJsonArray::fromStringList(head.facts)}, {u"rating"_s, head.rating}, {u"badges"_s, QJsonArray::fromStringList(head.badges)}, {u"story"_s, head.story},
+            {u"facts"_s, QJsonArray::fromStringList(head.facts)}, {u"scores"_s, scores}, {u"badges"_s, QJsonArray::fromStringList(head.badges)}, {u"story"_s, head.story},
             {u"square"_s, head.isSquare}, {u"art"_s, art}, {u"rows"_s, rows}, {u"partsTitle"_s, name(head.partsTitle, head.partsLook)}, {u"parts"_s, parts}, {u"files"_s, files}
         };
     }

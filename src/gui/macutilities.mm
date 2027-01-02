@@ -38,13 +38,17 @@
 
 #include <cmath>
 
+#include <QAbstractItemView>
 #include <QColor>
 #include <QCoreApplication>
 #include <QGuiApplication>
 #include <QHash>
 #include <QImage>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPixmap>
+#include <QPointer>
+#include <QSet>
 #include <QSize>
 #include <QString>
 
@@ -53,6 +57,55 @@
 #include "base/path.h"
 
 QImage qt_mac_toQImage(CGImageRef image);
+
+namespace
+{
+    // Qt's own menus take the release of a right-click with them, so a list never hears of it. It was told of the ones below, and dropped
+    // what was selected when the pointer was beside its rows by then: "Remove" and everything else in the menu had nothing left to work on.
+    // It depended on where the menu ended, so it worked every now and then (Dio, Jan 1)
+    class QuietRelease final : public QObject
+    {
+        Q_DISABLE_COPY_MOVE(QuietRelease)
+
+    public:
+        explicit QuietRelease(QObject *parent)
+            : QObject(parent)
+        {
+        }
+
+        // they arrive a moment later, and all there is to know them by is when they were made
+        void expect(const NSTimeInterval time)
+        {
+            if (m_times.size() > 16)
+                m_times.clear();
+            m_times.insert(static_cast<quint64>(time * 1000));
+        }
+
+    protected:
+        bool eventFilter(QObject *watched, QEvent *event) override
+        {
+            if ((event->type() != QEvent::MouseButtonRelease) || m_times.isEmpty() || !watched->isWidgetType())
+                return false;
+            const auto *release = static_cast<const QMouseEvent *>(event);
+            const auto *view = qobject_cast<const QAbstractItemView *>(watched->parent());
+            return view && (view->viewport() == watched) && (release->button() == Qt::RightButton) && m_times.remove(release->timestamp());
+        }
+
+    private:
+        QSet<quint64> m_times;
+    };
+
+    QuietRelease *quietRelease()
+    {
+        static QPointer<QuietRelease> filter;
+        if (!filter)
+        {
+            filter = new QuietRelease(qApp);
+            qApp->installEventFilter(filter);
+        }
+        return filter;
+    }
+}
 
 namespace MacUtils
 {
@@ -374,7 +427,9 @@ namespace MacUtils
         const Ivar barAccount = class_getInstanceVariable(qtView, "m_frameStrutButtons");
         const auto letGo = [window](const NSEventType type)
         {
-            return [NSEvent mouseEventWithType:type location:window.mouseLocationOutsideOfEventStream modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+            const NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+            quietRelease()->expect(now);
+            return [NSEvent mouseEventWithType:type location:window.mouseLocationOutsideOfEventStream modifierFlags:0 timestamp:now
                 windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:0];
         };
         for (NSView *view in views)

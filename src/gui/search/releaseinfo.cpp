@@ -78,7 +78,7 @@ namespace
             u"cz(?:ech)?|slovak|hun(?:garian)?|rum|romanian|gre(?:ek)?|bul(?:garian)?|serbian|croatian|thai?|vie(?:tnamese)?|ind(?:onesian)?|por(?:tuguese)?|pt|br|brazilian|"
             u"proper|repack\\d*|rerip|extended|unrated|uncut|directors?|cut|remastered|remaster|theatrical|criterion|internal|int|limited|complete|imax|open|matte|edition|anniversary|special|final|ultimate|collectors?|retail|nfo|custom|fixed|v\\d|"
             u"amzn|nf|netflix|hmax|max|hbo|hulu|atvp?|pcok|pmtp|itunes|it|stan|crav|cr|vudu|play|sho|starz|bbc|roku|tubi|peacock|paramount|amazon|disney\\+?|"
-            u"season|seasons|series|episodes?|(?:s\\d{1,2})?(?:e\\d{1,4})+|pack|collection|xxx|sample|extras|bonus|commentary|untouched|full|discs?|leak(?:ed)?|pre|hq|cq|weekly|batch|nogrp|nogroup|and|the|with|of|mkv|avi|m4v|mov|wmv|iso|rar|zip|com|org|net|www|[+&]"
+            u"season|seasons|series|episodes?|(?:s\\d{1,2})?(?:e\\d{1,4})+|pack|collection|xxx|sample|extras|bonus|commentary|untouched|full|discs?|leak(?:ed)?|pre|hq|cq|weekly|batch|nogrp|nogroup|and|the|with|of|mkv|m2ts|webm|mpg|avi|m4v|mov|wmv|iso|rar|zip|com|org|net|www|[+&]"
             u")$"_s, QRegularExpression::CaseInsensitiveOption};
         return pattern.match(word).hasMatch();
     }
@@ -431,7 +431,7 @@ namespace
             u"|^(?:tgx|rartv|rarbg|eztvx?|ettv|1337x|glodls|xc|xxxclub|utr|public|req|request|read ?nfo|n1c|ext|btm|torrent ?galaxy|scene|p2p|web|hq|new|oldies|18\\+)$"_s, option};
         static const QRegularExpression yts {u"^yts\\b"_s, option};
         static const QRegularExpression separators {u"[\\s,._+/|]+"_s};
-        static const QRegularExpression afterDash {u"(\\s?)-\\s?([^\\s\\-\\[\\](){}]{2,26})$"_s};
+        static const QRegularExpression afterDash {u"(\\s?)[-~]\\s?([^\\s\\-\\[\\](){}]{2,26})$"_s};
         static const QRegularExpression inFront {u"^\\s*\\[([^\\]]{2,30})\\]"_s};
         static const QRegularExpression hasYear {u"(?<!\\d)(?:19[1-9]\\d|20[0-4]\\d)(?!\\d)"_s};
         static const QRegularExpression odd {u"(D-Z0N3|E-AC|C-W|T-SK|H-B|Mr-?Nick)$"_s, option};
@@ -475,6 +475,13 @@ namespace
         const bool isVideo = videoWords().match(spaced(text)).hasMatch();
         if (const QRegularExpressionMatch match = odd.match(text); match.hasMatch())
             return match.captured(1);
+        // "...Atmos.7.1-x-man" is from x-man. But "DTS-X" is a kind of sound (Dio, Jan 1: "Everything from man")
+        static const QRegularExpression oneLetter {u"([^\\s._\\-]+)-(\\p{L}-([\\p{L}\\p{N}@&$!']{2,20}))$"_s};
+        if (const QRegularExpressionMatch match = oneLetter.match(text); match.hasMatch() && isTechnical(match.captured(1))
+            && (match.captured(1).compare(u"dts", Qt::CaseInsensitive) != 0) && isGroup(match.captured(3)))
+        {
+            return match.captured(2);
+        }
         if (const QRegularExpressionMatch match = afterDash.match(text); match.hasMatch())
         {
             QString group = match.captured(2);

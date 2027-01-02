@@ -329,12 +329,13 @@ ViewBar::ViewBar(QWidget *parent)
     {
         if (!m_views)
             return;
-        QMenu menu;
-        QMenu *groups = menu.addMenu(tr("Group By"));
+        auto *menu = new QMenu(this);
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        QMenu *groups = menu->addMenu(tr("Group By"));
         fillGroupMenu(groups, m_views);
         groups->setEnabled(m_views->mode() == Look::Mode::Icons);
-        fillSortMenu(menu.addMenu(tr("Sort By")), m_views);
-        menu.exec(m_groups->mapToGlobal(QPoint(0, (m_groups->height() + 4))));
+        fillSortMenu(menu->addMenu(tr("Sort By")), m_views);
+        menu->popup(m_groups->mapToGlobal(QPoint(0, (m_groups->height() + 4))));
     });
     connect(m_more, &QAbstractButton::clicked, this, &ViewBar::showOptions);
 

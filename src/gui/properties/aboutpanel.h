@@ -168,6 +168,7 @@ private:
     void paintFacts(QPainter &painter, int width) const;
     void paintParts(QPainter &painter, int width) const;
     int factHeight(const AboutFacts::Fact &fact, int width) const;
+    int scoreAt(const QPoint &pos) const;
     int factAt(const QPoint &pos, int *spot = nullptr) const;       // in the facts' own coordinates
     // What a click there looks for, in the panel's own coordinates or in the list's
     LookFor lookAt(const QPoint &pos, int *place = nullptr) const;
@@ -204,7 +205,8 @@ private:
     mutable bool m_isStoryCut = false;
     mutable QRect m_titleRect;
     mutable QList<QRect> m_secondRects;     // of the names in the second line
-    int m_hoveredPlace = -1;                // 0: the title, 1: the heading of the list, 2 and up: names in the second line
+    mutable QList<QRect> m_scoreRects;      // of what others thought of it
+    int m_hoveredPlace = -1;                // 0: the title, 1: the heading of the list, 2 and up: names in the second line, 100 and up: the scores
     int m_hoveredPart = -1;
     int m_hoveredSpot = -1;                 // of the fact below
     QList<Column> m_columns;

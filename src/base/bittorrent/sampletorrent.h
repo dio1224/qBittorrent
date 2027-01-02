@@ -71,6 +71,7 @@ namespace BitTorrent
         // What is here from this place in the torrent on, up to so many bytes. Empty when it isn't (yet): see want()
         QByteArray read(qint64 from, qint64 most) const;
         bool has(const Part &part) const;
+        QList<Part> onDisk(const Part &part) const;     // the stretches of it that a torrent from the list has already
         bool isComing(qint64 from) const;   // it's here, or somebody may still send it
         // What's needed next, in this order. Everything else is left alone
         void want(const QList<Part> &parts);
