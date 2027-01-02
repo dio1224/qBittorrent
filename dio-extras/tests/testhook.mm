@@ -1060,8 +1060,9 @@ QJsonObject TestHook::perform(const QJsonObject &step)
         auto *view = qobject_cast<QAbstractScrollArea *>(widget);
         if (!view)
             return no(u"nothing to scroll"_s);
-        view->verticalScrollBar()->setValue(step[u"to"_s].toInt());
-        return {{u"ok"_s, true}, {u"most"_s, view->verticalScrollBar()->maximum()}};
+        QScrollBar *bar = step[u"across"_s].toBool() ? view->horizontalScrollBar() : view->verticalScrollBar();
+        bar->setValue(step[u"to"_s].toInt());
+        return {{u"ok"_s, true}, {u"most"_s, bar->maximum()}};
     }
     if (what == u"mouse")
     {

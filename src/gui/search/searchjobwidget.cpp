@@ -1752,6 +1752,14 @@ void SearchJobWidget::addResultRow(const SearchResult &result, const QString &no
         m_rowByHash.insert(infoHash, row);
     if (normName.size() >= MIN_MERGE_NAME_LENGTH)
         m_rowsByNameKey[normName.left(NAME_KEY_LENGTH)].append(row);
+    if (const ReleaseInfo::Names &names = m_rowInfo.at(row).release.names; (names.kind == ReleaseInfo::Kind::Video) && (names.season < 0) && (names.year > 0) && !names.title.isEmpty())
+    {
+        const auto film = m_filmRows.find(normalizedName(names.title));
+        if (film == m_filmRows.end())
+            m_filmRows.insert(normalizedName(names.title), row);
+        else if ((*film >= 0) && (std::abs(m_rowInfo.at(*film).release.names.year - names.year) > 1))
+            *film = -1;
+    }
 
     m_rowInfo[row].siteOfPage.insert(result.descrLink, result.engineName);
     addUploader(row, {.name = result.uploader, .page = result.uploaderUrl, .site = result.engineName});
@@ -2949,6 +2957,7 @@ void SearchJobWidget::clearResults()
     m_rowInfo.clear();
     m_rowByHash.clear();
     m_rowsByNameKey.clear();
+    m_filmRows.clear();
     m_titles.clear();
     m_artAsked.clear();
     m_mergedCount = 0;
@@ -3098,11 +3107,14 @@ void SearchJobWidget::createPictures()
     connect(m_titleTimer, &QTimer::timeout, this, [this]
     {
         if (const int row = currentRow(); (row >= 0) && isVisible() && m_panel->isOpen() && !isPrivateSite(m_rowInfo.at(row).engine))
-            Titles::instance()->wantResult(m_searchListModel->index(row, SearchSortModel::NAME).data().toString(), m_rowInfo.at(row).release);
+        {
+            const int like = rowThatKnows(row);
+            Titles::instance()->wantResult(m_searchListModel->index(like, SearchSortModel::NAME).data().toString(), m_rowInfo.at(like).release);
+        }
     });
     connect(Titles::instance(), &Titles::changed, this, [this](const BitTorrent::TorrentID &id)
     {
-        if (const int row = currentRow(); (row >= 0) && (Titles::idOf(m_rowInfo.at(row).release) == id))
+        if (const int row = currentRow(); (row >= 0) && (Titles::idOf(m_rowInfo.at(rowThatKnows(row)).release) == id))
             updatePanel();
     });
     connect(Titles::instance(), &Titles::artReady, this, [this](const BitTorrent::TorrentID &id)
@@ -3323,30 +3335,30 @@ QList<Picture> SearchJobWidget::picturesOrArt(const int row) const
     return id.isValid() ? Titles::instance()->asStill(id) : QList<Picture>();
 }
 
+// "Big Buck Bunny 1080p Surround" doesn't say from which year it is, and one that's called "Big Buck Bunny" and nothing else not even that it's a film
+int SearchJobWidget::rowThatKnows(const int row) const
+{
+    using Kind = ReleaseInfo::Kind;
+    const RowInfo &info = m_rowInfo.at(row);
+    const ReleaseInfo::Names &names = info.release.names;
+    // small ones are books and music
+    const bool isPlain = (names.kind == Kind::Other) && (info.size > (40 * 1024 * 1024));
+    if (((names.kind != Kind::Video) && !isPlain) || (names.season >= 0) || (names.year > 0) || isPrivateSite(info.engine))
+        return row;
+    const QString title = normalizedName(names.title.isEmpty() ? m_searchListModel->index(row, SearchSortModel::NAME).data().toString() : names.title);
+    const int other = title.isEmpty() ? -1 : m_filmRows.value(title, -1);
+    return (other >= 0) ? other : row;
+}
+
 // Only for what's looked at, and only films and shows: their names say what they are
 void SearchJobWidget::wantArt(const int row)
 {
-    const auto isFilm = [](const ReleaseInfo &release) { return (release.names.kind == ReleaseInfo::Kind::Video) && (release.names.season < 0) && (release.names.year > 0); };
-    using Kind = ReleaseInfo::Kind;
-    const Kind kind = m_rowInfo.at(row).release.names.kind;
-    // one that's called "Big Buck Bunny" and nothing else doesn't even say that it's a film. Small ones are books and music
-    const bool isPlain = (kind == Kind::Other) && (m_rowInfo.at(row).size > (40 * 1024 * 1024));
-    if (m_rowInfo.at(row).art.isValid() || ((kind != Kind::Video) && !isPlain) || isPrivateSite(m_rowInfo.at(row).engine) || !picturesOf(row).isEmpty())
+    if (m_rowInfo.at(row).art.isValid() || isPrivateSite(m_rowInfo.at(row).engine) || !picturesOf(row).isEmpty())
         return;
-    int like = row;
-    if (const ReleaseInfo &release = m_rowInfo.at(row).release; (release.names.season < 0) && (release.names.year <= 0))
-    {
-        // "Big Buck Bunny 1080p Surround": another one says which year that was
-        const QString title = normalizedName(release.names.title.isEmpty() ? m_searchListModel->index(row, SearchSortModel::NAME).data().toString() : release.names.title);
-        const auto other = title.isEmpty() ? m_rowInfo.cend() : std::ranges::find_if(asConst(m_rowInfo), [&isFilm, &title](const RowInfo &info)
-        {
-            return isFilm(info.release) && (normalizedName(info.release.names.title) == title);
-        });
-        if (other == m_rowInfo.cend())
-            return;
-        like = static_cast<int>(std::distance(m_rowInfo.cbegin(), other));
-    }
+    const int like = rowThatKnows(row);
     const ReleaseInfo &release = m_rowInfo.at(like).release;
+    if ((release.names.kind != ReleaseInfo::Kind::Video) || ((release.names.season < 0) && (release.names.year <= 0)))
+        return;
     const BitTorrent::TorrentID id = Titles::idOf(release);
     if (!id.isValid() || (!m_artAsked.contains(id) && (m_artAsked.size() >= 60)))
         return;
@@ -3683,7 +3695,7 @@ void SearchJobWidget::showLarge(const int picture)
     PicturePane::Subject subject = subjectOf(row);
     if (picture < 0)
     {
-        const Path file = Titles::instance()->artFile(Titles::idOf(m_rowInfo.at(row).release), Titles::Art::Poster);
+        const Path file = Titles::instance()->artFile(Titles::idOf(m_rowInfo.at(rowThatKnows(row)).release), Titles::Art::Poster);
         if (file.exists())
         {
             subject.pictures = {Picture {.small = QUrl::fromLocalFile(file.data()).toString(), .big = {}, .via = {}}};
@@ -3755,7 +3767,7 @@ void SearchJobWidget::updatePanel()
     m_panel->setEmpty(row < 0);
     if (row < 0)
         return m_filesTimer->stop();
-    if (const BitTorrent::TorrentID title = Titles::idOf(m_rowInfo.at(row).release); title.isValid() && !Titles::instance()->isKnown(title))
+    if (const BitTorrent::TorrentID title = Titles::idOf(m_rowInfo.at(rowThatKnows(row)).release); title.isValid() && !Titles::instance()->isKnown(title))
         m_titleTimer->start();
     else
         m_titleTimer->stop();
@@ -3798,7 +3810,7 @@ void SearchJobWidget::fillAbout(const int row)
             return (most != files.cend()) ? most->path.section(u'/', -1) : subject.title;
         }};
     result.release = info.release;
-    result.title = Titles::idOf(info.release);
+    result.title = Titles::idOf(m_rowInfo.at(rowThatKnows(row)).release);
     const QJsonObject film = Titles::instance()->of(result.title);
     result.head = AboutFacts::headOf(thing, film, info.release);
     // its page knows more than its name does

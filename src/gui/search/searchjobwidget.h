@@ -268,6 +268,7 @@ private:
     QString bestPage(int row) const;
     QList<Picture> picturesOf(int row) const;
     QList<Picture> picturesOrArt(int row) const;    // the film's artwork until there's something from the torrent
+    int rowThatKnows(int row) const;    // which of them says what film this one is: itself, or another with the same title
     void wantArt(int row);
     // The same torrent on other sites
     TwinFinder::Wish twinWish(int row) const;
@@ -337,6 +338,7 @@ private:
     QList<RowInfo> m_rowInfo;                   // one per source-model row
     QHash<QString, int> m_rowByHash;
     QHash<QString, QList<int>> m_rowsByNameKey;  // first 20 chars of the normalized name
+    QHash<QString, int> m_filmRows;     // by title, one that says from which year it is. -1: there are films from several years
     QHash<QString, QString> m_titles;           // normalized -> as it's written in this tab
     MoreFrom m_onlyFrom;
     Shelf *m_shelf = nullptr;

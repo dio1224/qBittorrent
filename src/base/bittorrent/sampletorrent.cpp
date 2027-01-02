@@ -69,7 +69,7 @@ Path SampleTorrent::folder()
     static const Path path = []
     {
         const QDir temp {Utils::Fs::tempPath().data()};
-        for (const QFileInfo &left : asConst(temp.entryInfoList({u"samples-*"_s}, (QDir::Dirs | QDir::NoDotAndDotDot))))
+        for (const QFileInfo &left : asConst(temp.entryInfoList({u"samples-*"_s, u"sharewright-clip-*"_s, u"sharewright-still-*"_s}, (QDir::Dirs | QDir::NoDotAndDotDot))))
         {
             // another copy of the app may be running
             if (left.lastModified().daysTo(QDateTime::currentDateTime()) >= 1)
