@@ -338,7 +338,12 @@ namespace
         static const QHash<QString, QString> spelled {{u"DV"_s, u"Dolby Vision"_s}, {u"Atmos"_s, u"Dolby Atmos"_s}};
         if (!release.hdrText.isEmpty() && (release.hdrText != u"SDR"))
             badges.append(spelled.value(release.hdrText, release.hdrText));
-        if (!release.audioText.isEmpty())
+        static const QRegularExpression channels {u"^\\d\\.\\d$"_s};
+        if (release.audioText == u"2.0")
+            badges.append(tr("Stereo"));            // a bare number says nothing next to the others
+        else if (channels.match(release.audioText).hasMatch())
+            badges.append(tr("%1 Sound").arg(release.audioText));
+        else if (!release.audioText.isEmpty())
             badges.append(spelled.value(release.audioText, release.audioText));
         if (!release.sourceText.isEmpty())
             badges.append(release.sourceText);
