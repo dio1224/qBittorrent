@@ -104,9 +104,12 @@ private:
         qint64 asked = 0;           // when
         bool knewFiles = false;     // what's inside was known then
         int rules = 1;              // names were understood by
+        QString name = {};          // of a search result
+        int failures = 0;           // in a row
     };
 
     void know(const QString &key, const QJsonObject &about, bool isGood);
+    void askAgain(const BitTorrent::TorrentID &id);
     void fetchArt(const BitTorrent::TorrentID &id);
     void forget(const BitTorrent::TorrentID &id);
     void load();

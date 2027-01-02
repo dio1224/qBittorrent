@@ -208,7 +208,7 @@ void Titles::wantResult(const QString &name, const ReleaseInfo &release)
         return fetchArt(id);
     const QString kind = kindOf(name);
     m_results.insert(id);
-    m_titles.insert(id, {.about = {}, .kind = kind, .asked = QDateTime::currentSecsSinceEpoch(), .knewFiles = false, .rules = RULES});
+    m_titles.insert(id, {.about = {}, .kind = kind, .asked = QDateTime::currentSecsSinceEpoch(), .knewFiles = false, .rules = RULES, .name = name});
     m_asking.insert(id);
     pictures->askAbout(id.toString(), name, kind, {});
 }
@@ -220,8 +220,17 @@ void Titles::know(const QString &key, const QJsonObject &about, const bool isGoo
     const auto iter = m_titles.find(id);
     if (iter == m_titles.end())
         return;
-    if (!isGood)
+    if (isGood)
+    {
+        iter->failures = 0;
+    }
+    else
+    {
         iter->asked = 0;        // it couldn't be asked, which says nothing
+        // nobody asks a second time by himself, and without it a film had no artwork until the next start (Jan 1)
+        if (iter->about.isEmpty() && (++iter->failures <= 4))
+            QTimer::singleShot((15s * iter->failures), this, [this, id] { askAgain(id); });
+    }
     if (!about.isEmpty() || iter->about.isEmpty())
     {
         // other artwork takes the place of what's there
@@ -240,6 +249,23 @@ void Titles::know(const QString &key, const QJsonObject &about, const bool isGoo
     }
     saveSoon();
     fetchArt(id);
+    emit changed(id);
+}
+
+void Titles::askAgain(const BitTorrent::TorrentID &id)
+{
+    const auto iter = m_titles.find(id);
+    if ((iter == m_titles.end()) || !iter->about.isEmpty() || (iter->asked > 0) || m_asking.contains(id))
+        return;
+    if (!m_results.contains(id))
+    {
+        if (const BitTorrent::Torrent *torrent = BitTorrent::Session::instance()->getTorrent(id))
+            want(torrent, true);
+        return;
+    }
+    iter->asked = QDateTime::currentSecsSinceEpoch();
+    m_asking.insert(id);
+    Pictures::instance()->askAbout(id.toString(), iter->name, iter->kind, {});
     emit changed(id);
 }
 
