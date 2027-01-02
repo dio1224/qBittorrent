@@ -239,6 +239,11 @@ private:
     void fetchNext();
     void store(const QString &address, const QByteArray &data, const Path &file);
     void stored(const QString &address, bool isPicture);
+    QByteArray contentOf(const QString &address);
+    bool isStandIn(const QString &address, const QByteArray &content);
+    void compareMore(const QString &address);
+    void checkStandIns(QList<Picture> pictures);
+    void dropStandIns(const QByteArray &content);
     void tryBig(const QString &small);
     QSet<QString> neededFiles() const;
     void deleteUnused(const QSet<QString> &addresses);
@@ -288,6 +293,8 @@ private:
     bool m_isFetchDue = false;
     QSet<QString> m_fetching;
     QSet<QString> m_missing;            // couldn't be had, or isn't a picture of anything
+    QHash<QString, QByteArray> m_contents;      // of the ones from the web: a fingerprint
+    QSet<QByteArray> m_standIns;                // what a site hands out for every picture that it no longer has
     QHash<QString, Picture> m_bigWanted;
     QHash<QString, QStringList> m_bigTries;
     QHash<QString, QString> m_bigFound; // small address -> the address that worked

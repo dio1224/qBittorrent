@@ -343,6 +343,12 @@ Pictures::Pictures(AddTorrentManager *addTorrentManager, QObject *parent)
     m_pool.setMaxThreadCount(3);
     Utils::Fs::mkpath(m_folder);
     load();
+    QTimer::singleShot(4s, this, [this]
+    {
+        const QList<TorrentPictures> entries = m_torrents.values();
+        for (const TorrentPictures &entry : entries)
+            checkStandIns(entry.fromPage);
+    });
     QSet<QString> needed = neededFiles();
     if (SettingValue<bool> isCut {u"Dio/StillsWithoutBars"_s}; !isCut.get(false))
     {
@@ -595,6 +601,7 @@ void Pictures::handleAnswer(const QJsonObject &answer)
         }
         emit pageChanged(page);
         const QList<Picture> pictures = m_pages.value(page).pictures;
+        QTimer::singleShot(0, this, [this, pictures] { checkStandIns(pictures); });
         const QJsonObject uploader = MoreFrom::Uploader {.name = answer[u"uploader"].toString(), .page = answer[u"uploaderUrl"].toString(), .site = MoreFrom::Uploader::siteOf(page)}.toJson();
         for (auto iter = m_torrents.begin(); iter != m_torrents.end(); ++iter)
         {
@@ -777,6 +784,7 @@ void Pictures::setPage(const QString &page, const QJsonArray &pictures)
             changed(iter.key());
         }
     }
+    QTimer::singleShot(0, this, [this, all] { checkStandIns(all); });
 }
 
 void Pictures::readGiven(const QString &page, const QString &html)
@@ -854,6 +862,7 @@ void Pictures::forgetSearches()
     m_toFetch.clear();
     m_queued.clear();
     m_missing.clear();
+    m_contents.clear();
     m_bigFound.clear();
     m_pixmaps.clear();
     // after what is being written right now
@@ -1016,8 +1025,118 @@ void Pictures::store(const QString &address, const QByteArray &data, const Path 
     m_pool.start([this, address, data, file, small = (m_folder / Path(fileName(address) + u".s.jpg"_s))]
     {
         const bool isPicture = prepare(data, file, small);
-        QMetaObject::invokeMethod(this, [this, address, isPicture] { stored(address, isPicture); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [this, address, isPicture, isFromWeb = !data.isEmpty()]
+        {
+            if (isPicture && isFromWeb)
+            {
+                m_contents.remove(address);
+                if (const QByteArray content = contentOf(address); m_standIns.contains(content) || isStandIn(address, content))
+                    return dropStandIns(content);
+            }
+            stored(address, isPicture);
+            if (isPicture && isFromWeb)
+                compareMore(address);
+        }, Qt::QueuedConnection);
     });
+}
+
+// A fingerprint of one from the web. Empty as long as it isn't here
+QByteArray Pictures::contentOf(const QString &address)
+{
+    if (const auto iter = m_contents.constFind(address); iter != m_contents.cend())
+        return *iter;
+    const Path path = address.startsWith(u"file:") ? Path() : smallFile(address);
+    QFile file {path.data()};
+    if (path.isEmpty() || !file.open(QIODevice::ReadOnly))
+        return {};
+    return *m_contents.insert(address, QCryptographicHash::hash(file.readAll(), QCryptographicHash::Sha1));
+}
+
+// A page with six screenshots, and every one of them is the same picture: the site that kept them has deleted them, and shows its own name instead
+bool Pictures::isStandIn(const QString &address, const QByteArray &content)
+{
+    const auto isIn = [this, &address, &content](const QList<Picture> &pictures)
+    {
+        if (!std::ranges::any_of(pictures, [&address](const Picture &p) { return p.small == address; }))
+            return false;
+        QSet<QString> same;
+        for (const Picture &p : pictures)
+        {
+            if (contentOf(p.small) == content)
+                same.insert(p.small);
+        }
+        // two may be a cover that's there twice, unless it's tiny
+        return (same.size() >= 3) || ((same.size() == 2) && (QImageReader(smallFile(address).data()).size().width() < 240));
+    };
+    return !content.isEmpty() && (std::ranges::any_of(m_pages, [&isIn](const PageInfo &info) { return isIn(info.pictures); })
+        || std::ranges::any_of(m_torrents, [&isIn](const TorrentPictures &entry) { return isIn(entry.fromPage); }));
+}
+
+// Only the first of a page's pictures is loaded, and alone it can't be told from a stand-in. Those are small, so then two more come along
+void Pictures::compareMore(const QString &address)
+{
+    if (QImageReader(smallFile(address).data()).size().width() > 320)
+        return;
+    const auto compare = [this, &address](const QList<Picture> &pictures)
+    {
+        if ((pictures.size() < 3) || (pictures.first().small != address))
+            return;
+        for (const Picture &p : pictures.sliced(1, 2))
+            prefetch(p.small);
+    };
+    for (const PageInfo &info : asConst(m_pages))
+        compare(info.pictures);
+    for (const TorrentPictures &entry : asConst(m_torrents))
+        compare(entry.fromPage);
+}
+
+// The same for pictures that were here before
+void Pictures::checkStandIns(QList<Picture> pictures)
+{
+    pictures.removeIf([](const Picture &p) { return p.small.startsWith(u"file:"); });
+    if (pictures.size() < 3)
+        return;
+    const QString first = pictures.first().small;
+    if (const QByteArray content = contentOf(first); m_standIns.contains(content) || isStandIn(first, content))
+        dropStandIns(content);
+    else if (!content.isEmpty())
+        compareMore(first);
+}
+
+void Pictures::dropStandIns(const QByteArray &content)
+{
+    m_standIns.insert(content);
+    QSet<QString> addresses;
+    const auto take = [this, &content, &addresses](const QList<Picture> &pictures)
+    {
+        for (const Picture &p : pictures)
+        {
+            if (contentOf(p.small) == content)
+                addresses.insert(p.small);
+        }
+    };
+    for (const PageInfo &info : asConst(m_pages))
+        take(info.pictures);
+    for (const TorrentPictures &entry : asConst(m_torrents))
+        take(entry.fromPage);
+    m_pixmaps.clear();
+    for (const QString &address : asConst(addresses))
+    {
+        m_contents.remove(address);
+        m_bigFound.remove(address);
+        for (const QString &ending : {u".s.jpg"_s, u".img"_s})
+            QFile::remove((m_folder / Path(fileName(address) + ending)).data());
+        stored(address, false);
+    }
+    // not kept for a download either
+    QList<TorrentID> without;
+    for (auto iter = m_torrents.begin(); iter != m_torrents.end(); ++iter)
+    {
+        if (iter->fromPage.removeIf([&addresses](const Picture &p) { return addresses.contains(p.small); }) > 0)
+            without.append(iter.key());
+    }
+    for (const TorrentID &id : asConst(without))
+        changed(id);
 }
 
 void Pictures::stored(const QString &address, const bool isPicture)
