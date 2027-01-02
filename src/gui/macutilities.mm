@@ -169,6 +169,14 @@ namespace MacUtils
         }
     }
 
+    // macOS slows programs down whose windows can't be seen ("App Nap"): downloads, the search and the phone's page would suffer. The Mac may still go to sleep.
+    void keepFullSpeed()
+    {
+        static const id<NSObject> activity = [[NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
+            reason:@"Downloads and the phone's page go on while the window is out of sight"] retain];
+        Q_UNUSED(activity);
+    }
+
     void displayNotification(const QString &title, const QString &message)
     {
         @autoreleasepool

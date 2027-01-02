@@ -1,4 +1,4 @@
-# VERSION: 1.18
+# VERSION: 1.19
 # Dio's build: reads a torrent's own page (description, MediaInfo, file list) and reports
 # quality details the name doesn't show, such as Dolby Vision or Atmos, and the page's pictures.
 #
@@ -534,7 +534,7 @@ def read(url, get):
     return info
 
 
-UPLOADER = re.compile(r"(?:uploaded\s*by|uploader|submitter|submitted\s*by|posted\s*by|added\s*by)\s*:?\s*(?:</?(?!a\b)\w+[^>]*>\s*|&nbsp;\s*){0,8}"
+UPLOADER = re.compile(r"(?:uploaded\s*by|uploader|submitter|submitted\s*by|posted\s*by|added\s*by|\u0437\u0430\u043b\u0438\u043b)\s*:?\s*(?:</?(?!a\b)\w+[^>]*>\s*|&nbsp;\s*){0,8}"
                       r"(?:<a\b[^>]*?\bhref\s*=\s*[\"'](?P<link>[^\"']+)[\"'][^>]*>(?P<name>.*?)</a>|(?P<text>[\w.\-]{2,40})\s*<)", re.I | re.S)
 
 

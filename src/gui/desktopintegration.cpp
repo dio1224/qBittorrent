@@ -81,6 +81,7 @@ DesktopIntegration::DesktopIntegration(QObject *parent)
 #ifdef Q_OS_MACOS
     desktopIntegrationInstance = this;
     MacUtils::askForNotificationPermission();
+    MacUtils::keepFullSpeed();
     MacUtils::overrideDockClickHandler(handleDockClicked);
     m_menu->setAsDockMenu();
 #else
