@@ -28,11 +28,16 @@
 
 #include "searchdownloadhandler.h"
 
+#include <chrono>
+
 #include <QtLogging>
+#include <QCoreApplication>
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QTimer>
 
 #include "base/global.h"
 #include "base/logger.h"
@@ -40,6 +45,8 @@
 #include "base/utils/foreignapps.h"
 #include "base/utils/fs.h"
 #include "searchpluginmanager.h"
+
+using namespace std::chrono_literals;
 
 SearchDownloadHandler::SearchDownloadHandler(const QString &pluginName, const QString &url, SearchPluginManager *manager)
     : QObject(manager)
@@ -50,6 +57,8 @@ SearchDownloadHandler::SearchDownloadHandler(const QString &pluginName, const QS
 {
     QProcessEnvironment environment = m_manager->proxyEnvironment();
     environment.insert(u"DIO_PICTURES"_s, u"1"_s);  // see picturesFound()
+    // the torrent file that a site hands over is saved in the app's own temporary folder, which goes when the app is closed
+    environment.insert(u"DIO_TEMP"_s, Utils::Fs::tempPath().toString());
     if (const QString door = SearchPluginManager::browserDoor ? SearchPluginManager::browserDoor() : QString(); !door.isEmpty())
         environment.insert(u"DIO_BROWSER"_s, door);
     m_downloadProcess->setProcessEnvironment(environment);
@@ -95,9 +104,14 @@ void SearchDownloadHandler::downloadProcessFinished(const int exitcode)
         }
         const QString line = QString::fromUtf8(output).trimmed();
         const QList<QStringView> parts = QStringView(line).split(u' ');
-        if (parts.size() == 2)
+        // an address may have spaces in it
+        if ((parts.size() == 2) || ((parts.size() > 2) && Path(parts[0].toString()).exists()))
             path = parts[0].toString();
     }
 
     emit downloadFinished(path, errMsg);
+
+    // Dio: whoever asked for the file has read it by now. They used to stay until the Mac was restarted
+    if (!path.startsWith(u"magnet:", Qt::CaseInsensitive) && path.startsWith(QDir::tempPath()))
+        QTimer::singleShot(60s, qApp, [file = Path(path)] { Utils::Fs::removeFile(file); });
 }

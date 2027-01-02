@@ -40,7 +40,6 @@
 #include <QDialogButtonBox>
 #include <QSpinBox>
 #include <QDesktopServices>
-#include <QDir>
 #include <QFile>
 #include <QFrame>
 #include <QGridLayout>
@@ -83,6 +82,7 @@
 #include "base/settingsstorage.h"
 #include "base/utils/compare.h"
 #include "base/utils/foreignapps.h"
+#include "base/utils/fs.h"
 #include "base/utils/misc.h"
 #include "gui/desktopintegration.h"
 #include "gui/interfaces/iguiapplication.h"
@@ -2910,7 +2910,7 @@ QJsonObject SearchJobWidget::phoneAct(const QString &what, const QJsonObject &re
         {
             if (!BitTorrent::TorrentDescriptor::load(file))
                 return no(tr("The site didn't hand over the torrent"));
-            QTemporaryFile kept {QDir::temp().filePath(u"sharewright-XXXXXX.torrent"_s)};
+            QTemporaryFile kept {(Utils::Fs::tempPath() / Path(u"sharewright-XXXXXX.torrent"_s)).toString()};
             kept.setAutoRemove(false);
             if (!kept.open() || (kept.write(file) != file.size()))
                 return no(tr("The torrent file couldn't be kept"));

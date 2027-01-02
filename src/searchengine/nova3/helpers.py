@@ -1,4 +1,4 @@
-# VERSION: 1.63
+# VERSION: 1.64
 
 # Author:
 #  Christophe DUMEZ (chris@qbittorrent.org)
@@ -212,8 +212,9 @@ def download_file(url: str, referer: Optional[str] = None, ssl_context: Optional
         with io.BytesIO(data) as compressedStream, gzip.GzipFile(fileobj=compressedStream) as gzipper:
             data = gzipper.read()
 
-    # Write it to a file
-    fileHandle, path = tempfile.mkstemp()
+    # Write it to a file. Dio: in a folder that goes with the app, where it's told one
+    folder = os.environ.get("DIO_TEMP", "")
+    fileHandle, path = tempfile.mkstemp(prefix="torrent-", dir=(folder if os.path.isdir(folder) else None))
     with os.fdopen(fileHandle, "wb") as file:
         file.write(data)
 

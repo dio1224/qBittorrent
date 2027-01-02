@@ -30,6 +30,7 @@
 #include "application.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 
 #ifdef DISABLE_GUI
@@ -1092,6 +1093,7 @@ int Application::exec()
         connect(BitTorrent::Session::instance(), &BitTorrent::Session::torrentFinished, this, &Application::torrentFinished);
         new BitTorrent::SeederSearch(this);      // Dio: keeps looking for seeders for stalled and slow downloads
         new BitTorrent::ArchiveInfoFiles(this);  // Dio: finishes Internet Archive downloads stuck at 99.9%
+        QTimer::singleShot(std::chrono::seconds(30), this, &Utils::Fs::clearLeftovers);
         connect(BitTorrent::Session::instance(), &BitTorrent::Session::allTorrentsFinished, this, &Application::allTorrentsFinished, Qt::QueuedConnection);
 
         m_addTorrentManager = new AddTorrentManagerImpl(this, BitTorrent::Session::instance(), this);

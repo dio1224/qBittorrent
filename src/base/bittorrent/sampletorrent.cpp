@@ -34,8 +34,6 @@
 #include <libtorrent/torrent_status.hpp>
 
 #include <QCoreApplication>
-#include <QDateTime>
-#include <QDir>
 
 #include "base/global.h"
 #include "base/utils/fs.h"
@@ -66,18 +64,7 @@ SampleTorrent::~SampleTorrent()
 
 Path SampleTorrent::folder()
 {
-    static const Path path = []
-    {
-        const QDir temp {Utils::Fs::tempPath().data()};
-        for (const QFileInfo &left : asConst(temp.entryInfoList({u"samples-*"_s, u"sharewright-clip-*"_s, u"sharewright-still-*"_s}, (QDir::Dirs | QDir::NoDotAndDotDot))))
-        {
-            // another copy of the app may be running
-            if (left.lastModified().daysTo(QDateTime::currentDateTime()) >= 1)
-                Utils::Fs::removeDirRecursively(Path(left.absoluteFilePath()));
-        }
-        return Utils::Fs::tempPath() / Path(u"samples-%1"_s.arg(QCoreApplication::applicationPid()));
-    }();
-    return path;
+    return Utils::Fs::tempPath() / Path(u"samples-%1"_s.arg(QCoreApplication::applicationPid()));
 }
 
 QStringList SampleTorrent::trackers()

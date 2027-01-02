@@ -72,4 +72,6 @@ namespace Utils::Fs
 
     Path homePath();
     Path tempPath();
+    // Dio: what an app that didn't get to close properly left in the temporary folder
+    void clearLeftovers();
 }

@@ -933,7 +933,7 @@ void Sample::startClip()
 
 void Sample::startClipProcess(const bool asItIs)
 {
-    m_folder = std::make_unique<QTemporaryDir>(QDir::tempPath() + u"/sharewright-clip-XXXXXX"_s);
+    m_folder = std::make_unique<QTemporaryDir>(Utils::Fs::tempPath().toString() + u"/sharewright-clip-XXXXXX"_s);
     if (!m_folder->isValid())
         return fail(tr("There's no room for it on this computer"));
 
@@ -1444,7 +1444,7 @@ void Sample::unpackStills(const int number)
     const int count = static_cast<int>(take.stills.size());
     take.stills.clear();
     ++take.running;
-    auto folder = std::make_shared<QTemporaryDir>(QDir::tempPath() + u"/sharewright-still-XXXXXX"_s);
+    auto folder = std::make_shared<QTemporaryDir>(Utils::Fs::tempPath().toString() + u"/sharewright-still-XXXXXX"_s);
     // reads it -> unpacks it -> a picture every few seconds, until there are enough
     auto *reader = new QProcess(this);
     auto *tar = new QProcess(this);

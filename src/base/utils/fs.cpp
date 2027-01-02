@@ -332,6 +332,26 @@ Path Utils::Fs::tempPath()
     return path;
 }
 
+void Utils::Fs::clearLeftovers()
+{
+    for (const QString &where : {tempPath().toString(), QDir::tempPath()})
+    {
+        QStringList names {u"samples-*"_s, u"sharewright-clip-*"_s, u"sharewright-still-*"_s, u"sharewright-*.torrent"_s};
+        if (where != QDir::tempPath())
+            names += {u"torrent-*"_s, u"file_*"_s};     // in the folder next to everybody else's these could be somebody else's
+        for (const QFileInfo &left : asConst(QDir(where).entryInfoList(names, (QDir::Files | QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot))))
+        {
+            // another copy of the app may be running
+            if (left.lastModified().secsTo(QDateTime::currentDateTime()) < 86400)
+                continue;
+            if (left.isDir() && !left.isSymLink())
+                removeDirRecursively(Path(left.absoluteFilePath()));
+            else
+                removeFile(Path(left.absoluteFilePath()));
+        }
+    }
+}
+
 bool Utils::Fs::isRegularFile(const Path &path)
 {
     std::error_code ec;

@@ -61,6 +61,7 @@
 #include "base/http/server.h"
 #include "base/logger.h"
 #include "base/path.h"
+#include "base/utils/fs.h"
 
 using namespace std::chrono_literals;
 
@@ -625,7 +626,7 @@ QString PhoneControl::addFromPage(const QJsonObject &body)
     auto descriptor = BitTorrent::TorrentDescriptor::load(data);
     if (descriptor)
     {
-        QTemporaryFile file {QDir::temp().filePath(u"sharewright-XXXXXX.torrent"_s)};
+        QTemporaryFile file {(Utils::Fs::tempPath() / Path(u"sharewright-XXXXXX.torrent"_s)).toString()};
         file.setAutoRemove(false);
         if (!file.open() || (file.write(data) != data.size()))
             return tr("The torrent file couldn't be kept");
