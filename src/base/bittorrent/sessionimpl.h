@@ -612,6 +612,7 @@ namespace BitTorrent
         void tuneOnce();
         static Path dhtFile();
         void saveDHT() const;
+        void askDHT();
         void connectSooner(lt::settings_pack &settings) const;
         void hurry(lt::settings_pack &settings) const;
         void letSleep(const SampleTorrent *sample);
@@ -787,6 +788,7 @@ namespace BitTorrent
         CachedSettingValue<int> m_port;
         CachedSettingValue<bool> m_sslEnabled;
         CachedSettingValue<int> m_sslPort;
+        QSet<TorrentID> m_askedDHT;     // see askDHT()
         bool m_isLineNew = false;           // Dio: the VPN's tunnel or port is another one now
         CachedSettingValue<QString> m_networkInterface;
         CachedSettingValue<QString> m_networkInterfaceName;

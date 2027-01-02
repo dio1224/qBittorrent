@@ -56,6 +56,8 @@ public:
     ListViews *views() const;
 
     QList<QAction *> menuActions() const;
+    // The groups, the order and the options once more, for a button. A menu of the system's own only hangs in one place, so it gets its own
+    QMenu *arrangeMenu(QWidget *parent);
     // For a slider of somebody else's: 0 to 1, and whether there's anything to change
     double sizePart() const;
     void setSizePart(double part);

@@ -1337,6 +1337,33 @@ QJsonObject SearchWidget::answerPhone(const QJsonObject &request)
     if (what == u"take")
         return takeList(request);
 
+    // A page about one torrent: the group that its name tells and whoever uploaded it, and following them from there
+    if (what == u"one")
+    {
+        QList<MoreFrom::Uploader> uploaders;
+        if (const QString user = request[u"user"_s].toString().trimmed(); !user.isEmpty())
+        {
+            const QString page = request[u"userPage"_s].toString();
+            uploaders.append({.name = user, .page = page, .site = MoreFrom::Uploader::siteOf(page.isEmpty() ? request[u"address"_s].toString() : page)});
+        }
+        const ReleaseInfo release = parseRelease(request[u"name"_s].toString().left(400));
+        const QString which = request[u"which"_s].toString();
+        QJsonArray from;
+        for (const MoreFrom::Who &who : MoreFrom::people(release.names, uploaders))
+        {
+            bool isOn = who.isFollowed();
+            if (who.label() == which)
+            {
+                who.turn();
+                isOn = !isOn;               // a list only goes away in a moment
+            }
+            from.append(QJsonObject {{u"name"_s, who.more.user}, {u"on"_s, isOn}, {u"kind"_s, (who.more.site.isEmpty() ? tr("group") : tr("uploader"))}
+                , {u"label"_s, (isOn ? tr("Stop Following %1") : tr("Follow %1")).arg(who.name)}
+                , {u"detail"_s, (who.more.site.isEmpty() ? tr("Release group") : tr("Uploader on %1").arg(SearchPluginManager::instance()->pluginFullName(who.more.site)))}});
+        }
+        return {{u"ok"_s, true}, {u"from"_s, from}};
+    }
+
     // What a page in the browser is about, or lists: is it here already?
     if (what == u"have")
     {

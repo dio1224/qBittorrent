@@ -61,6 +61,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
+#include <algorithm>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMouseEvent>
@@ -184,6 +185,78 @@ namespace
                 names.append(item.separatorItem ? u"-"_s : (QString::fromNSString(item.title) + (item.submenu ? u" >"_s : QString()) + (item.enabled ? QString() : u" (off)"_s)));
         }
         return names.join(u" | "_s);
+    }
+
+    // what it has once it's opened: most of them are only filled then
+    void opens(NSMenu *menu)
+    {
+        if ([menu.delegate respondsToSelector:@selector(menuNeedsUpdate:)])
+            [menu.delegate menuNeedsUpdate:menu];
+        if ([menu.delegate respondsToSelector:@selector(menuWillOpen:)])
+            [menu.delegate menuWillOpen:menu];
+        [menu update];
+    }
+
+    void closes(NSMenu *menu)
+    {
+        if ([menu.delegate respondsToSelector:@selector(menuDidClose:)])
+            [menu.delegate menuDidClose:menu];
+    }
+
+    // all of a menu, with what's in the ones inside it. The system can only hang a menu in one place: where it is in two, one of them is dead
+    QJsonArray allOf(const QList<QAction *> &actions)
+    {
+        QJsonArray list;
+        for (QAction *action : actions)
+        {
+            if (!action->isVisible() || action->isSeparator())
+                continue;
+            QJsonObject one {{u"text"_s, action->text().remove(u'&')}, {u"on"_s, action->isEnabled()}};
+            if (action->isChecked())
+                one[u"ticked"_s] = true;
+            if (QMenu *menu = action->menu())
+            {
+                emit menu->aboutToShow();
+                one[u"in"_s] = allOf(menu->actions());
+                emit menu->aboutToHide();
+                const QList<QObject *> places = action->associatedObjects();
+                if (std::ranges::count_if(places, [](const QObject *place) { return qobject_cast<const QMenu *>(place) || qobject_cast<const QMenuBar *>(place); }) > 1)
+                    one[u"twice"_s] = true;
+            }
+            list.append(one);
+        }
+        return list;
+    }
+
+    // chooses one of its entries; says what stood in the way
+    QString chooseIn(NSMenu *menu, const QStringList &path)
+    {
+        for (qsizetype i = 0; i < path.size(); ++i)
+        {
+            opens(menu);
+            NSMenuItem *found = nil;
+            for (NSMenuItem *item in menu.itemArray)
+            {
+                if (!item.hidden && QString::fromNSString(item.title).startsWith(path[i]))
+                {
+                    found = item;
+                    break;
+                }
+            }
+            if (!found)
+                return u"no %1 in: %2"_s.arg(path[i], titlesOf(menu));
+            if (!found.enabled)
+                return u"%1 is off"_s.arg(path[i]);
+            if (i == (path.size() - 1))
+            {
+                [menu performActionForItemAtIndex:[menu indexOfItem:found]];
+                return {};
+            }
+            if (!found.submenu)
+                return u"nothing in %1"_s.arg(path[i]);
+            menu = found.submenu;
+        }
+        return u"nothing to choose"_s;
     }
 
     // the system's buttons in the bar at the top
@@ -926,6 +999,22 @@ QJsonObject TestHook::perform(const QJsonObject &step)
             at_(hold, false, ^(NSTimer *) { witness->note(u"let go"_s); send(isRight ? NSEventTypeRightMouseUp : NSEventTypeLeftMouseUp); });
         else        // let go as well, but nobody tells the app
             at_(hold, false, ^(NSTimer *) { held = 0; });
+        // one of its entries by its name, also in a menu inside it
+        if (step.contains(u"pick"_s))
+        {
+            QStringList path;
+            for (const QJsonValue &part : step[u"pick"_s].toArray())
+                path.append(part.toString());
+            at_((hold + 0.35), false, ^(NSTimer *)
+            {
+                if (!shown)
+                    return witness->note(u"NO MENU TO PICK FROM"_s);
+                NSMenu *menu = shown;
+                const QString why = chooseIn(menu, path);
+                witness->note(why.isEmpty() ? u"PICKED"_s : (u"NOT PICKED "_s + why));
+                [menu cancelTrackingWithoutAnimation];
+            });
+        }
         // one of its entries, by how far down it is
         if (step.contains(u"choose"_s))
         {
@@ -974,6 +1063,37 @@ QJsonObject TestHook::perform(const QJsonObject &step)
             , {u"popup"_s, (popup ? QString::fromLatin1(popup->metaObject()->className()) : u"-"_s)}
             , {u"grabber"_s, (QWidget::mouseGrabber() ? QString::fromLatin1(QWidget::mouseGrabber()->metaObject()->className()) : u"-"_s)}
             , {u"active"_s, static_cast<bool>(NSApp.active)}, {u"key"_s, static_cast<bool>(window.keyWindow)}};
+    }
+    // The menus at the top, all of them or one entry by its path
+    if (what == u"bar")
+    {
+        // from Qt's side: the system only fills them for an app that's in front, and this one never is
+        QMenuBar *top = nullptr;
+        for (QWidget *one : QApplication::allWidgets())
+        {
+            if (auto *bar = qobject_cast<QMenuBar *>(one); bar && (bar->actions().size() > 2))
+                top = bar;
+        }
+        if (!top)
+            return {{u"ok"_s, false}, {u"why"_s, u"no menus"_s}};
+        if (!step.contains(u"path"_s))
+            return {{u"ok"_s, true}, {u"list"_s, allOf(top->actions())}};
+        QList<QAction *> actions = top->actions();
+        QAction *found = nullptr;
+        for (const QJsonValue &part : step[u"path"_s].toArray())
+        {
+            if (found && found->menu())
+            {
+                emit found->menu()->aboutToShow();
+                actions = found->menu()->actions();
+            }
+            const auto iter = std::ranges::find_if(actions, [&part](const QAction *action) { return action->isVisible() && action->text().remove(u'&').startsWith(part.toString()); });
+            if ((iter == actions.cend()) || !(*iter)->isEnabled())
+                return {{u"ok"_s, false}, {u"why"_s, part}};
+            found = *iter;
+        }
+        found->trigger();
+        return yes;
     }
     if (what == u"resize")
     {

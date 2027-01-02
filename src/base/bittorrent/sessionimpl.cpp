@@ -716,6 +716,10 @@ SessionImpl::SessionImpl(QObject *parent)
     dhtTimer->setInterval(10min);
     connect(dhtTimer, &QTimer::timeout, this, &SessionImpl::saveDHT);
     dhtTimer->start();
+    auto *askTimer = new QTimer(this);
+    askTimer->setInterval(2s);
+    connect(askTimer, &QTimer::timeout, this, &SessionImpl::askDHT);
+    askTimer->start();
 
     initializeNativeSession();
     configureComponents();
@@ -1846,6 +1850,36 @@ void SessionImpl::saveDHT() const
         return;
     const std::vector<char> data = lt::write_session_params_buf(m_nativeSession->session_state(lt::session::save_dht_state), lt::session::save_dht_state);
     Utils::IO::saveToFile(dhtFile(), QByteArray(data.data(), static_cast<qsizetype>(data.size())));
+}
+
+// Dio: the engine asks the network itself (DHT) about one torrent every four seconds, and about those that were started before it was on the
+// network, as after every start of the app, only every few minutes. A download that waits for somebody to have it is asked about right away
+void SessionImpl::askDHT()
+{
+    if (m_status.dhtNodes < 20)
+        return m_askedDHT.clear();
+
+    int count = 0;
+    for (TorrentImpl *torrent : asConst(m_torrents))
+    {
+        switch (torrent->state())
+        {
+        case TorrentState::Downloading:
+        case TorrentState::ForcedDownloading:
+        case TorrentState::StalledDownloading:
+        case TorrentState::DownloadingMetadata:
+        case TorrentState::ForcedDownloadingMetadata:
+            break;
+        default:
+            m_askedDHT.remove(torrent->id());
+            continue;
+        }
+        if ((count >= 6) || m_askedDHT.contains(torrent->id()) || torrent->isPrivate())
+            continue;
+        m_askedDHT.insert(torrent->id());
+        torrent->forceDHTAnnounce();
+        ++count;
+    }
 }
 
 // Dio: the usual numbers are for small routers and slow lines. These are for a gigabit, a VPN and a large Mac. Only once, so what's changed in the settings stays

@@ -94,7 +94,7 @@ def walk(page, setup=None, window=MAIN, only=None, skip=None, right=True, inside
         o, c = press(t, window); e = effect(o, c)
         if not e: dead.append(f"{page}: {name}")
         say(f"{pad}  {'ok' if e else '??'} {name}: {' | '.join(e) or 'NOTHING HAPPENS, got it: ' + str([s.split(' ')[1] for s in o['seen'] if s.endswith(' press')][1:3])}")
-        if t["text"] in ("Downloads", "Searches", "Categories", "Tags", "Trackers", "Feeds") and t["kind"] == "place": press(t, window)    # unfolds it again
+        if t["text"] in ("Downloads", "Library", "Following", "Searches", "Categories", "Trackers", "Feeds") and t["kind"] == "place": press(t, window)    # unfolds it again
         if c.get("came") and inside:
             for w in c["came"]:
                 cls = w.split(" ")[0]
@@ -148,7 +148,7 @@ def row_of(name, column=1):
 
 
 TORRENT = [["Pause"], ["Resume"], ["Stop Seeding"], ["Seed"], ["Play\u2026"], ["Show in Finder"], ["Get Stills from the Video"], ["Look Up Screenshots and Details"], ["More From", "Find Out Who Uploaded It"], ["Choose Files\u2026"], ["Rename\u2026"],
-           ["Move\u2026"], ["Category", "New\u2026"], ["Category", "No Category"], ["Tags", "Add\u2026"], ["Tags", "Remove All"], ["Advanced", "Check the Files Again"], ["Advanced", "Ask the Trackers Again"], ["Advanced", "Limits and Folder\u2026"],
+           ["Move\u2026"], ["Show Under", "Music"], ["Show Under", "Automatically"], ["Advanced", "Category", "New\u2026"], ["Advanced", "Category", "No Category"], ["Advanced", "Check the Files Again"], ["Advanced", "Ask the Trackers Again"], ["Advanced", "Limits and Folder\u2026"],
            ["Advanced", "Edit Trackers\u2026"], ["Advanced", "Super Seeding"], ["Advanced", "Download from Beginning to End"], ["Advanced", "First and Last Pieces First"], ["Advanced", "The Category Chooses the Folder"],
            ["Advanced", "Rename and Move Files\u2026"], ["Advanced", "Export Torrent File\u2026"], ["Remove\u2026"]]      # not "Copy": whoever works here keeps what he has copied
 

@@ -33,6 +33,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 #include <QAction>
 #include <QApplication>
@@ -403,6 +404,7 @@ void NativeToolbar::addGroup(const QString &id, const QString &groupName, const 
             if (!strong)
                 return;
             bool isAny = false;
+            NSInteger chosen = -1;
             for (qsizetype i = 0; i < buttons.size(); ++i)
             {
                 const QAction *action = buttons[i].action;
@@ -412,13 +414,29 @@ void NativeToolbar::addGroup(const QString &id, const QString &groupName, const 
                 part.toolTip = QString(action->toolTip()).remove(u"..."_s).toNSString();
                 isAny = isAny || action->isEnabled();
                 if (isSwitch && action->isChecked())
-                    strong.selectedIndex = i;
+                    chosen = i;
             }
+            if ((chosen >= 0) && (strong.selectedIndex != chosen))
+                strong.selectedIndex = chosen;
             strong.enabled = isAny;
         };
         show();
+        // once all of them have changed: for a moment the former one and the new one are both chosen, and the system went on showing both
+        const auto isWaiting = std::make_shared<bool>(false);
         for (const Button &button : buttons)
-            QObject::connect(button.action, &QAction::changed, this, show);
+        {
+            QObject::connect(button.action, &QAction::changed, this, [this, show, isWaiting]
+            {
+                if (*isWaiting)
+                    return;
+                *isWaiting = true;
+                QTimer::singleShot(0, this, [show, isWaiting]
+                {
+                    *isWaiting = false;
+                    show();
+                });
+            });
+        }
         return group;
     } copy];
 }

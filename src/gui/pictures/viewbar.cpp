@@ -378,6 +378,25 @@ QList<QAction *> ViewBar::menuActions() const
     return m_modeActions + QList<QAction *> {m_groupMenu->menuAction(), m_sortMenu->menuAction(), m_optionsAction};
 }
 
+QMenu *ViewBar::arrangeMenu(QWidget *parent)
+{
+    auto *menu = new QMenu(parent);
+    QMenu *groups = menu->addMenu(tr("Group By"));
+    QMenu *order = menu->addMenu(tr("Sort By"));
+    menu->addSeparator();
+    menu->addAction(m_optionsAction);
+    const auto fill = [this, groups, order]
+    {
+        fillGroupMenu(groups, m_views);
+        fillSortMenu(order, m_views);
+        groups->menuAction()->setEnabled(m_views && (m_views->mode() == Look::Mode::Icons));
+        order->menuAction()->setEnabled(!m_views.isNull());
+    };
+    connect(menu, &QMenu::aboutToShow, this, fill);
+    fill();
+    return menu;
+}
+
 void ViewBar::setViews(ListViews *views)
 {
     if (views == m_views)

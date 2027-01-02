@@ -66,7 +66,7 @@ namespace
             {"Super seeding mode", u"Super Seeding"_s},
             {"Magnet link", u"Magnet Link"_s},
             {"Top of Queue", u"Move to the Top"_s}, {"Bottom of Queue", u"Move to the Bottom"_s}, {"Move Up Queue", u"Move Up"_s}, {"Move Down Queue", u"Move Down"_s},
-            {"Do not download", u"Don\u2019t Download"_s},
+            {"Do not download", u"Don\u2019t Download"_s}, {"Download Priority", u"Priority"_s},
             {"Copy web seed URL", u"Copy Address"_s}, {"Edit web seed URL...", u"Edit Address\u2026"_s}, {"Add web seed...", u"Add Web Source\u2026"_s}, {"Remove web seed", u"Remove Web Source"_s},
             {"Copy tracker URL", u"Copy Address"_s}, {"Edit tracker URL...", u"Edit Address\u2026"_s},
             {"Resize columns", u"Fit Columns to What\u2019s in Them"_s},

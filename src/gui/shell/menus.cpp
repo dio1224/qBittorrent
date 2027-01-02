@@ -101,6 +101,15 @@ Menus::Menus(const Parts &parts)
     {
         if (i == 3)
             view->addSeparator();
+        // one with entries of its own only hangs in one place: it's dead wherever else it is
+        if (parts.views[i]->menu())
+        {
+            for (QObject *place : asConst(parts.views[i]->associatedObjects()))
+            {
+                if (auto *former = qobject_cast<QMenu *>(place))
+                    former->removeAction(parts.views[i]);
+            }
+        }
         view->addAction(parts.views[i]);
     }
     view->addSeparator();

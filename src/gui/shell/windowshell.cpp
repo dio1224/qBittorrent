@@ -380,12 +380,7 @@ void WindowShell::buildToolbar()
     const QList<QAction *> views = m_parts.views->menuActions();
     m_toolbar->addGroup(u"views"_s, tr("View"), {{.id = u"icons"_s, .action = views[0], .symbol = u"square.grid.2x2"_s}
         , {.id = u"list"_s, .action = views[1], .symbol = u"list.bullet"_s}, {.id = u"gallery"_s, .action = views[2], .symbol = u"squares.below.rectangle"_s}}, true);
-    auto *arrange = new QMenu(m_parts.window);
-    arrange->addAction(views[3]);
-    arrange->addAction(views[4]);
-    arrange->addSeparator();
-    arrange->addAction(views[5]);
-    m_toolbar->addMenu(u"arrange"_s, tr("Group and Sort"), u"square.grid.3x1.below.line.grid.1x2"_s, arrange);
+    m_toolbar->addMenu(u"arrange"_s, tr("Group and Sort"), u"square.grid.3x1.below.line.grid.1x2"_s, m_parts.views->arrangeMenu(m_parts.window));
     m_toolbar->addSlider(u"size"_s, tr("Size of the Pictures"));
     connect(m_toolbar, &NativeToolbar::sliderMoved, m_parts.views, &ViewBar::setSizePart);
     connect(m_parts.views, &ViewBar::updated, this, &WindowShell::updateSoon);
@@ -524,7 +519,11 @@ void WindowShell::fillSpeedMenu()
         say(!session->isListening() ? tr("Offline: the port can't be opened") : status.hasIncomingConnections ? tr("Online") : tr("Online, but nobody can reach you directly"));
     if (session->isDHTEnabled())
         say(tr("%1 DHT nodes").arg(status.dhtNodes));
-    if (const qint64 free = session->freeDiskSpace(); free > 0)
+    // the same number as at the foot of the sidebar: two that differ by what macOS clears away by itself are a riddle
+    const QList<Storage::Disk> disks = Storage::instance()->disks();
+    if (const auto mac = std::ranges::find(disks, u"mac"_s, &Storage::Disk::id); (mac != disks.cend()) && (mac->free > 0))
+        say(tr("%1 free on the Mac").arg(friendlyUnit(mac->free, false, 0)));
+    else if (const qint64 free = session->freeDiskSpace(); free > 0)
         say(tr("%1 free on the disk").arg(friendlyUnit(free)));
     if (pref->isStatusbarExternalIPDisplayed())
     {
