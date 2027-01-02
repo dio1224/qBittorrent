@@ -80,6 +80,52 @@ namespace
         }
         return (all.join(u", "_s) == text) ? list : QJsonArray {name(text, (spots.isEmpty() ? LookFor() : spots.first().look))};
     }
+
+    // Where the page gets its artwork from. Some of it may be on its way
+    QJsonObject artOf(const BitTorrent::TorrentID &id, bool &isBusy)
+    {
+        QJsonObject art;
+        const auto *titles = Titles::instance();
+        for (const auto &[key, which] : {std::pair(u"wide"_s, Titles::Art::Backdrop), std::pair(u"poster"_s, Titles::Art::Poster), std::pair(u"logo"_s, Titles::Art::Logo)})
+        {
+            if (!titles->hasArt(id, which))
+                continue;
+            if (titles->artFile(id, which).exists())
+                art[key] = u"/api/art/%1-%2"_s.arg(id.toString(), Titles::nameOf(which));
+            else
+                isBusy = true;
+        }
+        return art;
+    }
+
+    QJsonObject told(const AboutFacts::Head &head, const QList<AboutFacts::Fact> &facts, const QJsonObject &art, const QJsonArray &files, const bool isBusy)
+    {
+        QJsonArray rows;
+        for (const AboutFacts::Fact &fact : facts)
+        {
+            QJsonArray who = names(fact.text, fact.spots);
+            // and what they look like
+            for (qsizetype i = 0; (who.size() == fact.faces.size()) && (i < who.size()); ++i)
+            {
+                QJsonArray one = who[i].toArray();
+                one.append(fact.faces[i].isEmpty() ? QJsonValue() : PhonePictures::instance()->list({Picture {.small = fact.faces[i], .big = {}, .via = {}}}).at(0));
+                who[i] = one;
+            }
+            QJsonObject row {{u"k"_s, fact.label}, {u"v"_s, who}, {u"who"_s, (fact.key == u"cast")}};
+            if (fact.link.startsWith(u"http"))
+                row[u"link"_s] = fact.link;
+            rows.append(row);
+        }
+        QJsonArray parts;
+        for (const AboutFacts::Part &part : head.parts)
+            parts.append(QJsonArray {part.number, part.name, part.detail, part.more, part.isMain, part.isHeading, name({}, part.look).at(1)});
+
+        return {
+            {u"ok"_s, true}, {u"busy"_s, isBusy}, {u"title"_s, name(head.title, head.titleLook)}, {u"second"_s, pieces(head.second, head.secondSpots)}, {u"byName"_s, head.isByName},
+            {u"facts"_s, QJsonArray::fromStringList(head.facts)}, {u"rating"_s, head.rating}, {u"badges"_s, QJsonArray::fromStringList(head.badges)}, {u"story"_s, head.story},
+            {u"square"_s, head.isSquare}, {u"art"_s, art}, {u"rows"_s, rows}, {u"partsTitle"_s, name(head.partsTitle, head.partsLook)}, {u"parts"_s, parts}, {u"files"_s, files}
+        };
+    }
 }
 
 QJsonObject PhoneAbout::of(const BitTorrent::Torrent *torrent)
@@ -94,38 +140,10 @@ QJsonObject PhoneAbout::of(const BitTorrent::Torrent *torrent)
         titles->want(torrent, true);
         about = titles->of(id);
         isBusy = titles->isLooking(id);
-        for (const auto &[key, which] : {std::pair(u"wide"_s, Titles::Art::Backdrop), std::pair(u"poster"_s, Titles::Art::Poster), std::pair(u"logo"_s, Titles::Art::Logo)})
-        {
-            if (!titles->hasArt(id, which))
-                continue;
-            if (titles->artFile(id, which).exists())
-                art[key] = u"/api/art/%1-%2"_s.arg(id.toString(), Titles::nameOf(which));
-            else
-                isBusy = true;          // it's on its way
-        }
+        art = artOf(id, isBusy);
     }
 
     const ReleaseInfo release = parseRelease(torrent->name());
-    const AboutFacts::Head head = AboutFacts::headOf(torrent, about, release);
-    QJsonArray rows;
-    for (const AboutFacts::Fact &fact : asConst(AboutFacts::factsOf(torrent, about, release)))
-    {
-        QJsonArray who = names(fact.text, fact.spots);
-        // and what they look like
-        for (qsizetype i = 0; (who.size() == fact.faces.size()) && (i < who.size()); ++i)
-        {
-            QJsonArray one = who[i].toArray();
-            one.append(fact.faces[i].isEmpty() ? QJsonValue() : PhonePictures::instance()->list({Picture {.small = fact.faces[i], .big = {}, .via = {}}}).at(0));
-            who[i] = one;
-        }
-        QJsonObject row {{u"k"_s, fact.label}, {u"v"_s, who}, {u"who"_s, (fact.key == u"cast")}};
-        if (fact.link.startsWith(u"http"))
-            row[u"link"_s] = fact.link;
-        rows.append(row);
-    }
-    QJsonArray parts;
-    for (const AboutFacts::Part &part : head.parts)
-        parts.append(QJsonArray {part.number, part.name, part.detail, part.more, part.isMain, part.isHeading, name({}, part.look).at(1)});
     QJsonArray files;
     if (torrent->hasMetadata())
     {
@@ -133,10 +151,17 @@ QJsonObject PhoneAbout::of(const BitTorrent::Torrent *torrent)
         for (int i = 0; i < std::min(torrent->filesCount(), MOST_FILES); ++i)
             files.append(QJsonArray {torrent->filePath(i).toString(), torrent->fileSize(i), progress.value(i)});
     }
+    return told(AboutFacts::headOf(torrent, about, release), AboutFacts::factsOf(torrent, about, release), art, files, isBusy);
+}
 
-    return {
-        {u"ok"_s, true}, {u"busy"_s, isBusy}, {u"title"_s, name(head.title, head.titleLook)}, {u"second"_s, pieces(head.second, head.secondSpots)}, {u"byName"_s, head.isByName},
-        {u"facts"_s, QJsonArray::fromStringList(head.facts)}, {u"rating"_s, head.rating}, {u"badges"_s, QJsonArray::fromStringList(head.badges)}, {u"story"_s, head.story},
-        {u"square"_s, head.isSquare}, {u"art"_s, art}, {u"rows"_s, rows}, {u"partsTitle"_s, name(head.partsTitle, head.partsLook)}, {u"parts"_s, parts}, {u"files"_s, files}
-    };
+QJsonObject PhoneAbout::of(const AboutPanel::Result &result)
+{
+    QJsonObject art;
+    bool isBusy = false;
+    if (const auto *titles = Titles::instance(); titles && result.title.isValid())
+    {
+        isBusy = titles->isLooking(result.title);
+        art = artOf(result.title, isBusy);
+    }
+    return told(result.head, result.facts, art, {}, isBusy);
 }

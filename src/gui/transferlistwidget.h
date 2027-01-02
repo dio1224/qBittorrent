@@ -189,7 +189,6 @@ private:
     TransferListModel *m_listModel = nullptr;
     TransferListSortModel *m_sortFilterModel = nullptr;
     PictureList *m_pictureList = nullptr;
-    QSet<BitTorrent::TorrentID> m_artAsked;
     PicturePane *m_viewer = nullptr;        // over the gallery
     QPointer<PictureWindow> m_window;       // for one picture, or a sample
     QPointer<AboutPanel> m_panel;

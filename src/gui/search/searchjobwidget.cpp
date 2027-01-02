@@ -100,6 +100,7 @@
 #include "gui/pictures/sample.h"
 #include "gui/pictures/titles.h"
 #include "gui/properties/aboutpanel.h"
+#include "gui/properties/phoneabout.h"
 #include "gui/shell/controls.h"
 #include "gui/shell/symbols.h"
 #include "gui/uithememanager.h"
@@ -2640,6 +2641,21 @@ QStringList SearchJobWidget::plugins() const
     return m_askedPlugins;
 }
 
+// The same as the panel under the list, for the phone. Which film or album it is gets looked up now
+QJsonObject SearchJobWidget::phoneAbout(const int row, const QString &name)
+{
+    const auto nameOf = [this](const int row) { return m_searchListModel->index(row, SearchSortModel::NAME).data().toString(); };
+    if ((row < 0) || (row >= m_rowInfo.size()) || (nameOf(row) != name))
+        return {{u"ok"_s, false}, {u"why"_s, tr("The results changed. Try again")}};
+    if (!isPrivateSite(m_rowInfo.at(row).engine))
+    {
+        const int like = rowThatKnows(row);
+        if (const BitTorrent::TorrentID title = Titles::idOf(m_rowInfo.at(like).release); title.isValid() && !Titles::instance()->isKnown(title))
+            Titles::instance()->wantResult(nameOf(like), m_rowInfo.at(like).release);
+    }
+    return PhoneAbout::of(aboutOf(row));
+}
+
 // What's in one of the results, for the phone
 QJsonObject SearchJobWidget::phoneFiles(const int row)
 {
@@ -2691,6 +2707,7 @@ QJsonObject SearchJobWidget::phoneState(const int limit)
             {u"more"_s, more},
             {u"row"_s, sourceRow},
             {u"pics"_s, PhonePictures::instance()->list(picturesOrArt(sourceRow))},
+            {u"art"_s, picturesOf(sourceRow).isEmpty()},        // what's there is the film's artwork, which the page also gets with everything else about it
             {u"asks"_s, isAsking},
             {u"looking"_s, (m_detailsProcess && m_detailsRows.contains(page))},
             {u"making"_s, ((stills->state(pages.value(0)) == ResultStills::State::Working) ? stills->message(pages.value(0)) : QString())},
@@ -3592,7 +3609,7 @@ void SearchJobWidget::readPages()
         if ((i >= inView) && (firstUnseen < 0))
             firstUnseen = wishes.size();
         const int row = m_proxyModel->mapToSource(m_proxyModel->index(shownRow, 0)).row();
-        if (i < inView)
+        if ((i < inView) || (isOnPhone && (shownRow < m_phoneRows)))   // the phone doesn't say how far down it's been scrolled
             wantArt(row);
         if (!hasStills(row))
         {
@@ -3781,12 +3798,14 @@ void SearchJobWidget::updatePanel()
         m_filesTimer->stop();
 }
 
-// Everything that's known of a result, in the order somebody asks for it
 void SearchJobWidget::fillAbout(const int row)
 {
-    AboutPanel *about = m_panel->about();
-    if (row < 0)
-        return about->setResult({});
+    m_panel->about()->setResult((row < 0) ? AboutPanel::Result() : aboutOf(row));
+}
+
+// Everything that's known of a result, in the order somebody asks for it
+AboutPanel::Result SearchJobWidget::aboutOf(const int row)
+{
     const RowInfo &info = m_rowInfo.at(row);
     const auto cell = [this, row](const int column) { return m_searchListModel->index(row, column).data().toString(); };
     const auto number = [this, row](const int column) { return m_searchListModel->index(row, column).data(SearchSortModel::UnderlyingDataRole).toLongLong(); };
@@ -3869,7 +3888,7 @@ void SearchJobWidget::fillAbout(const int row)
     result.canMakeStills = subject.canMakeStills;
     result.canLookUp = subject.canLookUp;
     result.canOpenPage = subject.canOpenPage;
-    about->setResult(result);
+    return result;
 }
 
 // Where the list of its files can come from

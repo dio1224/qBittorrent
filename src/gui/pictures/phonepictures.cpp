@@ -111,7 +111,11 @@ PhonePictures::PhonePictures(QObject *parent)
     {
         const auto *pictures = Pictures::instance();
         const bool isMedia = Sample::isPossible() && torrent->hasMetadata() && std::ranges::any_of(torrent->filePaths(), &Utils::Misc::isPreviewable);
-        QJsonObject more {{u"pics"_s, list(pictures->ofTorrent(torrent->id()))}, {u"music"_s, pictures->isMusic(torrent->id())}, {u"play"_s, isMedia}
+        QList<Picture> shown = pictures->ofTorrent(torrent->id());
+        const bool isArt = shown.isEmpty();
+        if (isArt)
+            shown = Titles::instance()->artOf(torrent);
+        QJsonObject more {{u"pics"_s, list(shown)}, {u"art"_s, isArt}, {u"music"_s, pictures->isMusic(torrent->id())}, {u"play"_s, isMedia}
             , {u"stills"_s, Pictures::canMakeStills(torrent)}, {u"lookup"_s, pictures->isEnabled()}};
         if (const QString page = pictures->pageOf(torrent->id()); !page.isEmpty())
             more[u"page"_s] = page;

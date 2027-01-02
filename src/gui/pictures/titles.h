@@ -86,6 +86,9 @@ public:
     Path artFile(const BitTorrent::TorrentID &id, Art art) const;
     // It in the place of a still, for as long as there is none: the wide one when there is one. Empty when it isn't here
     QList<Picture> asStill(const BitTorrent::TorrentID &id) const;
+    // The same for a download. What it is gets looked up the first time somebody looks at it
+    QList<Picture> artOf(const BitTorrent::Torrent *torrent);
+    bool isArtAsked(const BitTorrent::TorrentID &id) const;
     static QString nameOf(Art art);         // "poster"
     void forgetResults();                   // what was only looked up for searches
 
@@ -116,6 +119,7 @@ private:
     QHash<BitTorrent::TorrentID, Title> m_titles;
     QSet<BitTorrent::TorrentID> m_asking;
     QSet<BitTorrent::TorrentID> m_results;  // these aren't downloads
+    QSet<BitTorrent::TorrentID> m_artAsked;
     QSet<QString> m_fetching;               // files
     QSet<QString> m_missing;                // nobody has them any more
     QHash<QString, QImage> m_images;        // of the ones that were looked at last

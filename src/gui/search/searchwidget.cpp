@@ -1268,7 +1268,7 @@ QJsonObject SearchWidget::answerPhone(const QJsonObject &request)
             return no(tr("Please install Python to use the Search Engine."));
         return {{u"ok"_s, true}, {u"id"_s, openLook(look)->id()}};
     }
-    if (what == u"about")
+    if ((what == u"about") && request.contains(u"hash"_s))
     {
         const BitTorrent::Torrent *torrent = BitTorrent::Session::instance()->getTorrent(BitTorrent::TorrentID::fromString(request[u"hash"_s].toString()));
         return torrent ? PhoneAbout::of(torrent) : no(tr("That torrent isn't in the list any more"));
@@ -1363,6 +1363,8 @@ QJsonObject SearchWidget::answerPhone(const QJsonObject &request)
 
     if (what == u"files")
         return tab->phoneFiles(request[u"row"_s].toInt(-1));
+    if (what == u"about")
+        return tab->phoneAbout(request[u"row"_s].toInt(-1), request[u"name"_s].toString());
     if (what == u"tab")
         return tab->phoneState(std::clamp(request[u"limit"_s].toInt(50), 1, 1000));
     if (what == u"stop")

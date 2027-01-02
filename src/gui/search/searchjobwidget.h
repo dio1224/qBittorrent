@@ -46,6 +46,7 @@
 #include "gui/pictures/picturepane.h"
 #include "gui/pictures/resultstills.h"
 #include "gui/pictures/twinfinder.h"
+#include "gui/properties/aboutpanel.h"
 #include "morefrom.h"
 #include "releaseinfo.h"
 #include "searchsortmodel.h"
@@ -150,6 +151,7 @@ public:
 
     // The phone page: this tab as it's shown there, and what is changed or picked there
     QJsonObject phoneFiles(int row);
+    QJsonObject phoneAbout(int row, const QString &name);
     QJsonObject phoneState(int limit);
     QJsonObject phoneAct(const QString &what, const QJsonObject &request);
     QString category() const;
@@ -289,6 +291,7 @@ private:
     PicturePane::Subject subjectOf(int row) const;
     void updatePanel();                             // what's under the list, and the large pictures
     void fillAbout(int row);
+    AboutPanel::Result aboutOf(int row);
     void openPageOfCurrent();
     void connectPane(const PicturePane *pane);
     PictureWindow *pictureWindow();

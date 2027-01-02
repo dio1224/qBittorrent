@@ -28,6 +28,8 @@
 
 #pragma once
 
+#include "aboutpanel.h"
+
 class QJsonObject;
 
 namespace BitTorrent
@@ -35,8 +37,9 @@ namespace BitTorrent
     class Torrent;
 }
 
-// Dio: what the panel under the list says about a download, for the page on the phone
+// Dio: what the panel under the list says about a download or a search result, for the page on the phone
 namespace PhoneAbout
 {
     QJsonObject of(const BitTorrent::Torrent *torrent);
+    QJsonObject of(const AboutPanel::Result &result);
 }

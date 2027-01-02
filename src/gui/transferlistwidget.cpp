@@ -1634,7 +1634,7 @@ void TransferListWidget::createPictures()
     });
     connect(Titles::instance(), &Titles::artReady, this, [this](const BitTorrent::TorrentID &id)
     {
-        if (!m_artAsked.contains(id))
+        if (!Titles::instance()->isArtAsked(id))
             return;
         viewport()->update();
         if (const BitTorrent::Torrent *torrent = currentTorrent(); torrent && (torrent->id() == id))
@@ -1647,25 +1647,9 @@ void TransferListWidget::createPictures()
 // Its stills, or the artwork of what it is for as long as there are none. Asked for when it's painted, so only what's looked at is looked up
 QList<Picture> TransferListWidget::picturesOrArt(const BitTorrent::Torrent *torrent)
 {
-    const BitTorrent::TorrentID id = torrent->id();
-    if (const QList<Picture> stills = Pictures::instance()->ofTorrent(id); !stills.isEmpty())
+    if (const QList<Picture> stills = Pictures::instance()->ofTorrent(torrent->id()); !stills.isEmpty())
         return stills;
-    if (!m_artAsked.contains(id))
-    {
-        m_artAsked.insert(id);
-        // only when its name says what it is: a film with its year, an episode, an album
-        const ReleaseInfo release = parseRelease(torrent->name());
-        const bool isTold = (release.names.kind == ReleaseInfo::Kind::Video) ? ((release.names.year > 0) || (release.names.season >= 0)) : Titles::idOf(release).isValid();
-        if (isTold)
-        {
-            QTimer::singleShot(0, this, [id]
-            {
-                if (const BitTorrent::Torrent *torrent = BitTorrent::Session::instance()->getTorrent(id))
-                    Titles::instance()->want(torrent, true);
-            });
-        }
-    }
-    return Titles::instance()->asStill(id);
+    return Titles::instance()->artOf(torrent);
 }
 
 // What the buttons of a large view do

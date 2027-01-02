@@ -352,6 +352,32 @@ QList<Picture> Titles::asStill(const BitTorrent::TorrentID &id) const
     return {};
 }
 
+QList<Picture> Titles::artOf(const BitTorrent::Torrent *torrent)
+{
+    const BitTorrent::TorrentID id = torrent->id();
+    if (!m_artAsked.contains(id))
+    {
+        m_artAsked.insert(id);
+        // only when its name says what it is: a film with its year, an episode, an album
+        const ReleaseInfo release = parseRelease(torrent->name());
+        const bool isTold = (release.names.kind == ReleaseInfo::Kind::Video) ? ((release.names.year > 0) || (release.names.season >= 0)) : idOf(release).isValid();
+        if (isTold)
+        {
+            QTimer::singleShot(0, this, [this, id]
+            {
+                if (const BitTorrent::Torrent *torrent = BitTorrent::Session::instance()->getTorrent(id))
+                    want(torrent, true);
+            });
+        }
+    }
+    return asStill(id);
+}
+
+bool Titles::isArtAsked(const BitTorrent::TorrentID &id) const
+{
+    return m_artAsked.contains(id);
+}
+
 void Titles::forget(const BitTorrent::TorrentID &id)
 {
     m_asking.remove(id);
